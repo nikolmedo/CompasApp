@@ -127,6 +127,10 @@ npm run dev      # renderer dev server, pair with: npm run app:dev
 
 Working on the code, with a human or an AI agent? Start with [AGENTS.md](AGENTS.md). It has the architecture map, the controller's MIDI protocol and the conventions.
 
+## License
+
+[MIT](LICENSE). Use it, change it, ship it.
+
 ## Not affiliated with Akai
 
 Compas is an independent project. Akai Professional and MPK mini are trademarks of inMusic Brands, Inc. The control numbers the app uses were read from Akai's publicly distributed control scripts and from the device itself.
