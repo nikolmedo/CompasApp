@@ -57,6 +57,8 @@ export interface State {
   bars: number
   playing: boolean
   recording: boolean
+  /** The loop lanes are enlarged and notes can be moved or deleted. */
+  editing: boolean
   countingIn: boolean
   metronome: boolean
   quantize: GridId
@@ -131,6 +133,7 @@ const initial: State = {
   bars: 2,
   playing: false,
   recording: false,
+  editing: false,
   countingIn: false,
   metronome: true,
   quantize: '1/16',

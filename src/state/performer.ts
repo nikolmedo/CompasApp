@@ -2,7 +2,9 @@ import { Engine, encodeWav } from '../audio/engine'
 import { INSTRUMENTS, instrumentById, kitById, KITS, PAD_NAMES } from '../audio/sounds'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
-import { GRIDS, notesInWindow, quantizeBeat, quantizeNotes, resizeNotes, toMidiFile, type LoopNote, type Track } from '../core/loop'
+import {
+  GRIDS, notesInWindow, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, toMidiFile, type LoopNote, type Track,
+} from '../core/loop'
 import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
@@ -214,6 +216,30 @@ export function clearTrack(id: string) {
 export function clearAll() {
   pushUndo()
   set((state) => ({ tracks: state.tracks.map((track) => ({ ...track, notes: [] })) }))
+}
+
+/** Edit mode: move the selected notes of a track in time. One undo step per move. */
+export function moveNotes(trackId: string, indices: ReadonlySet<number>, delta: number) {
+  const state = get()
+  const track = state.tracks.find((t) => t.id === trackId)
+  if (!track || indices.size === 0 || delta === 0) return
+  pushUndo()
+  updateTrack(trackId, { notes: shiftNotes(track.notes, indices, delta, loopBeats(state)) })
+}
+
+/** Edit mode: delete the selected notes of a track. */
+export function deleteNotes(trackId: string, indices: ReadonlySet<number>) {
+  const track = get().tracks.find((t) => t.id === trackId)
+  if (!track || indices.size === 0) return
+  pushUndo()
+  updateTrack(trackId, { notes: removeNotes(track.notes, indices) })
+}
+
+/** Plays one loop note on its own, so a note can be identified by ear while editing. */
+export function previewNote(track: Track, note: LoopNote) {
+  const engine = audio()
+  if (track.kind === 'drums') engine.drum(track.id, track.sound, note.note, note.velocity)
+  else engine.playNote(track.id, track.sound, note.note, note.velocity, audioTime(), Math.min(0.6, note.duration * secondsPerBeat()))
 }
 
 /** Snaps everything already recorded to the current grid. */

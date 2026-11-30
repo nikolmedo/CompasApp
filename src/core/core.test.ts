@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
-import { notesInWindow, quantizeBeat, resizeNotes, toMidiFile, type LoopNote, type Track } from './loop'
+import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
 import { advanceSequence, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
@@ -274,6 +274,26 @@ describe('loop', () => {
     expect(notesInWindow(notes, 7.5, 8, 4).map((n) => n.at)).toEqual([7.5])
     expect(notesInWindow(notes, 0, 12, 4)).toHaveLength(6)
     expect(notesInWindow(notes, 4, 4, 4)).toEqual([])
+  })
+
+  it('moves selected notes onto the grid, wrapping around the loop, and leaves the rest alone', () => {
+    const notes = [note(0.1), note(1), note(7.9)]
+    expect(snapDelta(0.1, 0.3, 0.25, 8)).toBeCloseTo(0.4)
+    expect(snapDelta(1, -0.1, 0.25, 8)).toBe(0)
+    expect(snapDelta(1.13, 0, 0, 8)).toBeCloseTo(0)
+    const moved = shiftNotes(notes, new Set([0, 2]), 0.4, 8)
+    expect(moved.map((n) => +n.start.toFixed(3))).toEqual([0.5, 1, 0.3])
+    expect(moved[1]).toBe(notes[1])
+    expect(shiftNotes(notes, new Set([0]), -0.6, 8)[0].start).toBeCloseTo(7.5)
+  })
+
+  it('deletes selected notes and selects by time range', () => {
+    const notes = [note(0), note(1), note(2), note(3)]
+    expect(removeNotes(notes, new Set([1, 3])).map((n) => n.start)).toEqual([0, 2])
+    expect(removeNotes(notes, new Set())).toHaveLength(4)
+    expect(notesInRange(notes, 0.5, 2)).toEqual([1, 2])
+    expect(notesInRange(notes, 2, 0.5)).toEqual([1, 2])
+    expect(notesInRange(notes, 5, 6)).toEqual([])
   })
 
   it('resizes by trimming or repeating', () => {

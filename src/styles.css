@@ -82,7 +82,20 @@ main { overflow: auto; }
 .play { display: grid; grid-template-columns: minmax(0, 1fr) 292px; min-height: 100%; }
 .stage { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 
-.tracks { position: relative; display: grid; gap: 6px; --lead: 196px; --trail: 70px; }
+.tracks { display: grid; gap: 6px; --lead: 196px; --trail: 70px; }
+.tracks-bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 30px; }
+.tracks-bar .hint { margin-right: auto; }
+.tracks-bar button { padding: 4px 12px; white-space: nowrap; flex: none; }
+.tracks-bar .mono { white-space: nowrap; color: var(--mute); font-size: 12px; }
+.track-rows { position: relative; display: grid; gap: 6px; }
+.tracks.editing .track:has(.lane.edit) { height: 84px; }
+.lane.edit { cursor: crosshair; touch-action: none; outline: 1px solid #555864; }
+.lane .note { position: absolute; height: 9px; min-width: 9px; padding: 0; border: 0; border-radius: 3px; background: var(--cyan); cursor: grab; translate: 0 50%; }
+.lane .note::after { content: ''; position: absolute; inset: -7px -3px; }
+.track.drums .lane .note { width: 11px; height: 11px; border-radius: 50%; background: var(--orange); translate: -50% 50%; }
+.lane .note.selected { background: #fff; box-shadow: 0 0 0 2px var(--red); opacity: 1 !important; }
+.lane .note:active { cursor: grabbing; }
+.marquee { position: absolute; top: 0; bottom: 0; background: #ffffff1c; border-inline: 1px solid #ffffff80; pointer-events: none; }
 .tracks:has(.track input[type='range']) { --trail: 168px; }
 .track { display: grid; grid-template-columns: 18px 160px minmax(0, 1fr) auto auto auto; align-items: center; gap: 9px; height: 46px; }
 .arm { width: 16px; height: 16px; padding: 0; border-radius: 50%; background: none; border: 2px solid #555864; }

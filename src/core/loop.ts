@@ -37,6 +37,29 @@ export function quantizeNotes(notes: LoopNote[], grid: number, loopBeats: number
   return notes.map((note) => ({ ...note, start: quantizeBeat(note.start, grid, loopBeats) }))
 }
 
+/**
+ * How far a dragged note really moves: the drag is free, but the note lands on
+ * the grid. Returns the offset to apply to it and to everything moved with it.
+ */
+export function snapDelta(start: number, rawDelta: number, grid: number, loopBeats: number): number {
+  return quantizeBeat(start + rawDelta, grid, loopBeats) - start
+}
+
+/** Moves the selected notes (by index) in time, wrapping around the loop. Other notes are untouched. */
+export function shiftNotes(notes: LoopNote[], selected: ReadonlySet<number>, delta: number, loopBeats: number): LoopNote[] {
+  return notes.map((note, index) => (selected.has(index) ? { ...note, start: quantizeBeat(note.start + delta, 0, loopBeats) } : note))
+}
+
+export function removeNotes(notes: LoopNote[], selected: ReadonlySet<number>): LoopNote[] {
+  return notes.filter((_, index) => !selected.has(index))
+}
+
+/** Indices of the notes that start inside a time range (either order of the bounds). */
+export function notesInRange(notes: LoopNote[], a: number, b: number): number[] {
+  const [from, to] = a <= b ? [a, b] : [b, a]
+  return notes.flatMap((note, index) => (note.start >= from && note.start <= to ? [index] : []))
+}
+
 export interface ScheduledNote extends LoopNote {
   /** Absolute beat (not wrapped) at which this occurrence starts. */
   at: number

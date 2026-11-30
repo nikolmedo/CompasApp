@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react'
-import { INSTRUMENTS, KITS, instrumentById, kitById } from '../audio/sounds'
-import { GRIDS, type GridId, type Track } from '../core/loop'
+import { useEffect, useRef, useState } from 'react'
+import { INSTRUMENTS, KITS, PAD_NAMES, instrumentById, kitById } from '../audio/sounds'
+import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
+import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import {
-  audio, audioTime, clearTrack, positionBeats, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, undo,
+  audio, audioTime, clearTrack, deleteNotes, moveNotes, positionBeats, previewNote, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, undo,
 } from '../state/performer'
 import { set, updateTrack, useStore } from '../state/store'
 
@@ -130,28 +131,133 @@ function SoundPicker({ track }: { track: Track }) {
   )
 }
 
-function Lane({ track, beats }: { track: Track; beats: number }) {
+interface Selection {
+  trackId: string
+  indices: ReadonlySet<number>
+}
+
+interface LaneProps {
+  track: Track
+  beats: number
+  editing: boolean
+  selection: Selection | null
+  onSelect: (selection: Selection | null) => void
+}
+
+/** Vertical placement and length of a note inside its lane. */
+function noteStyle(track: Track, note: LoopNote, start: number, beats: number, low: number, span: number): React.CSSProperties {
+  return {
+    left: `${(start / beats) * 100}%`,
+    width: track.kind === 'drums' ? undefined : `${Math.max(0.6, (note.duration / beats) * 100)}%`,
+    bottom: `${8 + ((note.note - low) / span) * 78}%`,
+    opacity: 0.45 + note.velocity * 0.55,
+  }
+}
+
+function Lane({ track, beats, editing, selection, onSelect }: LaneProps) {
   const t = useT()
+  const grid = useStore((s) => GRIDS[s.quantize])
+  const lane = useRef<HTMLDivElement>(null)
+  // While dragging, the notes are drawn at their new place; the loop itself changes on release.
+  const [drag, setDrag] = useState<{ anchor: number; delta: number } | null>(null)
+  const [marquee, setMarquee] = useState<{ from: number; to: number } | null>(null)
+  const selected = selection?.trackId === track.id ? selection.indices : EMPTY
+
   if (track.notes.length === 0) return <div className="lane empty">{t(track.kind === 'drums' ? 'emptyDrums' : 'empty')}</div>
+
   const pitches = track.notes.map((note) => note.note)
   const low = track.kind === 'drums' ? 0 : Math.min(...pitches)
   const span = track.kind === 'drums' ? 15 : Math.max(11, Math.max(...pitches) - low)
+  const beatAt = (clientX: number) => {
+    const box = lane.current!.getBoundingClientRect()
+    return Math.min(beats, Math.max(0, ((clientX - box.left) / box.width) * beats))
+  }
+  const wrap = (beat: number) => ((beat % beats) + beats) % beats
+
+  if (!editing) {
+    return (
+      <div className="lane" style={{ '--beats': beats } as React.CSSProperties}>
+        {track.notes.map((note, i) => <i key={i} style={noteStyle(track, note, note.start, beats, low, span)} />)}
+      </div>
+    )
+  }
+
+  const grabNote = (index: number) => (event: React.PointerEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const note = track.notes[index]
+    let indices = selected
+    if (event.shiftKey) {
+      const next = new Set(selected)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      indices = next
+    } else if (!selected.has(index)) {
+      indices = new Set([index])
+    }
+    onSelect({ trackId: track.id, indices })
+    previewNote(track, note)
+    if (!indices.has(index)) return
+    const origin = beatAt(event.clientX)
+    const target = event.currentTarget
+    const move = (e: PointerEvent) => setDrag({ anchor: index, delta: snapDelta(note.start, beatAt(e.clientX) - origin, grid, beats) })
+    const up = (e: PointerEvent) => {
+      target.removeEventListener('pointermove', move)
+      target.removeEventListener('pointerup', up)
+      const delta = snapDelta(note.start, beatAt(e.clientX) - origin, grid, beats)
+      setDrag(null)
+      // A plain click must not nudge a note onto the grid.
+      if (Math.abs(e.clientX - event.clientX) > 3) moveNotes(track.id, indices, delta)
+    }
+    target.addEventListener('pointermove', move)
+    target.addEventListener('pointerup', up)
+  }
+
+  const startMarquee = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const from = beatAt(event.clientX)
+    const target = event.currentTarget
+    setMarquee({ from, to: from })
+    const move = (e: PointerEvent) => setMarquee({ from, to: beatAt(e.clientX) })
+    const up = (e: PointerEvent) => {
+      target.removeEventListener('pointermove', move)
+      target.removeEventListener('pointerup', up)
+      setMarquee(null)
+      const indices = Math.abs(e.clientX - event.clientX) > 3 ? notesInRange(track.notes, from, beatAt(e.clientX)) : []
+      onSelect(indices.length ? { trackId: track.id, indices: new Set(indices) } : null)
+    }
+    target.addEventListener('pointermove', move)
+    target.addEventListener('pointerup', up)
+  }
+
   return (
-    <div className="lane" style={{ '--beats': beats } as React.CSSProperties}>
-      {track.notes.map((note, i) => (
-        <i
-          key={i}
-          style={{
-            left: `${(note.start / beats) * 100}%`,
-            width: track.kind === 'drums' ? undefined : `${Math.max(0.6, (note.duration / beats) * 100)}%`,
-            bottom: `${8 + ((note.note - low) / span) * 78}%`,
-            opacity: 0.45 + note.velocity * 0.55,
-          }}
+    <div ref={lane} className="lane edit" style={{ '--beats': beats } as React.CSSProperties} onPointerDown={startMarquee}>
+      {track.notes.map((note, i) => {
+        const moving = drag !== null && selected.has(i)
+        const start = moving ? wrap(note.start + drag.delta) : note.start
+        return (
+          <button
+            key={i}
+            type="button"
+            className={`note${selected.has(i) ? ' selected' : ''}`}
+            style={noteStyle(track, note, start, beats, low, span)}
+            aria-label={`${track.kind === 'drums' ? PAD_NAMES[note.note] : noteLabel(note.note)} @ ${(start + 1).toFixed(2)}`}
+            aria-pressed={selected.has(i)}
+            onPointerDown={grabNote(i)}
+          />
+        )
+      })}
+      {marquee && (
+        <div
+          className="marquee"
+          style={{ left: `${(Math.min(marquee.from, marquee.to) / beats) * 100}%`, width: `${(Math.abs(marquee.to - marquee.from) / beats) * 100}%` }}
         />
-      ))}
+      )}
     </div>
   )
 }
+
+const EMPTY: ReadonlySet<number> = new Set()
 
 /** The loop: one row for the pads and three layers for the keys, each with its own sound. */
 export function Tracks() {
@@ -161,8 +267,38 @@ export function Tracks() {
   const bars = useStore((s) => s.bars)
   const playing = useStore((s) => s.playing)
   const recording = useStore((s) => s.recording)
+  const editing = useStore((s) => s.editing)
   const pro = useStore((s) => s.mode === 'pro')
   const playhead = useRef<HTMLDivElement>(null)
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const hasNotes = tracks.some((track) => track.notes.length > 0)
+  const count = selection?.indices.size ?? 0
+
+  const removeSelection = () => {
+    if (selection) deleteNotes(selection.trackId, selection.indices)
+    setSelection(null)
+  }
+
+  // Indices point into the recorded notes. Moving keeps them valid; adding or removing notes
+  // (a new take, undo, delete) does not, so the selection is dropped then.
+  const noteCounts = tracks.map((track) => track.notes.length).join(',')
+  useEffect(() => setSelection(null), [noteCounts, editing])
+
+  useEffect(() => {
+    if (!editing) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLElement && event.target.matches('input, select, textarea')) return
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selection) {
+        event.preventDefault()
+        deleteNotes(selection.trackId, selection.indices)
+      } else if (event.key === 'Escape') {
+        if (selection) setSelection(null)
+        else set({ editing: false })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editing, selection])
 
   useEffect(() => {
     if (!playing) return
@@ -179,41 +315,51 @@ export function Tracks() {
 
   let layer = 0
   return (
-    <section className={`tracks${recording ? ' recording' : ''}`} aria-label="Loop">
-      {tracks.map((track) => {
-        const isDrums = track.kind === 'drums'
-        const isArmed = isDrums || track.id === armed
-        if (!isDrums) layer++
-        return (
-          <div key={track.id} className={`track ${track.kind}${isArmed ? ' armed' : ''}${track.muted ? ' muted' : ''}`}>
-            <button
-              type="button"
-              className="arm"
-              disabled={isDrums}
-              aria-pressed={isArmed}
-              title={isArmed ? t('armed') : t('arm')}
-              onClick={() => set({ armed: track.id })}
-            />
-            <div className="who">
-              <strong>{isDrums ? t('drums') : `${t('layer')} ${layer}`}</strong>
-              <SoundPicker track={track} />
-            </div>
-            <Lane track={track} beats={bars * 4} />
-            {pro && (
-              <input
-                type="range" min={0} max={1} step={0.01} value={track.volume} aria-label={t('volume')}
-                onChange={(e) => { updateTrack(track.id, { volume: Number(e.target.value) }); refreshMix() }}
+    <section className={`tracks${recording ? ' recording' : ''}${editing ? ' editing' : ''}`} aria-label="Loop">
+      <div className="tracks-bar">
+        {editing && <p className="hint">{t('editHint')}</p>}
+        {editing && count > 0 && <span className="mono">{count} {t('selectedCount')}</span>}
+        {editing && <button type="button" disabled={count === 0} onClick={removeSelection} title="Delete">{t('deleteSelection')}</button>}
+        <button type="button" className={editing ? 'on' : ''} aria-pressed={editing} disabled={!editing && !hasNotes} onClick={() => set({ editing: !editing })}>
+          {editing ? t('editDone') : t('edit')}
+        </button>
+      </div>
+      <div className="track-rows">
+        {tracks.map((track) => {
+          const isDrums = track.kind === 'drums'
+          const isArmed = isDrums || track.id === armed
+          if (!isDrums) layer++
+          return (
+            <div key={track.id} className={`track ${track.kind}${isArmed ? ' armed' : ''}${track.muted ? ' muted' : ''}`}>
+              <button
+                type="button"
+                className="arm"
+                disabled={isDrums}
+                aria-pressed={isArmed}
+                title={isArmed ? t('armed') : t('arm')}
+                onClick={() => set({ armed: track.id })}
               />
-            )}
-            <button
-              type="button" className={`small${track.muted ? ' on' : ''}`} aria-pressed={track.muted} title={t('mute')}
-              onClick={() => { updateTrack(track.id, { muted: !track.muted }); refreshMix() }}
-            >M</button>
-            <button type="button" className="small" title={t('clear')} disabled={track.notes.length === 0} onClick={() => clearTrack(track.id)}>×</button>
-          </div>
-        )
-      })}
-      <div className="playhead-rail"><div ref={playhead} className={`playhead${playing ? ' on' : ''}`} /></div>
+              <div className="who">
+                <strong>{isDrums ? t('drums') : `${t('layer')} ${layer}`}</strong>
+                <SoundPicker track={track} />
+              </div>
+              <Lane track={track} beats={bars * 4} editing={editing} selection={selection} onSelect={setSelection} />
+              {pro && (
+                <input
+                  type="range" min={0} max={1} step={0.01} value={track.volume} aria-label={t('volume')}
+                  onChange={(e) => { updateTrack(track.id, { volume: Number(e.target.value) }); refreshMix() }}
+                />
+              )}
+              <button
+                type="button" className={`small${track.muted ? ' on' : ''}`} aria-pressed={track.muted} title={t('mute')} aria-label={t('mute')}
+                onClick={() => { updateTrack(track.id, { muted: !track.muted }); refreshMix() }}
+              >M</button>
+              <button type="button" className="small" title={t('clear')} aria-label={t('clear')} disabled={track.notes.length === 0} onClick={() => clearTrack(track.id)}>×</button>
+            </div>
+          )
+        })}
+        <div className="playhead-rail"><div ref={playhead} className={`playhead${playing ? ' on' : ''}`} /></div>
+      </div>
     </section>
   )
 }
