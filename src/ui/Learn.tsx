@@ -1,0 +1,180 @@
+import { useEffect, useRef } from 'react'
+import { PAD_COLORS, PAD_NAMES } from '../audio/sounds'
+import { NOTE_NAMES, SOLFEGE } from '../core/theory'
+import { useT } from '../i18n/strings'
+import { lessonById, LESSONS, type StepCheck } from '../lessons/lessons'
+import { demoGroove, leaveLesson, nextStep, replayEcho, retryStep, startEcho, startGroove, startLesson, useLesson } from '../lessons/runner'
+import { audioTime } from '../state/performer'
+import { useStore } from '../state/store'
+import { Controller } from './Controller'
+
+function LessonList() {
+  const t = useT()
+  const lang = useStore((s) => s.lang)
+  const done = useStore((s) => s.lessonsDone)
+  const next = LESSONS.find((lesson) => !done[lesson.id])
+  return (
+    <div className="lesson-list">
+      <header>
+        <h1>{t('lessonsTitle')}</h1>
+        <p>{t('lessonsIntro')}</p>
+      </header>
+      <ol>
+        {LESSONS.map((lesson, i) => (
+          <li key={lesson.id} className={`${done[lesson.id] ? 'done' : ''}${lesson === next ? ' next' : ''}`}>
+            <span className="number">{String(i + 1).padStart(2, '0')}</span>
+            <div>
+              <h2>{lesson.title[lang]}</h2>
+              <p>{lesson.goal[lang]}</p>
+            </div>
+            <span className="mono">{lesson.minutes} {t('minutes')}</span>
+            <button type="button" className={lesson === next ? 'primary' : ''} onClick={() => startLesson(lesson.id)}>
+              {done[lesson.id] ? t('again') : t('start')}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+/** One bar of the target rhythm, with a playhead that follows the click. */
+function GrooveGrid({ check }: { check: Extract<StepCheck, { kind: 'groove' }> }) {
+  const start = useLesson((s) => s.grooveStart)
+  const phase = useLesson((s) => s.phase)
+  const head = useRef<HTMLDivElement>(null)
+  const running = phase === 'countIn' || phase === 'playing'
+
+  useEffect(() => {
+    if (!running) return
+    let frame = 0
+    const beat = 60 / check.bpm
+    const draw = () => {
+      const position = (audioTime() - start) / beat
+      if (head.current) {
+        head.current.style.opacity = position >= 0 ? '1' : '0'
+        head.current.style.left = `${(((position % 4) + 4) % 4) * 25}%`
+      }
+      frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
+  }, [running, start, check.bpm])
+
+  return (
+    <div className="groove">
+      <div className="count">{[1, 2, 3, 4].map((n) => <span key={n}>{n}</span>)}</div>
+      {check.parts.map((part) => (
+        <div key={part.pad} className="groove-row" style={{ '--pad': PAD_COLORS[part.pad % 8] } as React.CSSProperties}>
+          <b>{PAD_NAMES[part.pad]}</b>
+          <div className="groove-lane">
+            {part.beats.map((beat) => <i key={beat} style={{ left: `${beat * 25}%` }} />)}
+          </div>
+        </div>
+      ))}
+      <div className="groove-head-rail"><div ref={head} className="groove-head" /></div>
+    </div>
+  )
+}
+
+function Target({ check }: { check: StepCheck }) {
+  const lang = useStore((s) => s.lang)
+  const progress = useLesson((s) => s.progress)
+  const names = lang === 'es' ? SOLFEGE : NOTE_NAMES
+  if (check.kind !== 'sequence' && check.kind !== 'chord') return null
+  const reached = Math.round(progress * check.notes.length)
+  return (
+    <div className="targets">
+      {check.notes.map((note, i) => <span key={i} className={i < reached ? 'hit' : ''}>{names[note]}</span>)}
+    </div>
+  )
+}
+
+function LessonPlayer({ id }: { id: string }) {
+  const t = useT()
+  const lang = useStore((s) => s.lang)
+  const state = useLesson()
+  const lesson = lessonById(id)!
+  const step = lesson.steps[state.stepIndex]
+  const check = step.check
+  const index = LESSONS.indexOf(lesson)
+  const following = LESSONS[index + 1]
+
+  if (state.finished) {
+    return (
+      <div className="lesson-done">
+        <span className="number">{String(index + 1).padStart(2, '0')}</span>
+        <h1>{t('lessonDone')}</h1>
+        <p>{lesson.title[lang]}</p>
+        <div className="actions">
+          {following && <button type="button" className="primary" onClick={() => startLesson(following.id)}>{t('nextLesson')}: {following.title[lang]}</button>}
+          <button type="button" onClick={leaveLesson}>{t('back')}</button>
+        </div>
+      </div>
+    )
+  }
+
+  const passed = state.phase === 'passed'
+  const feedback = passed
+    ? t('wellDone')
+    : state.phase === 'failed'
+      ? t('tryAgain')
+      : state.phase === 'listening'
+        ? t('listening')
+        : check.kind === 'echo' && state.phase === 'playing'
+          ? state.slip ? t('wrongNote') : t('yourTurn')
+          : state.slip
+            ? check.kind === 'count' ? t('needRange') : t('wrongNote')
+            : ''
+
+  return (
+    <div className="lesson">
+      <div className="lesson-card">
+        <button type="button" className="link" onClick={leaveLesson}>← {t('back')}</button>
+        <p className="eyebrow">{lesson.title[lang]} · {t('step')} {state.stepIndex + 1}/{lesson.steps.length}</p>
+        <p className="instruction">{step.text[lang]}</p>
+        {step.onDevice && <p className="on-device"><b>{t('onDevice')}</b> {step.onDevice[lang]}</p>}
+
+        <Target check={check} />
+        {check.kind === 'groove' && <GrooveGrid check={check} />}
+
+        <div className="actions">
+          {check.kind === 'groove' && !passed && (
+            <>
+              <button type="button" onClick={demoGroove}>{t('listen')}</button>
+              <button type="button" className="primary" disabled={state.phase === 'countIn' || state.phase === 'playing'} onClick={startGroove}>{t('go')}</button>
+            </>
+          )}
+          {check.kind === 'echo' && !passed && (
+            <>
+              <button type="button" className="primary" onClick={startEcho}>{t('playPhrase')}</button>
+              <button type="button" onClick={replayEcho}>{t('replay')}</button>
+            </>
+          )}
+          {state.phase === 'failed' && <button type="button" onClick={retryStep}>{t('again')}</button>}
+          {passed && (
+            <button type="button" className="primary" onClick={nextStep} autoFocus>
+              {state.stepIndex + 1 < lesson.steps.length ? t('next') : t('finish')}
+            </button>
+          )}
+        </div>
+
+        <div className={`meter${passed ? ' passed' : ''}`}><i style={{ width: `${state.progress * 100}%` }} /></div>
+        <p className={`feedback${passed ? ' ok' : ''}`} role="status">{feedback}</p>
+        {state.result && (
+          <p className="result">
+            <b className="mono">{state.result.score}</b> {t('score')} · {state.result.matched} {t('hitsOk')} · {state.result.missed} {t('hitsMissed')} · {state.result.extra} {t('hitsExtra')}
+            <br />
+            {t(state.result.tendency)} <span className="mono">({state.result.meanOffsetMs > 0 ? '+' : ''}{Math.round(state.result.meanOffsetMs)} ms)</span>
+          </p>
+        )}
+      </div>
+      <Controller />
+    </div>
+  )
+}
+
+export function Learn() {
+  const lessonId = useStore((s) => s.lessonId)
+  return lessonId ? <LessonPlayer id={lessonId} /> : <LessonList />
+}

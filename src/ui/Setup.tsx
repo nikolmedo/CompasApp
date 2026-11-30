@@ -1,0 +1,155 @@
+import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
+import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
+import { connectMidi } from '../state/performer'
+import { set, useStore, type Lang, type LearnTarget } from '../state/store'
+
+const sameTarget = (a: LearnTarget | null, b: LearnTarget) =>
+  a !== null && a.type === b.type && (a.type === 'action' ? a.id === (b as typeof a).id : a.index === (b as typeof a).index)
+
+function Device() {
+  const t = useT()
+  const status = useStore((s) => s.midiStatus)
+  const inputs = useStore((s) => s.inputs)
+  const busy = useStore((s) => s.portBusy)
+  return (
+    <section>
+      <h2>{t('device')}</h2>
+      <div className="row">
+        <span className={`dot${inputs.length ? ' on' : ''}`} />
+        <strong className="grow">{inputs.length ? t('connected') : t('noDevice')}</strong>
+        <button type="button" onClick={() => void connectMidi()}>{t('connect')}</button>
+      </div>
+      {status === 'unsupported' && <p className="error">{t('unsupported')}</p>}
+      {status === 'denied' && <p className="error">{t('denied')}</p>}
+      {busy && <p className="error" role="alert">{t('busy')}</p>}
+      {status === 'ready' && inputs.length === 0 && <p className="hint">{t('noDeviceHint')}</p>}
+      {inputs.length > 0 && (
+        <>
+          <h3>{t('ports')}</h3>
+          <ul className="ports">
+            {inputs.map((port) => <li key={port.id}><span className="grow">{port.name}</span><span className="tag">{t(port.role)}</span></li>)}
+          </ul>
+          <p className="hint">{t('portsHint')}</p>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Mapping() {
+  const t = useT()
+  const mapping = useStore((s) => s.mapping)
+  const learn = useStore((s) => s.learn)
+  const cell = (target: LearnTarget, label: string, value: string) => (
+    <button
+      key={label}
+      type="button"
+      className={`map-cell${sameTarget(learn, target) ? ' learning' : ''}`}
+      onClick={() => set({ learn: sameTarget(learn, target) ? null : target })}
+    >
+      <small>{label}</small>
+      <span className="mono">{sameTarget(learn, target) ? t('waiting') : value}</span>
+    </button>
+  )
+  return (
+    <section>
+      <h2>{t('mapping')}</h2>
+      <p className="hint">{t('mappingHint')}</p>
+      <div className="row">
+        <button type="button" onClick={() => set({ learn: { type: 'pad', index: 0 } })}>{t('learnPads')}</button>
+        <button type="button" onClick={() => set({ learn: { type: 'knob', index: 0 } })}>{t('learnKnobs')}</button>
+        <button type="button" onClick={() => set({ learn: { type: 'action', id: ACTIONS[0] } })}>{t('learnButtons')}</button>
+        {learn && <button type="button" onClick={() => set({ learn: null })}>{t('cancel')}</button>}
+        <button type="button" onClick={() => set({ mapping: DEFAULT_MAPPING, learn: null })}>{t('reset')}</button>
+      </div>
+      <h3>Pads · ch {mapping.padChannel}</h3>
+      <div className="map-grid">
+        {mapping.padNotes.map((note, i) => cell({ type: 'pad', index: i }, `${i < 8 ? 'A' : 'B'}${(i % 8) + 1}`, `#${note}`))}
+      </div>
+      <h3>Knobs</h3>
+      <div className="map-grid">
+        {mapping.knobCCs.map((cc, i) => cell({ type: 'knob', index: i }, `K${i + 1}`, `CC ${cc}`))}
+      </div>
+      <label className="row">
+        <span className="grow">{t('knobMode')}</span>
+        <select value={mapping.knobMode} onChange={(e) => set({ mapping: { ...mapping, knobMode: e.target.value as 'Abs' | 'Rel' } })}>
+          <option>Abs</option><option>Rel</option>
+        </select>
+      </label>
+      <h3>Transport</h3>
+      <div className="map-grid wide">
+        {ACTIONS.map((id) => {
+          const binding = mapping.actions[id]
+          return cell({ type: 'action', id }, ACTION_LABELS[id], binding ? `${binding.kind} ${binding.number} · ch ${binding.channel}` : '—')
+        })}
+      </div>
+    </section>
+  )
+}
+
+function Options() {
+  const t = useT()
+  const processMidi = useStore((s) => s.processMidi)
+  const clockOut = useStore((s) => s.clockOut)
+  const lang = useStore((s) => s.lang)
+  return (
+    <section>
+      <h2>{t('options')}</h2>
+      <label className="check"><input type="checkbox" checked={clockOut} onChange={(e) => set({ clockOut: e.target.checked })} />{t('clockOut')}</label>
+      <p className="hint">{t('clockOutHint')}</p>
+      <label className="check"><input type="checkbox" checked={processMidi} onChange={(e) => set({ processMidi: e.target.checked })} />{t('processMidi')}</label>
+      <p className="hint">{t('processMidiHint')}</p>
+      <label className="row">
+        <span className="grow">{t('language')}</span>
+        <select value={lang} onChange={(e) => set({ lang: e.target.value as Lang })}>
+          <option value="es">Español</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+    </section>
+  )
+}
+
+function Monitor() {
+  const t = useT()
+  const lines = useStore((s) => s.monitor)
+  return (
+    <section>
+      <h2>{t('monitor')}</h2>
+      <pre className="monitor">{lines.length ? lines.join('\n') : t('monitorEmpty')}</pre>
+    </section>
+  )
+}
+
+function Cheats() {
+  const t = useT()
+  const lang = useStore((s) => s.lang)
+  return (
+    <section className="cheats">
+      <h2>{t('cheats')}</h2>
+      <dl>
+        {CHEATS[lang].map(([combo, what]) => (
+          <div key={combo}><dt>{combo}</dt><dd>{what}</dd></div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
+export function Setup() {
+  return (
+    <div className="setup">
+      <div className="column">
+        <Device />
+        <Options />
+        <Monitor />
+      </div>
+      <div className="column">
+        <Mapping />
+      </div>
+      <div className="column">
+        <Cheats />
+      </div>
+    </div>
+  )
+}
