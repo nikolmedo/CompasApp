@@ -145,9 +145,11 @@ function LessonPlayer({ id }: { id: string }) {
         ? t('listening')
         : check.kind === 'echo' && state.phase === 'playing'
           ? state.slip ? t('wrongNote') : t('yourTurn')
-          : state.slip
-            ? check.kind === 'count' ? (state.dynamics?.fullLevel ? t('fullLevelOn') : t('needRange')) : t('wrongNote')
-            : ''
+          : state.dynamics?.fullLevel
+            ? t('fullLevelOn')
+            : state.slip
+              ? check.kind === 'count' ? t('needRange') : t('wrongNote')
+              : ''
 
   return (
     <div className="lesson">

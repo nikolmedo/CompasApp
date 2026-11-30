@@ -7,6 +7,7 @@ import {
 } from '../core/loop'
 import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
+  trackFullLevel,
   type ActionId,
 } from '../core/mapping'
 import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
@@ -722,6 +723,9 @@ function handleSysex(data: Uint8Array) {
   }
 }
 
+/** Consecutive pad hits that arrived at full velocity; see `trackFullLevel`. */
+let fullHits = 0
+
 /** The controller's own SHIFT button, tracked so transport buttons do their second function. */
 let deviceShift = false
 
@@ -788,6 +792,11 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
       // With SHIFT held the pads are mode switches on the device, which reports them over SysEx.
       if (deviceShift) return
       if (Math.floor(resolved.index / 8) !== state.bank) set({ bank: Math.floor(resolved.index / 8) })
+      {
+        const tracked = trackFullLevel(fullHits, resolved.velocity)
+        fullHits = tracked.streak
+        if (tracked.fullLevel !== null && tracked.fullLevel !== state.fullLevel) set({ fullLevel: tracked.fullLevel })
+      }
       return padDown(resolved.index, resolved.velocity / 127)
     }
     case 'padPressure':

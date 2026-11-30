@@ -327,3 +327,14 @@ export function readDeviceReport(message: AkaiSysex): DeviceReport | null {
 
 /** Octave -4..4 from the reported value, given which value means octave 0. */
 export const octaveFromReport = (value: number, centre: number) => Math.min(4, Math.max(-4, value - centre))
+
+/**
+ * Full Level is switched on the device and not reported, but it shows in the pads:
+ * every hit arrives at velocity 127. Feed each pad velocity (0-127) with the running
+ * count of consecutive full hits; four in a row means it is on, one softer hit means it is off.
+ */
+export function trackFullLevel(streak: number, velocity: number): { streak: number; fullLevel: boolean | null } {
+  if (velocity < 127) return { streak: 0, fullLevel: false }
+  const next = streak + 1
+  return { streak: next, fullLevel: next >= 4 ? true : null }
+}

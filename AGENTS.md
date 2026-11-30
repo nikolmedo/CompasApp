@@ -105,7 +105,7 @@ The same control message can arrive on more than one control port. `isEcho` in `
 | App to device | `10` | font, line, ASCII, `00` | Text for a row |
 | App to device | `14` | font, line, justify, fg, bg | Row colours, each as 5-6-5 (`r*31`, `g*63`, `b*31`) |
 
-**Not sent by the device:** ARP, LATCH, NOTE REPEAT and Full Level. Do not try to mirror them. If you need a new report, capture it with the MIDI monitor in Setup and add the real bytes to a test.
+**Not sent by the device:** ARP, LATCH, NOTE REPEAT and Full Level. Do not try to mirror the first three. Full Level is inferred from the pads instead: with it on, every pad Note On arrives at velocity 127 while poly pressure still varies (`trackFullLevel`). If you need a new report, capture it with the MIDI monitor in Setup and add the real bytes to a test.
 
 ## Common tasks
 
