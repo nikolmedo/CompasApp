@@ -1,0 +1,149 @@
+# AGENTS.md
+
+Guide for AI agents and new contributors working on Compas, a desktop looper and learning app for the Akai MPK mini IV. Read this before changing code. User-facing documentation is in [README.md](README.md).
+
+## Quick path
+
+1. `npm install`
+2. `npm test` and `npm run build` must both pass before and after your change.
+3. Put logic in `src/core` with a test. Keep browser APIs out of that folder.
+4. Run the app (`npm run app`) and exercise what you changed. Tests do not cover audio, MIDI hardware or the UI.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | Unit tests (Vitest), all in `src/core/core.test.ts` |
+| `npm run build` | `tsc --noEmit`, then the Vite bundle into `dist/` |
+| `npm run dev` | Renderer dev server on port 5183 |
+| `npm run app:dev` | Electron pointed at the dev server (start `npm run dev` first) |
+| `npm run app` | Build, then open Electron on `dist/` |
+| `npm run dist:win` / `npm run dist:mac` | Installer into `release/`. The mac target must run on a Mac |
+
+There is no linter or formatter configured. Match the surrounding style: no semicolons, single quotes, 2-space indent, lines up to about 150 columns.
+
+## Architecture
+
+```
+electron/main.cjs        Window, navigation lock, MIDI + SysEx permission
+src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
+  theory.ts              19 scales, chord building, snapping to scale
+  arp.ts                 Arpeggiator: modes, divisions, swing, pattern steps
+  loop.ts                Loop notes, quantize, windowed scheduling, edit ops, MIDI file export
+  mapping.ts             MIDI parsing, control mapping, MIDI learn, device SysEx reports
+  display.ts             Messages that draw on the MPK's own screen
+  coach.ts               Lesson scoring and the next-step suggestion rules
+  core.test.ts           Tests for everything above
+src/audio/
+  engine.ts              Synth voices, drums, FX. Works on any BaseAudioContext
+  sounds.ts              Instrument and drum kit definitions (data)
+src/state/
+  store.ts               Zustand store: all app state, persistence
+  performer.ts           Transport, scheduler, recording, undo, MIDI input, export
+  deviceDisplay.ts       Keeps the MPK screen in step with the store
+src/lessons/
+  lessons.ts             Lesson content (data, English + Spanish)
+  runner.ts              Runs a lesson step and decides pass or fail
+src/i18n/strings.ts      Every UI string, in `es` and `en`
+src/ui/                  React views: Controller, Loop, SidePanel, Learn, Setup
+```
+
+### How a note travels
+
+1. Input arrives from Web MIDI (`handleMidi` in `performer.ts`), the on-screen controller, or the computer keyboard.
+2. MIDI is decoded by `parseMidi`, then `resolve` in `core/mapping.ts` turns it into a meaning: key, pad, knob, action, shift, encoder.
+3. `keyDown` / `padDown` apply octave, scale, chord and arp when the input is on-screen (or when `processMidi` is on), sound the note through `Engine`, and record it if recording.
+4. `performer.ts` emits a `PerformEvent`. The lesson runner listens to these to validate steps.
+5. The scheduler (`tick`, every 25 ms, 120 ms lookahead) plays the loop, metronome, arpeggiator and note repeat at exact audio-clock times.
+
+### Rules that keep it working
+
+- **Timing uses the audio clock.** Schedule with `AudioContext.currentTime`, never `setTimeout`, for anything audible.
+- **`src/core` stays pure.** If a function needs `document`, `AudioContext` or `navigator`, it belongs in `src/state`, `src/audio` or `src/ui`.
+- **State lives in the store.** Non-serializable things (audio nodes, MIDI ports, timers, undo stacks) live in module scope inside `performer.ts`.
+- **Hot paths skip React.** Scheduled notes light pads and keys by toggling a class on `[data-pad]` / `[data-key]` elements (`flash` in `performer.ts`). The playhead is moved in a `requestAnimationFrame` loop.
+- **Every edit to recorded notes is one undo step.** Call `pushUndo()` before changing `tracks[].notes`.
+- **One engine, two modes.** Guided and Pro share all logic. Pro only shows more controls. Do not fork behaviour by mode.
+
+## MPK mini IV protocol
+
+The User Guide does not publish these. They come from Akai's control scripts for FL Studio and Ableton Live and from captures on a real device. Constants live in `src/core/mapping.ts` and `src/core/display.ts`.
+
+**Ports.** The device exposes five. Port 1 carries performance data. Ports 2 to 4 carry control data. Port 5 is the DIN output. `portRole()` classifies them by name.
+
+| OS | Performance | Control | DIN |
+| --- | --- | --- | --- |
+| Windows | `MPK mini IV` | `MIDIIN2..4 (MPK mini IV)` | `MIDIOUT5 (MPK mini IV)` |
+| macOS | `... MIDI Port` | `... DAW Port`, `... Plugin Port`, `... Software Control Port` | `... Din Port` |
+
+**DAW mode controls.** Control ports, channel 1, Control Change, value 127 on press.
+
+| Control | CC | Notes |
+| --- | --- | --- |
+| Knobs 1 to 8 | 24 to 31 | Relative, two's complement: `value >= 64` means `value - 128` |
+| Encoder turn / push | 14 / 13 | Turn is relative, same encoding |
+| SHIFT | 17 | 127 down, 0 up |
+| UNDO, LOOP, PLAY, RECORD, OVERDUB | 73, 74, 76, 77, 78 | |
+| − / + | 80 / 81 | |
+| TAP TEMPO | 82 | |
+| Pads | notes 36 to 51, channel 10 | Performance port. Bank A is 36 to 43 |
+
+The same control message can arrive on more than one control port. `isEcho` in `performer.ts` drops the copy.
+
+**SysEx.** Frame: `F0 47 00 5D <id> <lenHi> <lenLo> <payload> F7`.
+
+| Direction | Id | Payload | Meaning |
+| --- | --- | --- | --- |
+| Device to app | `2A` | `00` / `01` / `02` | Pad mode: Notes / Prog Chng / CC# |
+| Device to app | `3A` | `00` / `01` | Pad bank A / B |
+| Device to app | `3B` | one byte | Octave, raw. Centre assumed 4, self-corrects from played notes |
+| Device to app | `6A` | `00 25 xx` / `00 21 xx` | Chords / Scales mode changed. Same message for on and off, so the app toggles |
+| Device to app | `19` | empty | Asks who owns the screen. Reply with `19` + `02` + screen id |
+| App to device | `1C` | owner + 16-byte id | Take the screen (`02`) or give it back (`00`) |
+| App to device | `10` | font, line, ASCII, `00` | Text for a row |
+| App to device | `14` | font, line, justify, fg, bg | Row colours, each as 5-6-5 (`r*31`, `g*63`, `b*31`) |
+
+**Not sent by the device:** ARP, LATCH, NOTE REPEAT and Full Level. Do not try to mirror them. If you need a new report, capture it with the MIDI monitor in Setup and add the real bytes to a test.
+
+## Common tasks
+
+| Task | Where | Remember |
+| --- | --- | --- |
+| Add an instrument or kit | `src/audio/sounds.ts` | Data only. A kit needs 16 pads |
+| Add a lesson | `src/lessons/lessons.ts` | Text in `es` and `en`. Use an existing `StepCheck` kind when possible |
+| Add a UI string | `src/i18n/strings.ts` | Add to both `es` and `en`. The type forces it |
+| Add a persisted setting | `src/state/store.ts` | Add to `State`, `initial` and `PERSISTED` |
+| Change mapping defaults | `src/core/mapping.ts` | Bump `MAPPING_VERSION` so saved mappings are replaced |
+| Add a coach tip | `src/core/coach.ts` + `TIPS` in `strings.ts` | `suggest` is ordered by priority. Add a test |
+| Handle a new device message | `resolve` or `readDeviceReport` in `mapping.ts`, then `handleMidi` / `handleSysex` | Test with the captured bytes |
+
+## Testing
+
+- Logic changes need a test in `src/core/core.test.ts`. Write the failing test first when the behaviour is clear.
+- Tests assert observable results through public functions. Device behaviour is tested with bytes captured from the real controller, quoted in the test.
+- What tests cannot see: sound, MIDI hardware, layout. For those, run the app. State in your report what you ran and what you could not verify.
+- Never claim hardware behaviour you did not observe. The device-facing code has been wrong before when it was guessed.
+
+## Gotchas
+
+- **Vite dev and module identity.** After hot reload, importing a module by URL from the console can give a second copy with its own state. Restart the dev server before driving the app from DevTools.
+- **Windows MIDI is exclusive.** An open DAW locks the ports and `input.open()` rejects. The app shows this as `portBusy`.
+- **SysEx needs permission.** `electron/main.cjs` must allow `midi` and `midiSysex` in both the request and the check handler.
+- **SysEx bytes must be below `0x80`.** `screenText` folds text to ASCII and truncates. Keep it that way.
+- **`dist/` is the Vite bundle, `release/` is the installer.** Do not point electron-builder back at `dist`.
+- **Electron on macOS is untested.** Port names for macOS come from the manual, not from a device.
+
+## Conventions
+
+- Code, comments, identifiers, UI source strings and docs are in English. Spanish exists only as a translation in `strings.ts` and `lessons.ts`.
+- Commits follow Conventional Commits (`feat:`, `fix:`, `docs:`, with a scope when it helps). Keep tests and docs in the same commit as the behaviour.
+- Comments explain why, not what. No commented-out code.
+- Prefer extending a pure function in `src/core` over adding logic to a component.
+- `odd/tasks/compas-app.md` is the project's decision log, with the device captures quoted verbatim. Append to it when a requirement changes or new hardware evidence arrives.
+
+## Do not
+
+- Do not add network calls, telemetry or remote assets. The app is offline by design and the CSP enforces it.
+- Do not send SysEx ids other than the ones listed above. Several ids in Akai's scripts change device settings or enter firmware update mode.
+- Do not add a dependency for something the platform already does (Web Audio, Web MIDI, Popover, CSS anchor positioning).
+- Do not commit `release/`, `dist/` or `node_modules/`.
