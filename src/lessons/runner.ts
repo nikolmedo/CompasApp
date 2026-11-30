@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { advanceSequence, evaluateTiming, holdsChord, type TimingResult } from '../core/coach'
+import { advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, type DynamicsResult, type TimingResult } from '../core/coach'
 import { inScale, pitchClass, SCALES } from '../core/theory'
 import { audio, audioTime, onPerform, outputLatency, stop, type PerformEvent } from '../state/performer'
 import { armedTrack, drumTrack, get, set, useStore } from '../state/store'
@@ -15,13 +15,16 @@ interface LessonState {
   /** Set when the last note was wrong, cleared by the next correct one. */
   slip: boolean
   result: TimingResult | null
+  /** Strength of each hit in a soft-and-loud step, oldest first. */
+  hits: number[]
+  dynamics: DynamicsResult | null
   /** Audio-clock time at which the groove's first bar starts; drives the moving playhead. */
   grooveStart: number
   round: number
   finished: boolean
 }
 
-const fresh: LessonState = { stepIndex: 0, phase: 'waiting', progress: 0, slip: false, result: null, grooveStart: 0, round: 0, finished: false }
+const fresh: LessonState = { stepIndex: 0, phase: 'waiting', progress: 0, slip: false, result: null, hits: [], dynamics: null, grooveStart: 0, round: 0, finished: false }
 export const useLesson = create<LessonState>(() => fresh)
 const lesson = useLesson.getState
 const update = useLesson.setState
@@ -30,6 +33,8 @@ let position = 0
 let velocities: number[] = []
 let hits: { pad: number; time: number }[] = []
 let phrase: number[] = []
+/** A lesson only counts as done when every step was actually passed. */
+let skippedAny = false
 let timers: ReturnType<typeof setTimeout>[] = []
 const later = (fn: () => void, ms: number) => timers.push(setTimeout(fn, ms))
 const cancelTimers = () => {
@@ -56,6 +61,7 @@ function beginStep(stepIndex: number) {
 export function startLesson(id: string) {
   stop()
   set({ lessonId: id, view: 'learn' })
+  skippedAny = false
   beginStep(0)
 }
 
@@ -74,11 +80,17 @@ export function nextStep() {
   const total = id ? (lessonById(id)?.steps.length ?? 0) : 0
   const next = lesson().stepIndex + 1
   if (next < total) return beginStep(next)
-  if (id) set((state) => ({ lessonsDone: { ...state.lessonsDone, [id]: true } }))
+  if (id && !skippedAny) set((state) => ({ lessonsDone: { ...state.lessonsDone, [id]: true } }))
   update({ finished: true })
 }
 
 export const retryStep = () => beginStep(lesson().stepIndex)
+
+/** Moves on without passing the step, so no exercise can ever block the rest of the lesson. */
+export function skipStep() {
+  skippedAny = true
+  nextStep()
+}
 
 // ---------- groove: play pads against the click ----------
 
@@ -193,9 +205,14 @@ function onEvent(event: PerformEvent) {
     if (!matches || (event.type !== 'key' && event.type !== 'pad')) return
     position++
     velocities.push(event.velocity)
-    const spread = Math.max(...velocities) - Math.min(...velocities)
-    const enoughRange = check.velocitySpread === undefined || spread >= check.velocitySpread
-    update({ progress: Math.min(1, position / check.amount), slip: position >= check.amount && !enoughRange })
+    const dynamics = check.velocitySpread === undefined ? null : evaluateDynamics(velocities, check.velocitySpread)
+    const enoughRange = dynamics === null || dynamics.enough
+    update({
+      progress: Math.min(1, position / check.amount),
+      slip: position >= check.amount && !enoughRange,
+      hits: dynamics ? velocities.slice(-16) : [],
+      dynamics,
+    })
     if (position >= check.amount && enoughRange) pass()
   } else if (check.kind === 'groove' && event.type === 'pad' && (state.phase === 'playing' || state.phase === 'countIn')) {
     hits.push({ pad: event.index, time: audioTime() })

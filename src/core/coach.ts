@@ -58,6 +58,27 @@ export function holdsChord(held: Iterable<number>, wanted: number[]): boolean {
   return wanted.every((note) => classes.has(pitchClass(note)))
 }
 
+export interface DynamicsResult {
+  /** Softest and hardest hit so far, 0-1. */
+  softest: number
+  hardest: number
+  enough: boolean
+  /** Every hit arrived at full strength: the controller's Full Level is almost certainly on. */
+  fullLevel: boolean
+}
+
+/** Judges a "play soft and loud" exercise from the velocities played so far (0-1). */
+export function evaluateDynamics(velocities: number[], requiredSpread: number): DynamicsResult {
+  const softest = Math.min(...velocities)
+  const hardest = Math.max(...velocities)
+  return {
+    softest,
+    hardest,
+    enough: hardest - softest >= requiredSpread,
+    fullLevel: velocities.length >= 3 && softest >= 0.99,
+  }
+}
+
 export interface PlayedNote {
   note: number
   velocity: number

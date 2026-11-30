@@ -4,7 +4,7 @@ import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepSt
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
-import { advanceSequence, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
+import { advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
   it('has the 19 scales of the MPK mini IV, each starting on its root', () => {
@@ -324,6 +324,13 @@ describe('lesson evaluation', () => {
     expect(rushed.score).toBeLessThan(75)
     expect(evaluateTiming([0, 0.5, 1], [0, 1], 120).extra).toBe(1)
     expect(evaluateTiming([], [0, 1], 120).score).toBe(0)
+  })
+
+  it('judges soft-and-loud playing and recognises Full Level', () => {
+    expect(evaluateDynamics([0.5, 0.9, 0.6], 0.18)).toMatchObject({ softest: 0.5, hardest: 0.9, enough: true, fullLevel: false })
+    expect(evaluateDynamics([0.8, 0.9, 0.85], 0.18)).toMatchObject({ enough: false, fullLevel: false })
+    expect(evaluateDynamics([1, 1, 1, 1], 0.18)).toMatchObject({ enough: false, fullLevel: true })
+    expect(evaluateDynamics([1, 1], 0.18).fullLevel).toBe(false)
   })
 
   it('follows note sequences by pitch class and detects held chords', () => {

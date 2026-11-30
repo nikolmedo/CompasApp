@@ -3,7 +3,7 @@ import { PAD_COLORS, PAD_NAMES } from '../audio/sounds'
 import { NOTE_NAMES, SOLFEGE } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { lessonById, LESSONS, type StepCheck } from '../lessons/lessons'
-import { demoGroove, leaveLesson, nextStep, replayEcho, retryStep, startEcho, startGroove, startLesson, useLesson } from '../lessons/runner'
+import { demoGroove, leaveLesson, nextStep, replayEcho, retryStep, skipStep, startEcho, startGroove, startLesson, useLesson } from '../lessons/runner'
 import { audioTime } from '../state/performer'
 import { useStore } from '../state/store'
 import { Controller } from './Controller'
@@ -90,6 +90,25 @@ function Target({ check }: { check: StepCheck }) {
   )
 }
 
+/** One bar per hit, as tall as it was hard, with the softest and hardest values in MIDI terms (1-127). */
+function Dynamics({ required }: { required: number }) {
+  const t = useT()
+  const hits = useLesson((s) => s.hits)
+  const dynamics = useLesson((s) => s.dynamics)
+  if (!dynamics) return null
+  const midi = (value: number) => Math.round(value * 127)
+  return (
+    <div className="dynamics">
+      <div className="hit-bars" aria-hidden="true">
+        {hits.map((hit, i) => <i key={i} style={{ height: `${Math.max(6, hit * 100)}%` }} />)}
+      </div>
+      <p className="mono">
+        {t('softest')} {midi(dynamics.softest)} · {t('hardest')} {midi(dynamics.hardest)} · {t('rangeNeeded')} {midi(required)}
+      </p>
+    </div>
+  )
+}
+
 function LessonPlayer({ id }: { id: string }) {
   const t = useT()
   const lang = useStore((s) => s.lang)
@@ -124,7 +143,7 @@ function LessonPlayer({ id }: { id: string }) {
         : check.kind === 'echo' && state.phase === 'playing'
           ? state.slip ? t('wrongNote') : t('yourTurn')
           : state.slip
-            ? check.kind === 'count' ? t('needRange') : t('wrongNote')
+            ? check.kind === 'count' ? (state.dynamics?.fullLevel ? t('fullLevelOn') : t('needRange')) : t('wrongNote')
             : ''
 
   return (
@@ -137,6 +156,7 @@ function LessonPlayer({ id }: { id: string }) {
 
         <Target check={check} />
         {check.kind === 'groove' && <GrooveGrid check={check} />}
+        {check.kind === 'count' && check.velocitySpread !== undefined && <Dynamics required={check.velocitySpread} />}
 
         <div className="actions">
           {check.kind === 'groove' && !passed && (
@@ -157,6 +177,7 @@ function LessonPlayer({ id }: { id: string }) {
               {state.stepIndex + 1 < lesson.steps.length ? t('next') : t('finish')}
             </button>
           )}
+          {!passed && <button type="button" className="link skip" onClick={skipStep}>{t('skip')}</button>}
         </div>
 
         <div className={`meter${passed ? ' passed' : ''}`}><i style={{ width: `${state.progress * 100}%` }} /></div>
