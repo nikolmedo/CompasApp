@@ -3,6 +3,7 @@
   "productName": "Compas",
   "version": "0.1.0",
   "description": "Loop, play and learn companion app for the Akai MPK mini IV",
+  "author": "Nicolás Olmedo",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
@@ -20,11 +21,29 @@
       "electron/**"
     ],
     "win": {
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "mac": {
-      "target": "dmg",
-      "category": "public.app-category.music"
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.music",
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
     },
     "directories": {
       "output": "release"

@@ -1,0 +1,115 @@
+name: Release
+
+# Publishing a GitHub release builds the Windows installer and the macOS disk
+# images and attaches them to that release. "Run workflow" builds the same files
+# without a release and keeps them as workflow artifacts, to try a build first.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # One platform failing must not discard the other platform's installer.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            target: --win
+            files: release/*.exe
+          - name: macOS
+            os: macos-latest
+            target: --mac
+            files: release/*.dmg
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The installer carries the version of the release tag (v1.2.0 -> 1.2.0).
+      # A tag that is not a version stops here with a readable message, before any build time is spent.
+      - name: Set version from the release tag
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${TAG#v}"
+          if ! node -e "process.exit(require('semver').valid(process.argv[1]) ? 0 : 1)" "$VERSION"; then
+            echo "::error::Release tag '$TAG' is not a version. Use a tag like v1.2.0."
+            exit 1
+          fi
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Test
+        run: npm test
+
+      - name: Build the app
+        run: npm run build
+
+      # macOS builds are signed and notarized when the signing secrets exist.
+      # Without them the build is unsigned, which still runs after the user
+      # approves it in System Settings (see the README). Only a yes/no flag is
+      # written to the environment file; the secrets themselves are passed to the
+      # packaging step directly, so a multi-line value cannot corrupt that file.
+      - name: Check for a macOS signing certificate
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+        run: |
+          if [ -n "$CSC_LINK" ]; then
+            echo "MAC_SIGNED=true" >> "$GITHUB_ENV"
+            echo "Signing with the configured certificate."
+          else
+            echo "No signing certificate configured: building unsigned."
+          fi
+
+      - name: Package (signed macOS)
+        if: env.MAC_SIGNED == 'true'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx electron-builder ${{ matrix.target }} --publish never
+
+      - name: Package
+        if: env.MAC_SIGNED != 'true'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder ${{ matrix.target }} --publish never
+
+      - name: Attach installers to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" ${{ matrix.files }} --clobber
+
+      - name: Keep installers as workflow artifacts
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: compas-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error

@@ -20,6 +20,8 @@ Guide for AI agents and new contributors working on Compas, a desktop looper and
 | `npm run app` | Build, then open Electron on `dist/` |
 | `npm run dist:win` / `npm run dist:mac` | Installer into `release/`. The mac target must run on a Mac |
 
+Releases are built by `.github/workflows/release.yml` when a GitHub release is published: it sets the version from the tag, runs the tests, packages Windows and macOS and attaches the installers. Keep the installer file patterns in that workflow in step with `artifactName` in `package.json`.
+
 There is no linter or formatter configured. Match the surrounding style: no semicolons, single quotes, 2-space indent, lines up to about 150 columns.
 
 ## Architecture

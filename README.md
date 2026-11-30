@@ -97,7 +97,16 @@ With an MPK mini IV:
 
 Without a controller: `A W S E D F T G Y H U J K` play notes, `1` to `8` hit the pads, `Z` and `X` change octave, `Space` plays and `R` records.
 
-## Build an installer
+## Download
+
+Installers are attached to each [release](../../releases): a `.exe` for Windows (x64 and ARM64) and a `.dmg` for macOS (one for Apple Silicon, one for Intel).
+
+The builds are not code-signed yet, so the system asks before the first launch:
+
+- **Windows:** on the SmartScreen notice choose **More info**, then **Run anyway**.
+- **macOS:** open the app once, then allow it under **System Settings → Privacy & Security → Open Anyway**.
+
+## Build an installer yourself
 
 ```bash
 npm run dist:win   # Windows installer, run on Windows
@@ -106,6 +115,12 @@ npm run dist:mac   # macOS dmg, run on a Mac
 
 Output goes to `release/`.
 
+### Publishing a release
+
+Create a release on GitHub with a version tag such as `v1.2.0` and publish it. The tag must be a full version number, and it must point to a commit that already contains the workflow file. The [release workflow](.github/workflows/release.yml) runs the tests, builds both platforms with that version number and attaches the installers to the release. To try a build without releasing, run the workflow by hand from the Actions tab; the files are kept as workflow artifacts.
+
+To ship signed and notarized macOS builds, add these repository secrets: `MAC_CSC_LINK` (base64 of the Developer ID `.p12`, on one line: `base64 -w0` on Linux), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Without them the workflow builds unsigned.
+
 ## Good to know
 
 - **Sounds are synthesized.** Twelve instruments and four drum kits are generated in the app, which is why it is small and works offline. They are good for practice and sketching, not a replacement for a sampled piano. You can load your own audio files onto the pads.
@@ -113,7 +128,7 @@ Output goes to `release/`.
 - **ARP, LATCH and NOTE REPEAT are not mirrored.** The controller does not report those buttons to the computer. They work on the device as usual.
 - **Chord and Scale are mirrored as toggles.** The controller sends the same message for on and off, so if the two ever disagree, press the on-screen button once.
 - **Using a custom preset on the MPK?** Setup has MIDI learn for pads, knobs and buttons, plus a monitor that shows every message the device sends.
-- **macOS builds are configured but not yet tested** on a Mac.
+- **macOS builds are produced by CI but have not been tested** on a Mac yet.
 
 ## Under the hood
 
