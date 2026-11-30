@@ -40,6 +40,8 @@ export function quantizeNotes(notes: LoopNote[], grid: number, loopBeats: number
 export interface ScheduledNote extends LoopNote {
   /** Absolute beat (not wrapped) at which this occurrence starts. */
   at: number
+  /** The loop note this occurrence comes from. */
+  source: LoopNote
 }
 
 /**
@@ -54,7 +56,7 @@ export function notesInWindow(notes: LoopNote[], from: number, to: number, loopB
   for (let cycle = firstCycle; cycle <= lastCycle; cycle++) {
     for (const note of notes) {
       const at = cycle * loopBeats + note.start
-      if (at >= from && at < to) out.push({ ...note, at })
+      if (at >= from && at < to) out.push({ ...note, at, source: note })
     }
   }
   return out.sort((a, b) => a.at - b.at)

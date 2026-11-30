@@ -1,0 +1,202 @@
+import { create } from 'zustand'
+import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
+import type { Tip } from '../core/coach'
+import type { GridId, Track } from '../core/loop'
+import { DEFAULT_MAPPING, type ActionId, type Mapping, type PortRole } from '../core/mapping'
+import type { ChordType, NonScale, ScaleId } from '../core/theory'
+
+export type Lang = 'es' | 'en'
+export type Mode = 'beginner' | 'pro'
+export type View = 'play' | 'learn' | 'setup'
+export type Panel = 'coach' | 'arp' | 'mixer' | 'song'
+
+export const KNOBS = ['tone', 'resonance', 'attack', 'release', 'reverb', 'delay', 'keysVolume', 'padsVolume'] as const
+export type KnobId = (typeof KNOBS)[number]
+
+export type LearnTarget =
+  | { type: 'pad'; index: number }
+  | { type: 'knob'; index: number }
+  | { type: 'action'; id: ActionId }
+
+export interface PortInfo {
+  id: string
+  name: string
+  role: PortRole
+}
+
+export interface State {
+  lang: Lang
+  mode: Mode
+  view: View
+  panel: Panel
+
+  key: number
+  scale: ScaleId
+  nonScale: NonScale
+  scaleOn: boolean
+  chordOn: boolean
+  chordType: ChordType
+  inversion: number
+  octave: number
+  transpose: number
+  arpOn: boolean
+  latch: boolean
+  freeze: boolean
+  arp: ArpSettings
+  noteRepeat: boolean
+  repeatDivision: Division
+  fullLevel: boolean
+  shift: boolean
+  /** 0 = bank A, 1 = bank B. */
+  bank: number
+  knobs: number[]
+  bend: number
+  mod: number
+  sustain: boolean
+
+  bpm: number
+  bars: number
+  playing: boolean
+  recording: boolean
+  countingIn: boolean
+  metronome: boolean
+  quantize: GridId
+  tracks: Track[]
+  /** Id of the keys track that live playing goes to. */
+  armed: string
+  sampleNames: Record<number, string>
+  canUndo: boolean
+  canRedo: boolean
+  lastTakeOffsetMs: number | null
+
+  midiStatus: 'idle' | 'unsupported' | 'denied' | 'ready'
+  inputs: PortInfo[]
+  outputs: PortInfo[]
+  portBusy: boolean
+  mapping: Mapping
+  /** Run MIDI input through the app's own scale, chord and arp (off by default: the MPK already does this). */
+  processMidi: boolean
+  clockOut: boolean
+  learn: LearnTarget | null
+  monitor: string[]
+
+  activeKeys: number[]
+  activePads: number[]
+  padPressure: number
+  lcd: { big: string; sub: string }
+  tip: Tip
+  lessonsDone: Record<string, boolean>
+  lessonId: string | null
+}
+
+const defaultTracks = (): Track[] => [
+  { id: 'drums', kind: 'drums', sound: '808', volume: 0.9, muted: false, notes: [] },
+  { id: 'keys1', kind: 'keys', sound: 'epiano', volume: 0.8, muted: false, notes: [] },
+  { id: 'keys2', kind: 'keys', sound: 'subbass', volume: 0.8, muted: false, notes: [] },
+  { id: 'keys3', kind: 'keys', sound: 'pluck', volume: 0.7, muted: false, notes: [] },
+]
+
+const initial: State = {
+  lang: typeof navigator !== 'undefined' && navigator.language.startsWith('es') ? 'es' : 'en',
+  mode: 'beginner',
+  view: 'play',
+  panel: 'coach',
+  key: 0,
+  scale: 'Maj',
+  nonScale: 'Trans',
+  scaleOn: false,
+  chordOn: false,
+  chordType: '1-3-5',
+  inversion: 0,
+  octave: 0,
+  transpose: 0,
+  arpOn: false,
+  latch: false,
+  freeze: false,
+  arp: DEFAULT_ARP,
+  noteRepeat: false,
+  repeatDivision: '1/16',
+  fullLevel: false,
+  shift: false,
+  bank: 0,
+  knobs: [0.5, 0, 0, 0.5, 0.2, 0, 0.8, 0.8],
+  bend: 0,
+  mod: 0,
+  sustain: false,
+  bpm: 96,
+  bars: 2,
+  playing: false,
+  recording: false,
+  countingIn: false,
+  metronome: true,
+  quantize: '1/16',
+  tracks: defaultTracks(),
+  armed: 'keys1',
+  sampleNames: {},
+  canUndo: false,
+  canRedo: false,
+  lastTakeOffsetMs: null,
+  midiStatus: 'idle',
+  inputs: [],
+  outputs: [],
+  portBusy: false,
+  mapping: DEFAULT_MAPPING,
+  processMidi: false,
+  clockOut: false,
+  learn: null,
+  monitor: [],
+  activeKeys: [],
+  activePads: [],
+  padPressure: 0,
+  lcd: { big: '', sub: '' },
+  tip: { id: 'startHere', action: 'openLessons' },
+  lessonsDone: {},
+  lessonId: null,
+}
+
+/** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
+const PERSISTED = [
+  'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
+  'metronome', 'quantize', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'lessonsDone',
+] as const satisfies readonly (keyof State)[]
+
+const STORAGE_KEY = 'compas.v1'
+
+function load(): Partial<State> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<State>
+    return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
+  } catch {
+    return {}
+  }
+}
+
+export const useStore = create<State>(() => ({ ...initial, ...(typeof localStorage !== 'undefined' ? load() : {}) }))
+
+export const get = useStore.getState
+export const set = useStore.setState
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+useStore.subscribe((state, previous) => {
+  if (!PERSISTED.some((key) => state[key] !== previous[key])) return
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(PERSISTED.map((key) => [key, state[key]]))))
+    } catch {
+      // Storage full or unavailable: the session keeps working, it just will not be restored.
+    }
+  }, 400)
+})
+
+export const loopBeats = (state: Pick<State, 'bars'>) => state.bars * 4
+export const armedTrack = (state: State) => state.tracks.find((track) => track.id === state.armed) ?? state.tracks[1]
+export const drumTrack = (state: State) => state.tracks[0]
+
+export function updateTrack(id: string, patch: Partial<Track>) {
+  set((state) => ({ tracks: state.tracks.map((track) => (track.id === id ? { ...track, ...patch } : track)) }))
+}
+
+export function newSong() {
+  set({ tracks: defaultTracks(), armed: 'keys1', canUndo: false, canRedo: false, lastTakeOffsetMs: null })
+}
