@@ -5,7 +5,7 @@ import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import {
-  audio, audioTime, clearTrack, deleteNotes, loadPreset, moveNotes, positionBeats, previewNote, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, undo,
+  audio, audioTime, clearTrack, deleteNotes, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, undo,
 } from '../state/performer'
 import { set, updateTrack, useStore } from '../state/store'
 
@@ -345,6 +345,7 @@ export function Tracks() {
     <section className={`tracks${recording ? ' recording' : ''}${editing ? ' editing' : ''}`} aria-label="Loop">
       <div className="tracks-bar">
         {!editing && <PresetPicker />}
+        {!editing && <button type="button" disabled={!hasNotes} onClick={startFresh} title={t('newSongHint')}>{t('newSong')}</button>}
         {!editing && <span className="grow" />}
         {editing && <p className="hint">{t('editHint')}</p>}
         {editing && count > 0 && <span className="mono">{count} {t('selectedCount')}</span>}

@@ -5,9 +5,9 @@ import type { Tip } from '../core/coach'
 import { TIPS, useT } from '../i18n/strings'
 import { LESSONS } from '../lessons/lessons'
 import {
-  clearAll, clearPadSample, exportMidi, exportWav, loadPadSample, openSong, quantizeAll, saveSong, setArp, signal,
+  clearAll, clearPadSample, exportMidi, exportWav, loadPadSample, openSong, quantizeAll, saveSong, setArp, signal, startFresh,
 } from '../state/performer'
-import { newSong, set, useStore, type Panel } from '../state/store'
+import { set, useStore, type Panel } from '../state/store'
 
 function runTipAction(action: NonNullable<Tip['action']>) {
   const state = useStore.getState()
@@ -179,7 +179,7 @@ function SongPanel() {
         <button type="button" onClick={exportMidi}>{t('exportMidi')}</button>
         <button type="button" onClick={quantizeAll}>{t('quantizeNow')}</button>
         <button type="button" onClick={clearAll}>{t('clearAll')}</button>
-        <button type="button" onClick={newSong}>{t('newSong')}</button>
+        <button type="button" onClick={startFresh}>{t('newSong')}</button>
       </div>
       <input
         ref={input} type="file" accept=".json,application/json" hidden

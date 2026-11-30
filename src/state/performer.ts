@@ -13,7 +13,7 @@ import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
 import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
 import { DISPLAY } from '../core/display'
 import { answerScreenQuery, setDisplayOutput } from './deviceDisplay'
-import { armedTrack, drumTrack, get, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
+import { armedTrack, defaultTracks, drumTrack, get, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
 
 export type InputSource = 'ui' | 'midi'
 
@@ -168,22 +168,35 @@ export function setBars(bars: number) {
 
 // ---------- undo ----------
 
-/** Notes per track plus the loop length they were recorded against. */
+/** Everything a loop is: notes and sound per track, its length and its tempo. */
 interface Snapshot {
   bars: number
+  bpm: number
   notes: Record<string, LoopNote[]>
+  sounds: Record<string, string>
 }
 const undoStack: Snapshot[] = []
 const redoStack: Snapshot[] = []
-const snapshot = (): Snapshot => ({
-  bars: get().bars,
-  notes: Object.fromEntries(get().tracks.map((track) => [track.id, track.notes])),
-})
-const restore = (snap: Snapshot) =>
+const snapshot = (): Snapshot => {
+  const state = get()
+  return {
+    bars: state.bars,
+    bpm: state.bpm,
+    notes: Object.fromEntries(state.tracks.map((track) => [track.id, track.notes])),
+    sounds: Object.fromEntries(state.tracks.map((track) => [track.id, track.sound])),
+  }
+}
+function restore(snap: Snapshot) {
   set((state) => ({
     bars: snap.bars,
-    tracks: state.tracks.map((track) => ({ ...track, notes: snap.notes[track.id] ?? track.notes })),
+    tracks: state.tracks.map((track) => ({
+      ...track,
+      notes: snap.notes[track.id] ?? track.notes,
+      sound: snap.sounds[track.id] ?? track.sound,
+    })),
   }))
+  if (snap.bpm !== get().bpm) setBpm(snap.bpm)
+}
 const syncUndo = () => set({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 })
 
 function pushUndo() {
@@ -270,6 +283,19 @@ export function loadPreset(id: string) {
   refreshMix()
   play()
   signal('preset')
+}
+
+/**
+ * Back to an empty loop with the default sounds, tempo and key. What was there
+ * stays one undo away (notes and loop length).
+ */
+export function startFresh() {
+  stop()
+  pushUndo()
+  set({ tracks: defaultTracks(), armed: 'keys1', bars: 2, key: 0, scale: 'Maj', lastTakeOffsetMs: null, editing: false, lcd: { big: '', sub: '' } })
+  setBpm(96)
+  refreshMix()
+  signal('fresh')
 }
 
 /** Snaps everything already recorded to the current grid. */

@@ -94,7 +94,7 @@ export interface State {
   lessonId: string | null
 }
 
-const defaultTracks = (): Track[] => [
+export const defaultTracks = (): Track[] => [
   { id: 'drums', kind: 'drums', sound: '808', volume: 0.9, muted: false, notes: [] },
   { id: 'keys1', kind: 'keys', sound: 'epiano', volume: 0.8, muted: false, notes: [] },
   { id: 'keys2', kind: 'keys', sound: 'subbass', volume: 0.8, muted: false, notes: [] },
@@ -207,6 +207,3 @@ export function updateTrack(id: string, patch: Partial<Track>) {
   set((state) => ({ tracks: state.tracks.map((track) => (track.id === id ? { ...track, ...patch } : track)) }))
 }
 
-export function newSong() {
-  set({ tracks: defaultTracks(), armed: 'keys1', canUndo: false, canRedo: false, lastTakeOffsetMs: null })
-}
