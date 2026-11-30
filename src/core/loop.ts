@@ -1,0 +1,116 @@
+export interface LoopNote {
+  /** Position in beats from the loop start, always within [0, loop length). */
+  start: number
+  /** Length in beats. Drum hits use a nominal length and ignore it on playback. */
+  duration: number
+  /** MIDI note for melodic tracks, pad index (0-15) for the drum track. */
+  note: number
+  velocity: number
+}
+
+export type TrackKind = 'drums' | 'keys'
+
+export interface Track {
+  id: string
+  kind: TrackKind
+  /** Instrument id for keys tracks, kit id for the drum track. */
+  sound: string
+  volume: number
+  muted: boolean
+  notes: LoopNote[]
+}
+
+export const GRIDS = { off: 0, '1/4': 1, '1/8': 0.5, '1/8T': 1 / 3, '1/16': 0.25, '1/16T': 1 / 6, '1/32': 0.125 } as const
+export type GridId = keyof typeof GRIDS
+
+const wrap = (beat: number, length: number) => ((beat % length) + length) % length
+
+/** Snaps a beat to the grid and wraps it into the loop. A grid of 0 only wraps. */
+export function quantizeBeat(beat: number, grid: number, loopBeats: number): number {
+  const snapped = grid > 0 ? Math.round(beat / grid) * grid : beat
+  // Float noise from triplet grids must not push a note past the loop end.
+  const wrapped = wrap(snapped, loopBeats)
+  return loopBeats - wrapped < 1e-6 ? 0 : wrapped
+}
+
+export function quantizeNotes(notes: LoopNote[], grid: number, loopBeats: number): LoopNote[] {
+  return notes.map((note) => ({ ...note, start: quantizeBeat(note.start, grid, loopBeats) }))
+}
+
+export interface ScheduledNote extends LoopNote {
+  /** Absolute beat (not wrapped) at which this occurrence starts. */
+  at: number
+}
+
+/**
+ * Occurrences of loop notes whose start falls in the absolute beat window
+ * [from, to). The window may span any number of loop repetitions.
+ */
+export function notesInWindow(notes: LoopNote[], from: number, to: number, loopBeats: number): ScheduledNote[] {
+  const out: ScheduledNote[] = []
+  if (to <= from || loopBeats <= 0) return out
+  const firstCycle = Math.floor(from / loopBeats)
+  const lastCycle = Math.floor((to - 1e-9) / loopBeats)
+  for (let cycle = firstCycle; cycle <= lastCycle; cycle++) {
+    for (const note of notes) {
+      const at = cycle * loopBeats + note.start
+      if (at >= from && at < to) out.push({ ...note, at })
+    }
+  }
+  return out.sort((a, b) => a.at - b.at)
+}
+
+/** Fits notes into a new loop length: shortening drops what no longer fits, doubling repeats the content. */
+export function resizeNotes(notes: LoopNote[], oldBeats: number, newBeats: number): LoopNote[] {
+  if (newBeats < oldBeats) return notes.filter((note) => note.start < newBeats)
+  const out: LoopNote[] = []
+  for (let offset = 0; offset < newBeats; offset += oldBeats) {
+    for (const note of notes) if (note.start + offset < newBeats) out.push({ ...note, start: note.start + offset })
+  }
+  return out
+}
+
+/** Standard MIDI file (format 1) of the loop, one track per loop track. Drums go to channel 10. */
+export function toMidiFile(tracks: Track[], bpm: number, drumNotes: number[]): Uint8Array {
+  const PPQ = 480
+  const varLen = (value: number) => {
+    const bytes = [value & 0x7f]
+    while ((value >>= 7) > 0) bytes.unshift((value & 0x7f) | 0x80)
+    return bytes
+  }
+  const chunk = (id: string, body: number[]) => [
+    ...[...id].map((c) => c.charCodeAt(0)),
+    (body.length >>> 24) & 0xff,
+    (body.length >>> 16) & 0xff,
+    (body.length >>> 8) & 0xff,
+    body.length & 0xff,
+    ...body,
+  ]
+  const tempo = Math.round(60_000_000 / bpm)
+  const tempoTrack = [0, 0xff, 0x51, 3, (tempo >> 16) & 0xff, (tempo >> 8) & 0xff, tempo & 0xff, 0, 0xff, 0x2f, 0]
+  const chunks = [chunk('MTrk', tempoTrack)]
+  let melodicChannel = 0
+  for (const track of tracks) {
+    if (track.notes.length === 0) continue
+    const channel = track.kind === 'drums' ? 9 : melodicChannel++ % 9
+    const events: { tick: number; bytes: number[] }[] = []
+    for (const note of track.notes) {
+      const pitch = track.kind === 'drums' ? (drumNotes[note.note] ?? 36) : note.note
+      const on = Math.round(note.start * PPQ)
+      const off = on + Math.max(1, Math.round((track.kind === 'drums' ? 0.25 : note.duration) * PPQ))
+      events.push({ tick: on, bytes: [0x90 | channel, pitch, Math.max(1, Math.round(note.velocity * 127))] })
+      events.push({ tick: off, bytes: [0x80 | channel, pitch, 0] })
+    }
+    events.sort((a, b) => a.tick - b.tick || a.bytes[0] - b.bytes[0])
+    const body: number[] = []
+    let last = 0
+    for (const event of events) {
+      body.push(...varLen(event.tick - last), ...event.bytes)
+      last = event.tick
+    }
+    body.push(0, 0xff, 0x2f, 0)
+    chunks.push(chunk('MTrk', body))
+  }
+  const header = chunk('MThd', [0, 1, 0, chunks.length, (PPQ >> 8) & 0xff, PPQ & 0xff])
+  return Uint8Array.from([...header, ...chunks.flat()])
+}

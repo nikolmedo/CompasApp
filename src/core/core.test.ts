@@ -1,0 +1,233 @@
+import { describe, expect, it } from 'vitest'
+import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
+import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
+import { bindingFrom, DEFAULT_MAPPING, parseMidi, portRole, relativeDelta, resolve, type Mapping } from './mapping'
+import { notesInWindow, quantizeBeat, resizeNotes, toMidiFile, type LoopNote, type Track } from './loop'
+import { advanceSequence, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
+
+describe('theory', () => {
+  it('has the 19 scales of the MPK mini IV, each starting on its root', () => {
+    expect(SCALE_IDS).toHaveLength(19)
+    for (const id of SCALE_IDS) expect(SCALES[id][0]).toBe(0)
+  })
+
+  it('snaps out-of-scale notes to the closest scale tone, or ignores them', () => {
+    expect(snapToScale(61, 0, 'Maj')).toBe(62)
+    expect(snapToScale(60, 0, 'Maj')).toBe(60)
+    expect(snapToScale(61, 0, 'Maj', 'Igno')).toBeNull()
+    expect(snapToScale(70, 9, 'Min P')).toBe(69)
+  })
+
+  it('builds diatonic chords from one key', () => {
+    const c = { type: '1-3-5', key: 0, scale: 'Maj', inversion: 0 } as const
+    expect(chordFor(60, c)).toEqual([60, 64, 67])
+    expect(chordName(chordFor(62, c))).toBe('Dm')
+    expect(chordName(chordFor(71, c))).toBe('Bdim')
+    expect(chordFor(67, { ...c, type: '+7' })).toEqual([67, 71, 74, 77])
+    expect(chordFor(60, { ...c, type: '+7+9' })).toEqual([60, 64, 67, 71, 74])
+    expect(romanNumeral(chordFor(69, c), 0, 'Maj')).toBe('vi')
+  })
+
+  it('keeps fixed chord shapes regardless of scale and applies inversions', () => {
+    const base = { key: 0, scale: 'Maj', inversion: 0 } as const
+    expect(chordFor(62, { ...base, type: 'Dom7' })).toEqual([62, 66, 69, 72])
+    expect(chordFor(60, { ...base, type: '1-3-5', inversion: 1 })).toEqual([64, 67, 72])
+    expect(chordFor(60, { ...base, type: 'Maj7', inversion: 3 })).toEqual([71, 72, 76, 79])
+  })
+})
+
+describe('arpeggiator', () => {
+  it('orders a cycle per mode', () => {
+    const held = [64, 60, 67]
+    expect(arpCycle(held, 'Up', 1)).toEqual([60, 64, 67])
+    expect(arpCycle(held, 'Dwn', 1)).toEqual([67, 64, 60])
+    expect(arpCycle(held, 'Exc', 1)).toEqual([60, 64, 67, 64])
+    expect(arpCycle(held, 'Inc', 1)).toEqual([60, 64, 67, 67, 64, 60])
+    expect(arpCycle(held, 'Ord', 1)).toEqual([64, 60, 67])
+    expect(arpCycle(held, 'Up', 2)).toEqual([60, 64, 67, 72, 76, 79])
+  })
+
+  it('computes step lengths and swing', () => {
+    expect(divisionBeats('1/4')).toBe(1)
+    expect(divisionBeats('1/16')).toBe(0.25)
+    expect(divisionBeats('1/8T')).toBeCloseTo(1 / 3)
+    expect(stepStart(1, 0.5, 50)).toBe(0.5)
+    expect(stepStart(1, 0.5, 75)).toBe(0.75)
+    expect(stepStart(2, 0.5, 75)).toBe(1)
+  })
+
+  it('walks the cycle, plays chords in Chor mode and applies pattern steps', () => {
+    const arp = new Arpeggiator(() => 0.99)
+    const held = [60, 64, 67]
+    expect([0, 1, 2, 3].map((i) => arp.next(held, DEFAULT_ARP, i)?.notes[0])).toEqual([60, 64, 67, 60])
+    expect(arp.next(held, { ...DEFAULT_ARP, mode: 'Chor' }, 0)?.notes).toEqual(held)
+
+    const steps = defaultSteps()
+    steps[1] = { state: 'off', sustain: false, ratchet: false }
+    steps[2] = { state: 'accent', sustain: true, ratchet: true }
+    const skip = { ...DEFAULT_ARP, pattern: true, steps }
+    arp.reset()
+    expect(arp.next(held, skip, 0)?.notes).toEqual([60])
+    expect(arp.next(held, skip, 1)).toBeNull()
+    const accented = arp.next(held, skip, 2)!
+    expect(accented.notes).toEqual([67])
+    expect(accented.velocityScale).toBeGreaterThan(1)
+    expect(accented.gate).toBe(1.1)
+    expect(accented.ratchet).toBe(true)
+
+    arp.reset()
+    const rest = { ...skip, patternStyle: 'Rest' as const }
+    arp.next(held, rest, 0)
+    arp.next(held, rest, 1)
+    expect(arp.next(held, rest, 2)?.notes).toEqual([64])
+  })
+
+  it('mutate lifts a step one octave', () => {
+    const arp = new Arpeggiator(() => 0)
+    const event = arp.next([60], { ...DEFAULT_ARP, mutate: true, mutatePercent: 50, randomPercent: 1 }, 0)
+    expect(event?.notes).toEqual([72])
+  })
+})
+
+describe('midi mapping', () => {
+  it('parses channel and realtime messages', () => {
+    expect(parseMidi([0x99, 36, 100])).toEqual({ type: 'noteon', channel: 10, note: 36, velocity: 100 })
+    expect(parseMidi([0x90, 60, 0])).toMatchObject({ type: 'noteoff', channel: 1 })
+    expect(parseMidi([0xe0, 0, 64])).toEqual({ type: 'pitchbend', channel: 1, value: 0 })
+    expect(parseMidi([0xd9, 80])).toEqual({ type: 'pressure', channel: 10, note: null, value: 80 })
+    expect(parseMidi([0xf8])).toEqual({ type: 'clock' })
+    expect(parseMidi([0xf0, 1, 2])).toBeNull()
+  })
+
+  it('tells performance, control and DIN ports apart on both systems', () => {
+    expect(portRole('MPK mini IV')).toBe('performance')
+    expect(portRole('MPK Mini IV MIDI Port')).toBe('performance')
+    expect(portRole('MIDIIN2 (MPK mini IV)')).toBe('control')
+    expect(portRole('MPK Mini IV Software Control Port')).toBe('control')
+    expect(portRole('MPK Mini IV Din Port')).toBe('din')
+  })
+
+  it('routes notes to pads or keys and decodes knobs', () => {
+    const m = DEFAULT_MAPPING
+    expect(resolve(parseMidi([0x99, 44, 90])!, 'performance', m)).toEqual({ target: 'pad', index: 8, on: true, velocity: 90 })
+    expect(resolve(parseMidi([0x90, 44, 90])!, 'performance', m)).toMatchObject({ target: 'key', note: 44 })
+    expect(resolve(parseMidi([0x90, 44, 90])!, 'control', m)).toBeNull()
+    expect(resolve(parseMidi([0xb0, 71, 100])!, 'performance', m)).toEqual({ target: 'knob', index: 1, value: 100, relative: false })
+    expect(resolve(parseMidi([0xb0, 71, 127])!, 'performance', { ...m, knobMode: 'Rel' })).toMatchObject({ value: -1, relative: true })
+    expect(relativeDelta(3)).toBe(3)
+    expect(resolve(parseMidi([0xb0, 64, 127])!, 'performance', m)).toEqual({ target: 'sustain', on: true })
+    expect(resolve(parseMidi([0xb0, 1, 50])!, 'performance', m)).toEqual({ target: 'mod', value: 50 })
+  })
+
+  it('learned transport bindings win over notes and only fire on press', () => {
+    const press = parseMidi([0x90, 94, 127])!
+    const mapping: Mapping = { ...DEFAULT_MAPPING, actions: { record: bindingFrom(press, 'control')! } }
+    expect(resolve(press, 'control', mapping)).toEqual({ target: 'action', id: 'record' })
+    expect(resolve(parseMidi([0x80, 94, 0])!, 'control', mapping)).toBeNull()
+    expect(resolve(press, 'performance', mapping)).toMatchObject({ target: 'key' })
+  })
+})
+
+describe('loop', () => {
+  const note = (start: number, n = 60): LoopNote => ({ start, duration: 0.5, note: n, velocity: 0.8 })
+
+  it('quantizes and wraps into the loop', () => {
+    expect(quantizeBeat(1.13, 0.25, 16)).toBe(1.25)
+    expect(quantizeBeat(15.95, 0.25, 16)).toBe(0)
+    expect(quantizeBeat(-0.1, 0, 16)).toBeCloseTo(15.9)
+    expect(quantizeBeat(15.99, 1 / 3, 16)).toBe(0)
+  })
+
+  it('finds note occurrences across loop repetitions', () => {
+    const notes = [note(0), note(3.5)]
+    expect(notesInWindow(notes, 3, 4.2, 4).map((n) => n.at)).toEqual([3.5, 4])
+    expect(notesInWindow(notes, 7.5, 8, 4).map((n) => n.at)).toEqual([7.5])
+    expect(notesInWindow(notes, 0, 12, 4)).toHaveLength(6)
+    expect(notesInWindow(notes, 4, 4, 4)).toEqual([])
+  })
+
+  it('resizes by trimming or repeating', () => {
+    const notes = [note(0), note(6)]
+    expect(resizeNotes(notes, 8, 4).map((n) => n.start)).toEqual([0])
+    expect(resizeNotes(notes, 8, 16).map((n) => n.start)).toEqual([0, 6, 8, 14])
+  })
+
+  it('exports a format 1 MIDI file with a tempo track', () => {
+    const tracks: Track[] = [
+      { id: 'drums', kind: 'drums', sound: 'k', volume: 1, muted: false, notes: [note(0, 0)] },
+      { id: 'keys', kind: 'keys', sound: 'p', volume: 1, muted: false, notes: [note(1, 64)] },
+    ]
+    const file = toMidiFile(tracks, 120, [36])
+    expect(String.fromCharCode(...file.slice(0, 4))).toBe('MThd')
+    expect([...file.slice(8, 14)]).toEqual([0, 1, 0, 3, 1, 224])
+    expect([...file]).toContain(0x99)
+  })
+})
+
+describe('lesson evaluation', () => {
+  it('scores timing and reports the tendency', () => {
+    const perfect = evaluateTiming([0, 1, 2, 3], [0, 1, 2, 3], 120)
+    expect(perfect).toMatchObject({ matched: 4, missed: 0, extra: 0, score: 100, tendency: 'steady' })
+    const rushed = evaluateTiming([-0.1, 0.9, 1.9], [0, 1, 2, 3], 120)
+    expect(rushed).toMatchObject({ matched: 3, missed: 1, tendency: 'early' })
+    expect(rushed.meanOffsetMs).toBeCloseTo(-50)
+    expect(rushed.score).toBeLessThan(75)
+    expect(evaluateTiming([0, 0.5, 1], [0, 1], 120).extra).toBe(1)
+    expect(evaluateTiming([], [0, 1], 120).score).toBe(0)
+  })
+
+  it('follows note sequences by pitch class and detects held chords', () => {
+    expect(advanceSequence(0, 72, [60, 62])).toEqual({ position: 1, correct: true })
+    expect(advanceSequence(1, 61, [60, 62])).toEqual({ position: 0, correct: false })
+    expect(holdsChord([48, 64, 67], [60, 64, 67])).toBe(true)
+    expect(holdsChord([60, 64], [60, 64, 67])).toBe(false)
+  })
+})
+
+describe('coach', () => {
+  const base: CoachContext = {
+    recentKeys: [],
+    recentPads: [],
+    tracks: [
+      { id: 'drums', kind: 'drums', sound: 'k', volume: 1, muted: false, notes: [] },
+      { id: 'a', kind: 'keys', sound: 'p', volume: 1, muted: false, notes: [] },
+      { id: 'b', kind: 'keys', sound: 'p', volume: 1, muted: false, notes: [] },
+    ],
+    key: 0,
+    scale: 'Maj',
+    scaleOn: false,
+    chordOn: false,
+    arpOn: false,
+    playing: false,
+    metronome: false,
+    quantizeOn: false,
+    lastTakeOffsetMs: null,
+    deviceConnected: false,
+    lessonsDone: 0,
+  }
+  const keys = (notes: number[], velocity = 0.7) => notes.map((note, i) => ({ note, velocity: velocity + (i % 5) * 0.08, time: i * 100 }))
+  const withNotes = (ctx: CoachContext, id: string, notes: number[]): CoachContext => ({
+    ...ctx,
+    tracks: ctx.tracks.map((t) => (t.id === id ? { ...t, notes: notes.map((n, i) => ({ start: i, duration: 1, note: n, velocity: 0.8 })) } : t)),
+  })
+
+  it('walks a beginner from nothing to a full loop', () => {
+    expect(suggest(base)).toEqual({ id: 'startHere', action: 'openLessons' })
+    const offScale = { ...base, recentKeys: keys([61, 63, 66, 68, 70, 61, 63, 66, 68, 70, 60, 62]) }
+    expect(suggest(offScale)).toEqual({ id: 'tryScale', action: 'scaleOn' })
+    const played = { ...base, recentPads: keys([0, 1]) }
+    expect(suggest(played).id).toBe('addDrums')
+    const drums = withNotes(played, 'drums', [0, 1, 0, 1])
+    expect(suggest(drums)).toEqual({ id: 'tryChordMode', action: 'chordOn' })
+    const chords = withNotes(drums, 'a', [60, 64, 67])
+    expect(suggest(chords)).toEqual({ id: 'addBass', action: 'armNextTrack' })
+    const bass = withNotes(chords, 'b', [36, 43])
+    expect(suggest(bass).id).toBe('tryArp')
+  })
+
+  it('addresses loose timing before anything else that builds the loop', () => {
+    const loose = { ...base, recentPads: keys([0]), lastTakeOffsetMs: 70 }
+    expect(suggest(loose)).toEqual({ id: 'useMetronome', action: 'metronomeOn' })
+    expect(suggest({ ...loose, metronome: true })).toEqual({ id: 'useQuantize', action: 'quantizeOn' })
+  })
+})

@@ -1,0 +1,35 @@
+# Compas: desktop companion app for the Akai MPK mini IV
+
+Objective: an Electron desktop app (Windows + macOS) to loop, play and learn with the MPK mini IV. Branch `feat/compas-app`.
+Delivery: `exception-ok` (greenfield app, single local branch, no PR requested). Test runner: `npm test` (vitest), type check `npm run build`.
+
+## Specs
+
+- S1 "aplicación desktop" that "Debe ser compatible con mac o con windows". Electron (same Chromium on both), mac + win build targets configured. Assumption: the mac build cannot be produced or tested from this Windows machine.
+- S2 "permita grabar loops". MIDI looper on the audio clock: count-in, metronome, record, overdub, undo/redo, quantize, mute/clear per track, save/load.
+- S3 "elegir diferentes instrumentos/sonidos para las teclas y para los pads otro diferente". Independent sound per melodic track and a separate kit for the pads. Sounds are synthesized (offline, no downloads); pads also accept user audio files.
+- S4 "usar el 100% de sus funcionalidades". Inventory from User Guide v1.1: 25 velocity keys, 8 velocity+pressure pads x banks A/B, 8 endless knobs (Abs/Rel), push encoder, pitch + mod wheels, sustain input, OCT -/+ (+-4), ARP (modes Up/Dwn/Exc/Inc/Ord/Rnd/Chor, div 1/4..1/32T, oct 1-4, swing 50-75, gate, latch, mutate, freeze, pattern mode), NOTE REPEAT, FULL LEVEL, TAP TEMPO/METRONOME, transport (UNDO/REDO, LOOP, STOP/PLAY, RECORD/QUANTIZE, OVERDUB), Scales mode (19 scales, Non-S Trans/Igno), Chords mode (1-3-5, +7, +7+9, Maj7, Min7, Dom7, inversions), pad modes Notes/CC#/Program Change, pad aftertouch Chan/Poly, 5 MIDI ports, clock Int/Ext. The manual states no CC or note numbers, so every control is handled through a data-driven mapping with MIDI learn and a MIDI monitor. Assumption: exact numbers are confirmed by the user with the real device; display/LED feedback over SysEx is out of scope (undocumented).
+- S5 "pensada para ser usada por principiantes, que ayude a darte sugerencias y demas para poder aprender a mejorar usando el instrumento". Beginner mode with a coach that reads what the user actually plays (timing, dynamics, scale fit, loop content) and suggests one next step.
+- S6 "que tenga lecciones para hacer ahi mismo". Interactive lessons validated against played notes and timing, with saved progress.
+- S7 "que tambien tenga una forma pro de ser usado por quien ya tiene experiencia". Pro mode: same engine, more controls shown (mixer, sound shaping, arp/pattern config, mapping, MIDI monitor, export).
+- S8 "Enfocate en tener una buena UI y buena user experience". Design language continues the artifact the user liked: graphite hardware, Akai red, RGB pad lights, Archivo. Fully usable without the device (mouse + computer keyboard).
+- S9 "No debe ser tan compleja de usar como ableton ... que el software no sea una barrera". One screen to play and loop; no browser/arrangement/routing concepts. UI in Spanish and English.
+
+## Tasks
+
+- T1 (S1,S8) scaffold: Electron shell, Vite/React/TS, MIDI permission. inline.
+- T2 (S3,S4) core logic + tests: theory (scales/chords), arp, mapping/MIDI parse. inline.
+- T3 (S2) loop model + scheduler + tests. inline.
+- T4 (S3) audio engine: instruments, kits, FX. inline.
+- T5 (S4) MIDI I/O, learn, monitor, clock out. inline.
+- T6 (S5,S6) evaluator, coach, lessons + tests. inline.
+- T7 (S7,S8,S9) UI: play, learn, studio (pro), setup; es/en. inline.
+- T8 (S1) run in Electron, verify, package config. inline.
+
+Route: all inline (one coupled codebase, no parallel-writer reason).
+
+## Log
+
+- L1 (2026-11-30, user, verbatim): "Me gustó el artifact que creaste para la MPK Mini IV. Podrías crearme una aplicación desktop que permita grabar loops, elegir diferentes instrumentos/sonidos para las teclas y para los pads otro diferente y usar el 100% de sus funcionalidades? Quiero que al mismo tiempo esté pensada para ser usada por principiantes, que ayude a darte sugerencias y demas para poder aprender a mejorar usando el instrumento, que tenga lecciones para hacer ahi mismo, pero que tambien tenga una forma pro de ser usado por quien ya tiene experiencia. Enfocate en tener una buena UI y buena user experience tambien. Debe ser compatible con mac o con windows. No debe ser tan compleja de usar como ableton que es para quien ya tiene mas conocimiento, yo quiero aprender del instrumento y que el software no sea una barrera"
+- L2 Decision: Electron over Tauri. Tauri on macOS uses WKWebView, which has no Web MIDI; Electron gives identical MIDI/audio behaviour on both systems.
+- L3 Evidence: feature inventory read from the User Guide v1.1 PDF (24 pages). It documents no default CC/note numbers.
