@@ -3,7 +3,10 @@ import { INSTRUMENTS, instrumentById, kitById, KITS, PAD_NAMES } from '../audio/
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
 import { GRIDS, notesInWindow, quantizeBeat, quantizeNotes, resizeNotes, toMidiFile, type LoopNote, type Track } from '../core/loop'
-import { clockBpm, describeEvent, inferOctave, learnStep, parseMidi, portRole, resolve, type ActionId } from '../core/mapping'
+import {
+  clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
+  type ActionId,
+} from '../core/mapping'
 import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
 import { armedTrack, drumTrack, get, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
 
@@ -143,7 +146,8 @@ export function tapTempo() {
   taps = [...taps.filter((tap) => now - tap < 2500), now]
   if (taps.length >= 3) {
     const gaps = taps.slice(1).map((tap, i) => tap - taps[i])
-    setBpm(60_000 / (gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length))
+    // The MPK display shows the whole number below the tapped tempo, so truncate to agree with it.
+    setBpm(Math.floor(60_000 / (gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length)))
   }
   signal('tap')
 }
@@ -641,23 +645,47 @@ function followClock() {
   if (bpm && Math.abs(bpm - get().bpm) >= 1) setBpm(bpm)
 }
 
-// Chords mode lives inside the MPK and is not reported, but it shows: one key sends three or
-// more notes in the same instant, which fingers cannot do repeatedly.
+// Backstop for Chords mode in case a report is missed: one key that sends three or more
+// notes in the same instant can only be the device building a chord.
 let burst = { time: 0, size: 0 }
-let singles = 0
 function watchChordMode() {
   const now = performance.now()
   if (now - burst.time < 4) {
-    burst.size++
-    if (burst.size === 3) {
-      singles = 0
-      if (!get().chordOn) set({ chordOn: true })
-    }
+    if (++burst.size === 3 && !get().chordOn) set({ chordOn: true })
   } else {
-    if (burst.size === 1 && ++singles >= 6 && get().chordOn) set({ chordOn: false })
-    burst = { time: now, size: 1 }
+    burst.size = 1
   }
   burst.time = now
+}
+
+/**
+ * The octave report is a raw number. Which value means "octave 0" is taken as 4 (a 0-8 range)
+ * until the notes prove otherwise: a key outside the expected window right after a report
+ * shows the real centre, and from then on reports are exact.
+ */
+let octaveCentre = 4
+let lastOctaveReport: number | null = null
+
+function handleSysex(data: Uint8Array) {
+  const message = parseAkaiSysex(data)
+  const report = message && readDeviceReport(message)
+  if (!report) return
+  const state = get()
+  if (report.kind === 'bank') {
+    set({ bank: report.bank })
+    signal('bank')
+  } else if (report.kind === 'octave') {
+    lastOctaveReport = report.value
+    set({ octave: octaveFromReport(report.value, octaveCentre) })
+    signal('octave')
+  } else if (report.parameter === DEVICE_PARAM.chord) {
+    // Each SHIFT + PAD 5 press sends one report; the value's meaning is not confirmed yet, so follow the press.
+    set({ chordOn: !state.chordOn })
+    signal('chord')
+  } else if (report.parameter === DEVICE_PARAM.scale) {
+    set({ scaleOn: !state.scaleOn })
+    signal('scale')
+  }
 }
 
 /** The controller's own SHIFT button, tracked so transport buttons do their second function. */
@@ -692,8 +720,9 @@ const SHIFTED: Partial<Record<ActionId, ActionId>> = { undo: 'redo', tapTempo: '
 function handleMidi(data: Uint8Array, role: Role, portId: string) {
   const state = get()
   if (data[0] === 0xf0) {
+    if (role === 'control' && isEcho(data, portId)) return
     if (state.view === 'setup') set({ monitor: [`${role.padEnd(11)} SysEx    ${hex(data)}`, ...state.monitor].slice(0, 40) })
-    return
+    return handleSysex(data)
   }
   const event = parseMidi(data)
   if (!event) return
@@ -714,16 +743,15 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
       if (!state.processMidi) {
         watchChordMode()
         const octave = inferOctave(resolved.note, state.octave)
-        if (octave !== state.octave) set({ octave })
+        if (octave !== state.octave) {
+          if (lastOctaveReport !== null) octaveCentre = lastOctaveReport - octave
+          set({ octave })
+        }
       }
       return keyDown(resolved.note, resolved.velocity / 127, 'midi')
     case 'pad': {
       if (!resolved.on) return padUp(resolved.index)
-      const slot = resolved.index % 8
-      // SHIFT + PAD 5 / PAD 7 switch Chords and Scales mode on the device; mirror it instead of playing the pad.
-      if (deviceShift && (slot === 4 || slot === 6)) {
-        return set(slot === 4 ? { chordOn: !state.chordOn } : { scaleOn: !state.scaleOn })
-      }
+      // With SHIFT held the pads are mode switches on the device, which reports them over SysEx.
       if (deviceShift) return
       if (Math.floor(resolved.index / 8) !== state.bank) set({ bank: Math.floor(resolved.index / 8) })
       return padDown(resolved.index, resolved.velocity / 127)

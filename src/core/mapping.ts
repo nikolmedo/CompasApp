@@ -287,3 +287,38 @@ export function clockBpm(pulseTimes: number[]): number | null {
   const span = pulseTimes[pulseTimes.length - 1] - pulseTimes[pulseTimes.length - 25]
   return span > 0 ? 60_000 / span : null
 }
+
+/** SysEx reports the MPK mini IV sends on its control ports when a setting changes on the device. */
+export const SYSEX = { padBank: 0x3a, keybedOctave: 0x3b, deviceParameters: 0x6a } as const
+/** Parameter ids inside a `deviceParameters` report, as captured from the device. */
+export const DEVICE_PARAM = { scale: 0x21, chord: 0x25 } as const
+
+export interface AkaiSysex {
+  id: number
+  payload: number[]
+}
+
+/** Splits an MPK mini IV SysEx message: F0 47 00 5D, message id, two-byte length, payload, F7. */
+export function parseAkaiSysex(data: ArrayLike<number>): AkaiSysex | null {
+  if (data.length < 8 || data[0] !== 0xf0 || data[1] !== 0x47 || data[2] !== 0x00 || data[3] !== 0x5d) return null
+  const length = (data[5] << 7) | data[6]
+  if (data.length < 7 + length) return null
+  return { id: data[4], payload: Array.from({ length }, (_, i) => data[7 + i]) }
+}
+
+export type DeviceReport =
+  | { kind: 'bank'; bank: number }
+  /** Raw octave value; the device counts from a centre the caller calibrates (see `octaveFromReport`). */
+  | { kind: 'octave'; value: number }
+  | { kind: 'parameter'; parameter: number; value: number }
+
+export function readDeviceReport(message: AkaiSysex): DeviceReport | null {
+  const { id, payload } = message
+  if (id === SYSEX.padBank && payload.length === 1) return { kind: 'bank', bank: payload[0] ? 1 : 0 }
+  if (id === SYSEX.keybedOctave && payload.length === 1) return { kind: 'octave', value: payload[0] }
+  if (id === SYSEX.deviceParameters && payload.length === 3) return { kind: 'parameter', parameter: payload[1], value: payload[2] }
+  return null
+}
+
+/** Octave -4..4 from the reported value, given which value means octave 0. */
+export const octaveFromReport = (value: number, centre: number) => Math.min(4, Math.max(-4, value - centre))

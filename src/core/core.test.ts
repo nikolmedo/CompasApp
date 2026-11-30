@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
-import { bindingFrom, clockBpm, DEFAULT_MAPPING, inferOctave, learnStep, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
+import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInWindow, quantizeBeat, resizeNotes, toMidiFile, type LoopNote, type Track } from './loop'
 import { advanceSequence, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
@@ -171,6 +171,38 @@ describe('midi mapping', () => {
     const pulses = Array.from({ length: 25 }, (_, i) => i * (500 / 24))
     expect(clockBpm(pulses)).toBeCloseTo(120)
     expect(clockBpm(pulses.slice(0, 10))).toBeNull()
+  })
+})
+
+describe('device reports over SysEx (messages captured from a real MPK mini IV)', () => {
+  const report = (...bytes: number[]) => {
+    const message = parseAkaiSysex(bytes)
+    return message && readDeviceReport(message)
+  }
+
+  it('reads bank changes', () => {
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x3a, 0x00, 0x01, 0x01, 0xf7)).toEqual({ kind: 'bank', bank: 1 })
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x3a, 0x00, 0x01, 0x00, 0xf7)).toEqual({ kind: 'bank', bank: 0 })
+  })
+
+  it('reads octave changes and converts them around a centre', () => {
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x3b, 0x00, 0x01, 0x04, 0xf7)).toEqual({ kind: 'octave', value: 4 })
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x3b, 0x00, 0x01, 0x05, 0xf7)).toEqual({ kind: 'octave', value: 5 })
+    expect(octaveFromReport(4, 4)).toBe(0)
+    expect(octaveFromReport(5, 4)).toBe(1)
+    expect(octaveFromReport(0, 4)).toBe(-4)
+    expect(octaveFromReport(4, 5)).toBe(-1)
+  })
+
+  it('reads the Chords and Scales mode reports', () => {
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x6a, 0x00, 0x03, 0x00, 0x25, 0x03, 0xf7)).toEqual({ kind: 'parameter', parameter: DEVICE_PARAM.chord, value: 3 })
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x6a, 0x00, 0x03, 0x00, 0x21, 0x05, 0xf7)).toEqual({ kind: 'parameter', parameter: DEVICE_PARAM.scale, value: 5 })
+  })
+
+  it('rejects other vendors, truncated messages and unknown reports', () => {
+    expect(parseAkaiSysex([0xf0, 0x41, 0x00, 0x5d, 0x3a, 0x00, 0x01, 0x01, 0xf7])).toBeNull()
+    expect(parseAkaiSysex([0xf0, 0x47, 0x00, 0x5d, 0x3a, 0x00, 0x05, 0x01, 0xf7])).toBeNull()
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x19, 0x00, 0x00, 0xf7)).toBeNull()
   })
 })
 
