@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
-import { bindingFrom, DEFAULT_MAPPING, parseMidi, portRole, relativeDelta, resolve, type Mapping } from './mapping'
+import { bindingFrom, DEFAULT_MAPPING, learnStep, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInWindow, quantizeBeat, resizeNotes, toMidiFile, type LoopNote, type Track } from './loop'
 import { advanceSequence, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
@@ -125,6 +125,44 @@ describe('midi mapping', () => {
     expect(resolve(press, 'control', mapping)).toEqual({ target: 'action', id: 'record' })
     expect(resolve(parseMidi([0x80, 94, 0])!, 'control', mapping)).toBeNull()
     expect(resolve(press, 'performance', mapping)).toMatchObject({ target: 'key' })
+  })
+})
+
+describe('midi learn', () => {
+  it('assigns one knob per distinct controller even though a turning knob repeats its message', () => {
+    let mapping = DEFAULT_MAPPING
+    let target: LearnTarget | null = { type: 'knob', index: 0 }
+    const turn = (controller: number) => {
+      for (let i = 0; i < 20 && target; i++) {
+        const step = learnStep(mapping, target, parseMidi([0xb0, controller, 40 + i])!, 'performance')
+        if (step) {
+          mapping = step.mapping
+          target = step.next
+        }
+      }
+    }
+    turn(21)
+    expect(target).toEqual({ type: 'knob', index: 1 })
+    turn(22)
+    expect(mapping.knobCCs.slice(0, 3)).toEqual([21, 22, 72])
+    expect(target).toEqual({ type: 'knob', index: 2 })
+  })
+
+  it('learns pads in order and ends after the sixteenth', () => {
+    const first = learnStep(DEFAULT_MAPPING, { type: 'pad', index: 0 }, parseMidi([0x92, 60, 100])!, 'performance')!
+    expect(first.mapping.padNotes[0]).toBe(60)
+    expect(first.mapping.padChannel).toBe(3)
+    expect(learnStep(first.mapping, first.next!, parseMidi([0x92, 60, 100])!, 'performance')).toBeNull()
+    expect(learnStep(DEFAULT_MAPPING, { type: 'pad', index: 15 }, parseMidi([0x92, 99, 1])!, 'performance')!.next).toBeNull()
+  })
+
+  it('binds a button on press only and does not reuse it for the next action', () => {
+    const press = parseMidi([0xb0, 115, 127])!
+    expect(learnStep(DEFAULT_MAPPING, { type: 'action', id: 'play' }, parseMidi([0xb0, 115, 0])!, 'control')).toBeNull()
+    const step = learnStep(DEFAULT_MAPPING, { type: 'action', id: 'play' }, press, 'control')!
+    expect(step.mapping.actions.play).toEqual({ kind: 'cc', channel: 1, number: 115, role: 'control' })
+    expect(step.next).toEqual({ type: 'action', id: 'record' })
+    expect(learnStep(step.mapping, step.next!, press, 'control')).toBeNull()
   })
 })
 

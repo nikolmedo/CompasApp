@@ -3,7 +3,7 @@ import { INSTRUMENTS, PAD_NAMES } from '../audio/sounds'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
 import { GRIDS, notesInWindow, quantizeBeat, quantizeNotes, resizeNotes, toMidiFile, type LoopNote, type Track } from '../core/loop'
-import { ACTIONS, bindingFrom, describeEvent, parseMidi, portRole, resolve, type ActionId } from '../core/mapping'
+import { describeEvent, learnStep, parseMidi, portRole, resolve, type ActionId } from '../core/mapping'
 import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
 import { armedTrack, drumTrack, get, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
 
@@ -159,12 +159,22 @@ export function setBars(bars: number) {
 
 // ---------- undo ----------
 
-type Snapshot = Record<string, LoopNote[]>
+/** Notes per track plus the loop length they were recorded against. */
+interface Snapshot {
+  bars: number
+  notes: Record<string, LoopNote[]>
+}
 const undoStack: Snapshot[] = []
 const redoStack: Snapshot[] = []
-const snapshot = (): Snapshot => Object.fromEntries(get().tracks.map((track) => [track.id, track.notes]))
+const snapshot = (): Snapshot => ({
+  bars: get().bars,
+  notes: Object.fromEntries(get().tracks.map((track) => [track.id, track.notes])),
+})
 const restore = (snap: Snapshot) =>
-  set((state) => ({ tracks: state.tracks.map((track) => ({ ...track, notes: snap[track.id] ?? track.notes })) }))
+  set((state) => ({
+    bars: snap.bars,
+    tracks: state.tracks.map((track) => ({ ...track, notes: snap.notes[track.id] ?? track.notes })),
+  }))
 const syncUndo = () => set({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 })
 
 function pushUndo() {
@@ -647,30 +657,10 @@ function handleMidi(data: Uint8Array, role: ReturnType<typeof portRole>) {
   }
 }
 
-/** Stores what the pressed control sends, then moves on to the next pad or knob so a row can be learned in one go. */
 function learn(event: NonNullable<ReturnType<typeof parseMidi>>, role: ReturnType<typeof portRole>) {
   const state = get()
-  const target = state.learn!
-  const mapping = structuredClone(state.mapping)
-  if (target.type === 'pad') {
-    if (event.type === 'noteon') {
-      mapping.padNotes[target.index] = event.note
-      mapping.padChannel = event.channel
-    } else if (event.type === 'cc' && event.value > 0) {
-      mapping.padCCs[target.index] = event.controller
-    } else return
-    set({ mapping, learn: target.index < 15 ? { type: 'pad', index: target.index + 1 } : null })
-  } else if (target.type === 'knob') {
-    if (event.type !== 'cc') return
-    mapping.knobCCs[target.index] = event.controller
-    set({ mapping, learn: target.index < 7 ? { type: 'knob', index: target.index + 1 } : null })
-  } else {
-    const binding = bindingFrom(event, role)
-    if (!binding) return
-    mapping.actions[target.id] = binding
-    const next = ACTIONS[ACTIONS.indexOf(target.id) + 1]
-    set({ mapping, learn: next ? { type: 'action', id: next } : null })
-  }
+  const step = learnStep(state.mapping, state.learn!, event, role)
+  if (step) set({ mapping: step.mapping, learn: step.next })
 }
 
 // ---------- samples, files and export ----------

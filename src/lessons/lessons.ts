@@ -163,7 +163,7 @@ export const LESSONS: Lesson[] = [
     minutes: 8,
     steps: [
       {
-        text: { es: 'Un acorde son tres o más notas a la vez. Armá Do mayor a mano: mantené Do, Mi y Sol juntas.', en: 'A chord is three or more notes at once. Build C major by hand: hold C, E and G together.' },
+        text: { es: 'Un acorde son tres o más notas a la vez. Armá Do mayor a mano: mantené Do, Mi y Sol juntas (sin MPK: teclas A, D y G de la compu).', en: 'A chord is three or more notes at once. Build C major by hand: hold C, E and G together (no MPK: computer keys A, D and G).' },
         check: { kind: 'chord', notes: [C, E, G] },
         setup: plain,
       },

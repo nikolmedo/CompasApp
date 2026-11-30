@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import type { GridId, Track } from '../core/loop'
-import { DEFAULT_MAPPING, type ActionId, type Mapping, type PortRole } from '../core/mapping'
+import { DEFAULT_MAPPING, type LearnTarget, type Mapping, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 
 export type Lang = 'es' | 'en'
@@ -13,10 +13,7 @@ export type Panel = 'coach' | 'arp' | 'mixer' | 'song'
 export const KNOBS = ['tone', 'resonance', 'attack', 'release', 'reverb', 'delay', 'keysVolume', 'padsVolume'] as const
 export type KnobId = (typeof KNOBS)[number]
 
-export type LearnTarget =
-  | { type: 'pad'; index: number }
-  | { type: 'knob'; index: number }
-  | { type: 'action'; id: ActionId }
+export type { LearnTarget }
 
 export interface PortInfo {
   id: string

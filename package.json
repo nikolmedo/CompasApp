@@ -26,6 +26,9 @@
     "mac": {
       "target": "dmg",
       "category": "public.app-category.music"
+    },
+    "directories": {
+      "output": "release"
     }
   },
   "dependencies": {

@@ -4,3 +4,4 @@ release
 .codegraph
 *.log
 .atl
+.claude/launch.json

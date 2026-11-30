@@ -182,6 +182,53 @@ export function bindingFrom(event: MidiEvent, role: PortRole): Binding | null {
   return null
 }
 
+export type LearnTarget =
+  | { type: 'pad'; index: number }
+  | { type: 'knob'; index: number }
+  | { type: 'action'; id: ActionId }
+
+const sameBinding = (a: Binding | undefined, b: Binding) =>
+  a !== undefined && a.kind === b.kind && a.channel === b.channel && a.number === b.number && a.role === b.role
+
+/**
+ * One MIDI-learn step: stores what the touched control sends and names the next
+ * target, so a row of pads or knobs is learned in one pass. Returns null when the
+ * event should be ignored. A turning knob or a held pad keeps sending the message
+ * that was just learned, so anything already assigned earlier in the pass is skipped.
+ */
+export function learnStep(
+  mapping: Mapping,
+  target: LearnTarget,
+  event: MidiEvent,
+  role: PortRole,
+): { mapping: Mapping; next: LearnTarget | null } | null {
+  const next = structuredClone(mapping)
+  if (target.type === 'pad') {
+    if (event.type === 'noteon') {
+      if (mapping.padNotes.slice(0, target.index).includes(event.note)) return null
+      next.padNotes[target.index] = event.note
+      next.padChannel = event.channel
+    } else if (event.type === 'cc' && event.value > 0) {
+      if (mapping.padCCs.slice(0, target.index).includes(event.controller)) return null
+      next.padCCs[target.index] = event.controller
+    } else return null
+    return { mapping: next, next: target.index < 15 ? { type: 'pad', index: target.index + 1 } : null }
+  }
+  if (target.type === 'knob') {
+    if (event.type !== 'cc' || mapping.knobCCs.slice(0, target.index).includes(event.controller)) return null
+    next.knobCCs[target.index] = event.controller
+    return { mapping: next, next: target.index < 7 ? { type: 'knob', index: target.index + 1 } : null }
+  }
+  // A button's release (CC value 0) is not a press.
+  if (event.type === 'cc' && event.value === 0) return null
+  const binding = bindingFrom(event, role)
+  const position = ACTIONS.indexOf(target.id)
+  if (!binding || ACTIONS.slice(0, position).some((id) => sameBinding(mapping.actions[id], binding))) return null
+  next.actions[target.id] = binding
+  const following = ACTIONS[position + 1]
+  return { mapping: next, next: following ? { type: 'action', id: following } : null }
+}
+
 export function describeEvent(event: MidiEvent): string {
   switch (event.type) {
     case 'noteon':

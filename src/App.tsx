@@ -35,9 +35,13 @@ function useComputerKeyboard() {
       if (key in NOTE_KEYS) keyUp(60 + NOTE_KEYS[key], 'ui')
       else if (/^[1-8]$/.test(key)) for (const bank of [0, 1]) padUp(bank * 8 + Number(key) - 1)
     }
+    // A dropdown that keeps focus would swallow the next note keys, so hand focus back once a value is picked.
+    const release = (event: Event) => event.target instanceof HTMLSelectElement && event.target.blur()
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
+    window.addEventListener('change', release)
     return () => {
+      window.removeEventListener('change', release)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
