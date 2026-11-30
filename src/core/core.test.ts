@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
-import { bindingFrom, DEFAULT_MAPPING, learnStep, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
+import { bindingFrom, clockBpm, DEFAULT_MAPPING, inferOctave, learnStep, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInWindow, quantizeBeat, resizeNotes, toMidiFile, type LoopNote, type Track } from './loop'
 import { advanceSequence, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
@@ -112,11 +112,40 @@ describe('midi mapping', () => {
     expect(resolve(parseMidi([0x99, 44, 90])!, 'performance', m)).toEqual({ target: 'pad', index: 8, on: true, velocity: 90 })
     expect(resolve(parseMidi([0x90, 44, 90])!, 'performance', m)).toMatchObject({ target: 'key', note: 44 })
     expect(resolve(parseMidi([0x90, 44, 90])!, 'control', m)).toBeNull()
-    expect(resolve(parseMidi([0xb0, 71, 100])!, 'performance', m)).toEqual({ target: 'knob', index: 1, value: 100, relative: false })
-    expect(resolve(parseMidi([0xb0, 71, 127])!, 'performance', { ...m, knobMode: 'Rel' })).toMatchObject({ value: -1, relative: true })
+    expect(resolve(parseMidi([0xb0, 25, 3])!, 'control', m)).toEqual({ target: 'knob', index: 1, value: 3, relative: true })
+    expect(resolve(parseMidi([0xb0, 25, 127])!, 'control', m)).toMatchObject({ value: -1 })
+    expect(resolve(parseMidi([0xb0, 25, 64])!, 'control', m)).toMatchObject({ value: -64 })
+    expect(resolve(parseMidi([0xb0, 25, 100])!, 'control', { ...m, knobMode: 'Abs' })).toMatchObject({ value: 100, relative: false })
     expect(relativeDelta(3)).toBe(3)
     expect(resolve(parseMidi([0xb0, 64, 127])!, 'performance', m)).toEqual({ target: 'sustain', on: true })
     expect(resolve(parseMidi([0xb0, 1, 50])!, 'performance', m)).toEqual({ target: 'mod', value: 50 })
+  })
+
+  it('reads the DAW-mode controls Akai documents in its own scripts', () => {
+    const m = DEFAULT_MAPPING
+    const cc = (number: number, value: number) => resolve(parseMidi([0xb0, number, value])!, 'control', m)
+    expect(cc(76, 127)).toEqual({ target: 'action', id: 'play' })
+    expect(cc(76, 0)).toBeNull()
+    expect(cc(77, 127)).toEqual({ target: 'action', id: 'record' })
+    expect(cc(78, 127)).toEqual({ target: 'action', id: 'overdub' })
+    expect(cc(73, 127)).toEqual({ target: 'action', id: 'undo' })
+    expect(cc(74, 127)).toEqual({ target: 'action', id: 'loop' })
+    expect(cc(82, 127)).toEqual({ target: 'action', id: 'tapTempo' })
+    expect(cc(17, 127)).toEqual({ target: 'shift', on: true })
+    expect(cc(17, 0)).toEqual({ target: 'shift', on: false })
+    expect(cc(14, 1)).toEqual({ target: 'encoder', delta: 1 })
+    expect(cc(14, 127)).toEqual({ target: 'encoder', delta: -1 })
+    expect(cc(13, 127)).toEqual({ target: 'encoderPush' })
+    expect(cc(80, 127)).toEqual({ target: 'step', direction: -1 })
+    expect(cc(81, 127)).toEqual({ target: 'step', direction: 1 })
+  })
+
+  it('transport buttons never move a knob, and pads in CC mode win on their own channel', () => {
+    const m = DEFAULT_MAPPING
+    for (const number of [73, 74, 76, 77, 78]) {
+      expect(resolve(parseMidi([0xb0, number, 127])!, 'control', m)?.target).toBe('action')
+    }
+    expect(resolve(parseMidi([0xb9, 24, 100])!, 'performance', m)).toEqual({ target: 'pad', index: 8, on: true, velocity: 100 })
   })
 
   it('learned transport bindings win over notes and only fire on press', () => {
@@ -125,6 +154,23 @@ describe('midi mapping', () => {
     expect(resolve(press, 'control', mapping)).toEqual({ target: 'action', id: 'record' })
     expect(resolve(parseMidi([0x80, 94, 0])!, 'control', mapping)).toBeNull()
     expect(resolve(press, 'performance', mapping)).toMatchObject({ target: 'key' })
+  })
+
+  it('infers the octave from notes outside the 25-key window', () => {
+    expect(inferOctave(60, 0)).toBe(0)
+    expect(inferOctave(48, 0)).toBe(0)
+    expect(inferOctave(72, 0)).toBe(0)
+    expect(inferOctave(73, 0)).toBe(1)
+    expect(inferOctave(96, 0)).toBe(2)
+    expect(inferOctave(47, 0)).toBe(-1)
+    expect(inferOctave(60, 2)).toBe(1)
+    expect(inferOctave(0, 0)).toBe(-4)
+  })
+
+  it('measures tempo from 24 clock pulses per beat', () => {
+    const pulses = Array.from({ length: 25 }, (_, i) => i * (500 / 24))
+    expect(clockBpm(pulses)).toBeCloseTo(120)
+    expect(clockBpm(pulses.slice(0, 10))).toBeNull()
   })
 })
 
@@ -144,7 +190,7 @@ describe('midi learn', () => {
     turn(21)
     expect(target).toEqual({ type: 'knob', index: 1 })
     turn(22)
-    expect(mapping.knobCCs.slice(0, 3)).toEqual([21, 22, 72])
+    expect(mapping.knobCCs.slice(0, 3)).toEqual([21, 22, 26])
     expect(target).toEqual({ type: 'knob', index: 2 })
   })
 

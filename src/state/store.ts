@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import type { GridId, Track } from '../core/loop'
-import { DEFAULT_MAPPING, type LearnTarget, type Mapping, type PortRole } from '../core/mapping'
+import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 
 export type Lang = 'es' | 'en'
@@ -162,6 +162,7 @@ const STORAGE_KEY = 'compas.v1'
 function load(): Partial<State> {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<State>
+    if (saved.mapping?.version !== MAPPING_VERSION) delete saved.mapping
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {
     return {}

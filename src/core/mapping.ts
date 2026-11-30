@@ -75,6 +75,8 @@ export interface Binding {
 }
 
 export interface Mapping {
+  /** Bumped when the defaults change, so a saved mapping built on old guesses is replaced. */
+  version: number
   /** Note numbers of the 16 pads: bank A is 0-7, bank B is 8-15. */
   padNotes: number[]
   padChannel: number
@@ -85,18 +87,26 @@ export interface Mapping {
   actions: Partial<Record<ActionId, Binding>>
 }
 
+export const MAPPING_VERSION = 2
+
 /**
- * Starting point only. The User Guide v1.1 does not publish default note or CC
- * numbers, so these follow the earlier MPK mini layout and are meant to be
- * corrected with MIDI learn against the real device.
+ * What the MPK mini IV sends in DAW mode, taken from Akai's own control scripts
+ * for FL Studio and Ableton Live (the User Guide does not list these numbers).
+ * All of it arrives on the control ports, channel 1, as CC with 127 on press.
  */
+export const DAW = { encoderPush: 13, encoder: 14, shift: 17, firstKnob: 24, minus: 80, plus: 81 } as const
+
+const control = (number: number): Binding => ({ kind: 'cc', channel: 1, number, role: 'control' })
+
 export const DEFAULT_MAPPING: Mapping = {
+  version: MAPPING_VERSION,
   padNotes: [36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51],
   padChannel: 10,
   padCCs: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
-  knobCCs: [70, 71, 72, 73, 74, 75, 76, 77],
-  knobMode: 'Abs',
-  actions: {},
+  // Endless knobs: relative two's complement on CC 24-31.
+  knobCCs: [24, 25, 26, 27, 28, 29, 30, 31],
+  knobMode: 'Rel',
+  actions: { undo: control(73), loop: control(74), play: control(76), record: control(77), overdub: control(78), tapTempo: control(82) },
 }
 
 export type Resolved =
@@ -110,9 +120,13 @@ export type Resolved =
   | { target: 'sustain'; on: boolean }
   | { target: 'program'; program: number }
   | { target: 'transport'; kind: 'clock' | 'start' | 'stop' | 'continue' }
+  | { target: 'shift'; on: boolean }
+  | { target: 'encoder'; delta: number }
+  | { target: 'encoderPush' }
+  | { target: 'step'; direction: -1 | 1 }
 
-/** Relative knobs send two's complement: 1..63 clockwise, 127..65 counter-clockwise. */
-export const relativeDelta = (value: number) => (value > 64 ? value - 128 : value)
+/** Relative knobs send two's complement: 1..63 clockwise, 127..64 counter-clockwise. */
+export const relativeDelta = (value: number) => (value >= 64 ? value - 128 : value)
 
 function matches(binding: Binding, kind: Binding['kind'], channel: number, number: number, role: PortRole) {
   return binding.kind === kind && binding.channel === channel && binding.number === number && binding.role === role
@@ -146,6 +160,16 @@ export function resolve(event: MidiEvent, role: PortRole, mapping: Mapping): Res
     case 'cc': {
       const action = findAction(mapping, 'cc', event.channel, event.controller, role)
       if (action) return event.value > 0 ? { target: 'action', id: action } : null
+      // Pads in CC# mode share numbers with the knobs, so the pad channel is checked first.
+      const padCC = role === 'performance' && event.channel === mapping.padChannel ? mapping.padCCs.indexOf(event.controller) : -1
+      if (padCC >= 0) return { target: 'pad', index: padCC, on: event.value > 0, velocity: event.value }
+      if (role === 'control' && event.channel === 1) {
+        if (event.controller === DAW.shift) return { target: 'shift', on: event.value === 127 }
+        if (event.controller === DAW.encoder) return { target: 'encoder', delta: relativeDelta(event.value) }
+        if (event.controller === DAW.encoderPush) return event.value === 127 ? { target: 'encoderPush' } : null
+        if (event.controller === DAW.minus) return event.value === 127 ? { target: 'step', direction: -1 } : null
+        if (event.controller === DAW.plus) return event.value === 127 ? { target: 'step', direction: 1 } : null
+      }
       const knob = mapping.knobCCs.indexOf(event.controller)
       if (knob >= 0) {
         const relative = mapping.knobMode === 'Rel'
@@ -154,8 +178,6 @@ export function resolve(event: MidiEvent, role: PortRole, mapping: Mapping): Res
       if (role !== 'performance') return null
       if (event.controller === 1) return { target: 'mod', value: event.value }
       if (event.controller === 64) return { target: 'sustain', on: event.value >= 64 }
-      const padCC = event.channel === mapping.padChannel ? mapping.padCCs.indexOf(event.controller) : -1
-      if (padCC >= 0) return { target: 'pad', index: padCC, on: event.value > 0, velocity: event.value }
       return null
     }
     case 'pc': {
@@ -245,4 +267,23 @@ export function describeEvent(event: MidiEvent): string {
     default:
       return event.type
   }
+}
+
+/**
+ * The keyboard has 25 keys and the octave buttons are not sent to the computer,
+ * so the octave is read from the notes themselves: the smallest move from the
+ * current octave that puts the note back inside the 25-key window.
+ */
+export function inferOctave(note: number, current: number, lowestKey = 48): number {
+  const low = lowestKey + current * 12
+  if (note < low) return Math.max(-4, current - Math.ceil((low - note) / 12))
+  if (note > low + 24) return Math.min(4, current + Math.ceil((note - low - 24) / 12))
+  return current
+}
+
+/** Tempo from the times (ms) of consecutive MIDI clock pulses, 24 per beat. Null until there are enough. */
+export function clockBpm(pulseTimes: number[]): number | null {
+  if (pulseTimes.length < 25) return null
+  const span = pulseTimes[pulseTimes.length - 1] - pulseTimes[pulseTimes.length - 25]
+  return span > 0 ? 60_000 / span : null
 }

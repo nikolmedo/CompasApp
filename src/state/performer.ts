@@ -1,9 +1,9 @@
 import { Engine, encodeWav } from '../audio/engine'
-import { INSTRUMENTS, PAD_NAMES } from '../audio/sounds'
+import { INSTRUMENTS, instrumentById, kitById, KITS, PAD_NAMES } from '../audio/sounds'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
 import { GRIDS, notesInWindow, quantizeBeat, quantizeNotes, resizeNotes, toMidiFile, type LoopNote, type Track } from '../core/loop'
-import { describeEvent, learnStep, parseMidi, portRole, resolve, type ActionId } from '../core/mapping'
+import { clockBpm, describeEvent, inferOctave, learnStep, parseMidi, portRole, resolve, type ActionId } from '../core/mapping'
 import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
 import { armedTrack, drumTrack, get, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
 
@@ -545,7 +545,8 @@ export function runAction(id: ActionId) {
     case 'play': return togglePlay()
     case 'record':
     case 'overdub': return toggleRecord()
-    case 'loop': return togglePlay()
+    // The loop always repeats here, so LOOP steps through its length instead: 1, 2, 4, 8 bars.
+    case 'loop': return setBars(state.bars >= 8 ? 1 : state.bars * 2)
     case 'undo': return undo()
     case 'redo': return redo()
     case 'tapTempo': return tapTempo()
@@ -588,7 +589,8 @@ let midiAccess: MIDIAccess | undefined
 export async function connectMidi() {
   if (!('requestMIDIAccess' in navigator)) return set({ midiStatus: 'unsupported' })
   try {
-    midiAccess = await navigator.requestMIDIAccess({ sysex: false })
+    // SysEx is only read (shown in the monitor); the app works the same without it.
+    midiAccess = await navigator.requestMIDIAccess({ sysex: true }).catch(() => navigator.requestMIDIAccess({ sysex: false }))
   } catch {
     return set({ midiStatus: 'denied' })
   }
@@ -604,7 +606,7 @@ function attachPorts() {
   set({ portBusy: false })
   for (const input of inputs) {
     const role = portRole(input.name ?? '')
-    input.onmidimessage = (message) => message.data && handleMidi(message.data, role)
+    input.onmidimessage = (message) => message.data && handleMidi(message.data, role, input.id)
     // On Windows a port another program holds exclusively (a DAW, usually) fails to open.
     input.open().catch(() => set({ portBusy: true }))
   }
@@ -613,11 +615,91 @@ function attachPorts() {
   set({ inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
 }
 
-function handleMidi(data: Uint8Array, role: ReturnType<typeof portRole>) {
+type Role = ReturnType<typeof portRole>
+const hex = (data: Uint8Array) => [...data.slice(0, 20)].map((byte) => byte.toString(16).padStart(2, '0')).join(' ')
+
+/** The MPK repeats its control messages on more than one port; the copy from another port is dropped. */
+let lastControl = { key: '', port: '', time: 0 }
+function isEcho(data: Uint8Array, portId: string): boolean {
+  const key = data.join(',')
+  const now = performance.now()
+  const echo = key === lastControl.key && portId !== lastControl.port && now - lastControl.time < 40
+  if (!echo) lastControl = { key, port: portId, time: now }
+  return echo
+}
+
+let clockPulses: number[] = []
+/** Shows the device tempo when it sends MIDI clock. Skipped while the app is the clock source. */
+function followClock() {
+  if (get().clockOut) return
+  const now = performance.now()
+  if (clockPulses.length && now - clockPulses[clockPulses.length - 1] > 500) clockPulses = []
+  clockPulses.push(now)
+  if (clockPulses.length > 49) clockPulses.shift()
+  if (clockPulses.length % 24 !== 1) return
+  const bpm = clockBpm(clockPulses)
+  if (bpm && Math.abs(bpm - get().bpm) >= 1) setBpm(bpm)
+}
+
+// Chords mode lives inside the MPK and is not reported, but it shows: one key sends three or
+// more notes in the same instant, which fingers cannot do repeatedly.
+let burst = { time: 0, size: 0 }
+let singles = 0
+function watchChordMode() {
+  const now = performance.now()
+  if (now - burst.time < 4) {
+    burst.size++
+    if (burst.size === 3) {
+      singles = 0
+      if (!get().chordOn) set({ chordOn: true })
+    }
+  } else {
+    if (burst.size === 1 && ++singles >= 6 && get().chordOn) set({ chordOn: false })
+    burst = { time: now, size: 1 }
+  }
+  burst.time = now
+}
+
+/** The controller's own SHIFT button, tracked so transport buttons do their second function. */
+let deviceShift = false
+
+function browseSound(delta: number) {
+  const state = get()
+  if (deviceShift) {
+    const drums = drumTrack(state)
+    const index = KITS.findIndex((kit) => kit.id === drums.sound)
+    const kit = KITS[(index + Math.sign(delta) + KITS.length) % KITS.length]
+    selectSound(drums.id, kit.id)
+    return set({ lcd: { big: kitById(kit.id).name, sub: 'Pads' } })
+  }
+  const track = armedTrack(state)
+  const index = INSTRUMENTS.findIndex((instrument) => instrument.id === track.sound)
+  const instrument = INSTRUMENTS[(index + Math.sign(delta) + INSTRUMENTS.length) % INSTRUMENTS.length]
+  selectSound(track.id, instrument.id)
+  set({ lcd: { big: instrumentById(instrument.id).name, sub: '' } })
+}
+
+function armNextLayer() {
+  const state = get()
+  const layers = state.tracks.filter((track) => track.kind === 'keys')
+  const next = layers[(layers.findIndex((track) => track.id === state.armed) + 1) % layers.length]
+  set({ armed: next.id, lcd: { big: instrumentById(next.sound).name, sub: '' } })
+}
+
+/** SHIFT turns four transport buttons into the function printed under them. */
+const SHIFTED: Partial<Record<ActionId, ActionId>> = { undo: 'redo', tapTempo: 'metronome', record: 'quantize' }
+
+function handleMidi(data: Uint8Array, role: Role, portId: string) {
+  const state = get()
+  if (data[0] === 0xf0) {
+    if (state.view === 'setup') set({ monitor: [`${role.padEnd(11)} SysEx    ${hex(data)}`, ...state.monitor].slice(0, 40) })
+    return
+  }
   const event = parseMidi(data)
   if (!event) return
-  const state = get()
-  if (event.type !== 'clock' && state.view === 'setup') {
+  if (event.type === 'clock') return followClock()
+  if (role === 'control' && isEcho(data, portId)) return
+  if (state.view === 'setup') {
     set({ monitor: [`${role.padEnd(11)} ${describeEvent(event)}`, ...state.monitor].slice(0, 40) })
   }
   if (state.learn) {
@@ -628,17 +710,40 @@ function handleMidi(data: Uint8Array, role: ReturnType<typeof portRole>) {
   if (!resolved) return
   switch (resolved.target) {
     case 'key':
-      return resolved.on ? keyDown(resolved.note, resolved.velocity / 127, 'midi') : keyUp(resolved.note, 'midi')
-    case 'pad':
+      if (!resolved.on) return keyUp(resolved.note, 'midi')
+      if (!state.processMidi) {
+        watchChordMode()
+        const octave = inferOctave(resolved.note, state.octave)
+        if (octave !== state.octave) set({ octave })
+      }
+      return keyDown(resolved.note, resolved.velocity / 127, 'midi')
+    case 'pad': {
       if (!resolved.on) return padUp(resolved.index)
+      const slot = resolved.index % 8
+      // SHIFT + PAD 5 / PAD 7 switch Chords and Scales mode on the device; mirror it instead of playing the pad.
+      if (deviceShift && (slot === 4 || slot === 6)) {
+        return set(slot === 4 ? { chordOn: !state.chordOn } : { scaleOn: !state.scaleOn })
+      }
+      if (deviceShift) return
       if (Math.floor(resolved.index / 8) !== state.bank) set({ bank: Math.floor(resolved.index / 8) })
       return padDown(resolved.index, resolved.velocity / 127)
+    }
     case 'padPressure':
       return set({ padPressure: resolved.value / 127 })
     case 'knob':
-      return setKnob(resolved.index, resolved.relative ? state.knobs[resolved.index] + resolved.value / 100 : resolved.value / 127)
+      // Relative knobs report how fast they turn; a slow turn is fine control, a fast one sweeps.
+      return setKnob(resolved.index, resolved.relative ? state.knobs[resolved.index] + resolved.value * 0.012 : resolved.value / 127)
     case 'action':
-      return runAction(resolved.id)
+      return runAction((deviceShift && SHIFTED[resolved.id]) || resolved.id)
+    case 'shift':
+      deviceShift = resolved.on
+      return set({ shift: resolved.on })
+    case 'encoder':
+      return browseSound(resolved.delta)
+    case 'encoderPush':
+      return armNextLayer()
+    case 'step':
+      return setBpm(state.bpm + resolved.direction * (deviceShift ? 10 : 1))
     case 'pitchbend':
       set({ bend: resolved.value })
       signal('wheel')
@@ -657,7 +762,7 @@ function handleMidi(data: Uint8Array, role: ReturnType<typeof portRole>) {
   }
 }
 
-function learn(event: NonNullable<ReturnType<typeof parseMidi>>, role: ReturnType<typeof portRole>) {
+function learn(event: NonNullable<ReturnType<typeof parseMidi>>, role: Role) {
   const state = get()
   const step = learnStep(state.mapping, state.learn!, event, role)
   if (step) set({ mapping: step.mapping, learn: step.next })
