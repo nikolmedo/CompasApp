@@ -289,7 +289,10 @@ export function clockBpm(pulseTimes: number[]): number | null {
 }
 
 /** SysEx reports the MPK mini IV sends on its control ports when a setting changes on the device. */
-export const SYSEX = { padBank: 0x3a, keybedOctave: 0x3b, deviceParameters: 0x6a } as const
+export const SYSEX = { padPlayMode: 0x2a, padBank: 0x3a, keybedOctave: 0x3b, deviceParameters: 0x6a } as const
+/** Pad modes in the order the device numbers them (SHIFT + PAD 4, 2, 3). */
+export const PAD_MODES = ['Notes', 'Prog Chng', 'CC#'] as const
+export type PadMode = (typeof PAD_MODES)[number]
 /** Parameter ids inside a `deviceParameters` report, as captured from the device. */
 export const DEVICE_PARAM = { scale: 0x21, chord: 0x25 } as const
 
@@ -311,9 +314,11 @@ export type DeviceReport =
   /** Raw octave value; the device counts from a centre the caller calibrates (see `octaveFromReport`). */
   | { kind: 'octave'; value: number }
   | { kind: 'parameter'; parameter: number; value: number }
+  | { kind: 'padMode'; mode: PadMode }
 
 export function readDeviceReport(message: AkaiSysex): DeviceReport | null {
   const { id, payload } = message
+  if (id === SYSEX.padPlayMode && payload.length === 1 && payload[0] < PAD_MODES.length) return { kind: 'padMode', mode: PAD_MODES[payload[0]] }
   if (id === SYSEX.padBank && payload.length === 1) return { kind: 'bank', bank: payload[0] ? 1 : 0 }
   if (id === SYSEX.keybedOctave && payload.length === 1) return { kind: 'octave', value: payload[0] }
   if (id === SYSEX.deviceParameters && payload.length === 3) return { kind: 'parameter', parameter: payload[1], value: payload[2] }

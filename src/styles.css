@@ -145,6 +145,7 @@ main { overflow: auto; }
 .badges .scale.on { background: var(--lime); }
 .badges .chord.on { background: var(--cyan); }
 .badges .arp.on { background: var(--magenta); }
+.badges .pad-mode.on { background: var(--orange); }
 .badges .oct { margin-left: auto; color: var(--mute); }
 .lcd .big { font-size: 25px; font-weight: 800; font-stretch: 110%; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lcd .sub { font: 12px var(--mono); color: var(--orange); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

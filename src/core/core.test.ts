@@ -199,6 +199,19 @@ describe('device reports over SysEx (messages captured from a real MPK mini IV)'
     expect(report(0xf0, 0x47, 0x00, 0x5d, 0x6a, 0x00, 0x03, 0x00, 0x21, 0x05, 0xf7)).toEqual({ kind: 'parameter', parameter: DEVICE_PARAM.scale, value: 5 })
   })
 
+  it('reads the pad mode set with SHIFT + PAD 4, 2 and 3', () => {
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x2a, 0x00, 0x01, 0x00, 0xf7)).toEqual({ kind: 'padMode', mode: 'Notes' })
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x2a, 0x00, 0x01, 0x01, 0xf7)).toEqual({ kind: 'padMode', mode: 'Prog Chng' })
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x2a, 0x00, 0x01, 0x02, 0xf7)).toEqual({ kind: 'padMode', mode: 'CC#' })
+    expect(report(0xf0, 0x47, 0x00, 0x5d, 0x2a, 0x00, 0x01, 0x07, 0xf7)).toBeNull()
+  })
+
+  it('ignores the SHIFT + pad button CCs so they never move a knob or play a pad', () => {
+    for (const role of ['performance', 'control'] as const) {
+      for (const number of [33, 34, 35]) expect(resolve(parseMidi([0xb0, number, 127])!, role, DEFAULT_MAPPING)).toBeNull()
+    }
+  })
+
   it('rejects other vendors, truncated messages and unknown reports', () => {
     expect(parseAkaiSysex([0xf0, 0x41, 0x00, 0x5d, 0x3a, 0x00, 0x01, 0x01, 0xf7])).toBeNull()
     expect(parseAkaiSysex([0xf0, 0x47, 0x00, 0x5d, 0x3a, 0x00, 0x05, 0x01, 0xf7])).toBeNull()

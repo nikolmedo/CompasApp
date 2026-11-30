@@ -214,6 +214,7 @@ function Display() {
           <span className={state.scaleOn ? 'on scale' : ''}>SCALE</span>
           <span className={state.chordOn ? 'on chord' : ''}>CHORD</span>
           <span className={state.arpOn ? 'on arp' : ''}>ARP</span>
+          {state.padMode !== 'Notes' && <span className="on pad-mode">PADS {state.padMode.toUpperCase()}</span>}
           <span className="oct">OCT {state.octave > 0 ? '+' : ''}{state.octave}</span>
         </div>
         <div className="big">{lcd.big || t('idleDisplay')}</div>

@@ -29,7 +29,8 @@
     },
     "directories": {
       "output": "release"
-    }
+    },
+    "icon": "electron/icon.png"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",

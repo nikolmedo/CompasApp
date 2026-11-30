@@ -671,7 +671,9 @@ function handleSysex(data: Uint8Array) {
   const report = message && readDeviceReport(message)
   if (!report) return
   const state = get()
-  if (report.kind === 'bank') {
+  if (report.kind === 'padMode') {
+    set({ padMode: report.mode, lcd: { big: report.mode, sub: 'Pad mode' } })
+  } else if (report.kind === 'bank') {
     set({ bank: report.bank })
     signal('bank')
   } else if (report.kind === 'octave') {
@@ -679,7 +681,7 @@ function handleSysex(data: Uint8Array) {
     set({ octave: octaveFromReport(report.value, octaveCentre) })
     signal('octave')
   } else if (report.parameter === DEVICE_PARAM.chord) {
-    // Each SHIFT + PAD 5 press sends one report; the value's meaning is not confirmed yet, so follow the press.
+    // The device sends the same report when Chords mode goes on and when it goes off, so each one flips the state.
     set({ chordOn: !state.chordOn })
     signal('chord')
   } else if (report.parameter === DEVICE_PARAM.scale) {

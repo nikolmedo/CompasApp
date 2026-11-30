@@ -18,6 +18,7 @@ function createWindow() {
     minHeight: 700,
     backgroundColor: '#141518',
     autoHideMenuBar: true,
+    icon: path.join(__dirname, 'icon.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
   // External links open in the system browser; the window never navigates away.

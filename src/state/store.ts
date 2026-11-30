@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import type { GridId, Track } from '../core/loop'
-import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PortRole } from '../core/mapping'
+import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 
 export type Lang = 'es' | 'en'
@@ -46,6 +46,8 @@ export interface State {
   shift: boolean
   /** 0 = bank A, 1 = bank B. */
   bank: number
+  /** What the hardware pads send, as last reported by the device. */
+  padMode: PadMode
   knobs: number[]
   bend: number
   mod: number
@@ -116,6 +118,7 @@ const initial: State = {
   fullLevel: false,
   shift: false,
   bank: 0,
+  padMode: 'Notes',
   knobs: [0.5, 0, 0, 0.5, 0.2, 0, 0.8, 0.8],
   bend: 0,
   mod: 0,
