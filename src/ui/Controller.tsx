@@ -24,6 +24,7 @@ function Keyboard() {
   const offset = useStore((s) => s.octave * 12 + s.transpose)
   const active = useStore((s) => s.activeKeys)
   const lang = useStore((s) => s.lang)
+  const marks = useStore((s) => s.keyMarks && s.mode !== 'pro')
   const inScale = scalePitchClasses(key, scale)
   const names = lang === 'es' ? SOLFEGE : NOTE_NAMES
 
@@ -41,9 +42,10 @@ function Keyboard() {
     const sounding = note + offset
     const pc = pitchClass(sounding)
     const classes = ['key', black ? 'black' : 'white']
-    // The root is always marked; the rest of the scale only shows while Scale or Chord is steering the keys.
-    if (pc === key) classes.push('root')
-    else if (guided) classes.push(inScale.includes(pc) ? 'in' : 'out')
+    // The root mark is optional; the rest of the scale only shows while Scale or Chord is steering the keys.
+    if (pc === key) {
+      if (marks) classes.push('root')
+    } else if (guided) classes.push(inScale.includes(pc) ? 'in' : 'out')
     if (active.includes(sounding)) classes.push('down')
     return (
       <button
@@ -58,7 +60,7 @@ function Keyboard() {
         onPointerUp={release(note)}
         onPointerCancel={release(note)}
       >
-        <span>{names[pc]}{!black && pc === 0 ? Math.floor(sounding / 12) - 1 : ''}</span>
+        {marks && <span>{names[pc]}{!black && pc === 0 ? Math.floor(sounding / 12) - 1 : ''}</span>}
       </button>
     )
   }

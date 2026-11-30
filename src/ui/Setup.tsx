@@ -92,9 +92,15 @@ function Options() {
   const processMidi = useStore((s) => s.processMidi)
   const clockOut = useStore((s) => s.clockOut)
   const lang = useStore((s) => s.lang)
+  const deviceDisplay = useStore((s) => s.deviceDisplay)
+  const keyMarks = useStore((s) => s.keyMarks)
   return (
     <section>
       <h2>{t('options')}</h2>
+      <label className="check"><input type="checkbox" checked={deviceDisplay} onChange={(e) => set({ deviceDisplay: e.target.checked })} />{t('deviceDisplay')}</label>
+      <p className="hint">{t('deviceDisplayHint')}</p>
+      <label className="check"><input type="checkbox" checked={keyMarks} onChange={(e) => set({ keyMarks: e.target.checked })} />{t('keyMarks')}</label>
+      <p className="hint">{t('keyMarksHint')}</p>
       <label className="check"><input type="checkbox" checked={clockOut} onChange={(e) => set({ clockOut: e.target.checked })} />{t('clockOut')}</label>
       <p className="hint">{t('clockOutHint')}</p>
       <label className="check"><input type="checkbox" checked={processMidi} onChange={(e) => set({ processMidi: e.target.checked })} />{t('processMidi')}</label>

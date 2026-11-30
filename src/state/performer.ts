@@ -8,6 +8,8 @@ import {
   type ActionId,
 } from '../core/mapping'
 import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
+import { DISPLAY } from '../core/display'
+import { answerScreenQuery, setDisplayOutput } from './deviceDisplay'
 import { armedTrack, drumTrack, get, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
 
 export type InputSource = 'ui' | 'midi'
@@ -616,6 +618,9 @@ function attachPorts() {
   }
   // Clock goes to the port that carries performance data; the DIN and control ports are left alone.
   outputs = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected' && portRole(port.name ?? '') === 'performance')
+  // The screen is driven through the DAW port: "MIDIOUT2 (MPK mini IV)" on Windows, "... DAW Port" on macOS.
+  const live = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected')
+  setDisplayOutput(midiAccess.sysexEnabled ? live.find((port) => /MIDIOUT2|daw/i.test(port.name ?? '')) : undefined)
   set({ inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
 }
 
@@ -668,6 +673,7 @@ let lastOctaveReport: number | null = null
 
 function handleSysex(data: Uint8Array) {
   const message = parseAkaiSysex(data)
+  if (message?.id === DISPLAY.screenStatus && message.payload.length === 0) return answerScreenQuery()
   const report = message && readDeviceReport(message)
   if (!report) return
   const state = get()

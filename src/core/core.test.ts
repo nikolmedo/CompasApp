@@ -3,6 +3,7 @@ import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } fro
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInWindow, quantizeBeat, resizeNotes, toMidiFile, type LoopNote, type Track } from './loop'
+import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
 import { advanceSequence, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
@@ -358,5 +359,41 @@ describe('coach', () => {
     const loose = { ...base, recentPads: keys([0]), lastTakeOffsetMs: 70 }
     expect(suggest(loose)).toEqual({ id: 'useMetronome', action: 'metronomeOn' })
     expect(suggest({ ...loose, metronome: true })).toEqual({ id: 'useQuantize', action: 'quantizeOn' })
+  })
+})
+
+describe('controller screen', () => {
+  const id = Array.from({ length: 16 }, (_, i) => i)
+
+  it('frames messages the way Akai scripts do', () => {
+    expect(akaiSysex(0x10, [1, 2, 3])).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x10, 0x00, 0x03, 1, 2, 3, 0xf7])
+    expect(screenOwnerMessage(SCREEN_OWNER.daw, id)).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x1c, 0x00, 17, 2, ...id, 0xf7])
+    expect(screenOwnerMessage(SCREEN_OWNER.internal, id)[7]).toBe(0)
+    expect(screenStatusReply(id)).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x19, 0x00, 17, 2, ...id, 0xf7])
+  })
+
+  it('encodes colours as 5-6-5 and keeps text to plain ASCII', () => {
+    expect(colorBytes(0xffffff)).toEqual([31, 63, 31])
+    expect(colorBytes(0x000000)).toEqual([0, 0, 0])
+    expect(colorBytes(0xff0000)).toEqual([31, 0, 0])
+    expect(screenText('Acorde · Sí♭')).toBe('Acorde  Si')
+    expect(screenText('x'.repeat(40))).toHaveLength(18)
+  })
+
+  it('draws a row as text then format, every byte below 0x80 between the frame bytes', () => {
+    const [text, format] = rowMessages(1, { text: 'Cmaj7', foreground: 0xffffff, background: 0x000000 })
+    expect(text).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x10, 0x00, 8, 2, 1, 67, 109, 97, 106, 55, 0, 0xf7])
+    expect(format).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x14, 0x00, 9, 2, 1, 1, 31, 63, 31, 0, 0, 0, 0xf7])
+    for (const message of rowMessages(0, { text: 'Señal ñandú 123456789', foreground: 0xe2382a, background: 0xb5f23a })) {
+      expect(message.slice(1, -1).every((byte) => byte < 0x80)).toBe(true)
+    }
+  })
+
+  it('shows transport state, what is played and the tempo', () => {
+    const base = { recording: false, countingIn: false, playing: false, headline: '', sound: 'Electric Piano', bpm: 96, keyName: 'C', scale: 'Maj' }
+    expect(displayRows(base).map((row) => row.text)).toEqual(['COMPAS', 'Electric Piano', '96 BPM  C Maj'])
+    expect(displayRows({ ...base, playing: true, headline: 'Am' }).map((row) => row.text)).toEqual(['PLAY', 'Am', '96 BPM  C Maj'])
+    expect(displayRows({ ...base, playing: true, recording: true })[0]).toMatchObject({ text: 'REC', background: 0xe2382a })
+    expect(displayRows({ ...base, playing: true, recording: true, countingIn: true })[0].text).toBe('COUNT IN')
   })
 })

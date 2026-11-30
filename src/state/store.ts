@@ -76,6 +76,10 @@ export interface State {
   /** Run MIDI input through the app's own scale, chord and arp (off by default: the MPK already does this). */
   processMidi: boolean
   clockOut: boolean
+  /** Show transport, tempo and what is being played on the controller's own screen. */
+  deviceDisplay: boolean
+  /** Note names and root marks on the on-screen keys (always hidden in Pro mode). */
+  keyMarks: boolean
   learn: LearnTarget | null
   monitor: string[]
 
@@ -143,6 +147,8 @@ const initial: State = {
   mapping: DEFAULT_MAPPING,
   processMidi: false,
   clockOut: false,
+  deviceDisplay: true,
+  keyMarks: true,
   learn: null,
   monitor: [],
   activeKeys: [],
@@ -157,7 +163,7 @@ const initial: State = {
 /** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
-  'metronome', 'quantize', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'lessonsDone',
+  'metronome', 'quantize', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'keyMarks', 'lessonsDone',
 ] as const satisfies readonly (keyof State)[]
 
 const STORAGE_KEY = 'compas.v1'
