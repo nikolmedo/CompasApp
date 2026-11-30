@@ -41,8 +41,9 @@ function Keyboard() {
     const sounding = note + offset
     const pc = pitchClass(sounding)
     const classes = ['key', black ? 'black' : 'white']
-    if (inScale.includes(pc)) classes.push(pc === key ? 'root' : 'in')
-    else if (guided) classes.push('out')
+    // The root is always marked; the rest of the scale only shows while Scale or Chord is steering the keys.
+    if (pc === key) classes.push('root')
+    else if (guided) classes.push(inScale.includes(pc) ? 'in' : 'out')
     if (active.includes(sounding)) classes.push('down')
     return (
       <button

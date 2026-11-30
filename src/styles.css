@@ -177,10 +177,10 @@ main { overflow: auto; }
 .keybed .wheels { padding-bottom: 20px; }
 .keyboard { position: relative; flex: 1; display: flex; height: 146px; touch-action: none; }
 .key { padding: 0; border-radius: 0 0 6px 6px; transition: none; }
-.key.white { flex: 1; margin: 0 1px; background: linear-gradient(#fafafa, #dedee3); border: 0; color: #55575f; }
+.key.white { position: relative; flex: 1; margin: 0 1px; background: linear-gradient(#fafafa, #dedee3); border: 0; color: #55575f; }
 .key.black { position: absolute; top: 0; z-index: 2; width: calc(100% / 15 * .6); height: 60%; translate: -50%; background: linear-gradient(#30323a, #0c0c0f); border: 1px solid #000; color: #8f919b; }
 .key span { position: absolute; left: 0; right: 0; bottom: 6px; font-size: 10px; font-weight: 600; font-stretch: 78%; text-align: center; pointer-events: none; }
-.key.in::before, .key.root::before { content: ''; position: absolute; left: 50%; top: 10px; translate: -50%; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); }
+.key.in::before, .key.root::before { content: ''; position: absolute; left: 50%; bottom: 24px; translate: -50%; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); }
 .key.root::before { background: var(--cyan); width: 10px; height: 10px; }
 .key.out { filter: brightness(.55); }
 .key.down, .key.lit { background: var(--magenta); box-shadow: 0 0 16px var(--magenta); color: #111; }
