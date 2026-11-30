@@ -88,6 +88,16 @@ main { overflow: auto; }
 .tracks-bar button { padding: 4px 12px; white-space: nowrap; flex: none; }
 .tracks-bar .mono { white-space: nowrap; color: var(--mute); font-size: 12px; }
 .track-rows { position: relative; display: grid; gap: 6px; }
+.presets {
+  position: absolute; inset: auto; top: anchor(bottom); left: anchor(left); margin: 6px 0 0; width: min(720px, 90vw); max-height: 70vh; overflow: auto;
+  background: var(--raised); color: var(--ink); border: 1px solid #555864; border-radius: 10px; padding: 14px; box-shadow: 0 18px 40px #000a;
+}
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; margin-top: 10px; }
+.preset-grid button { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; text-align: left; padding: 9px 11px; background: #1b1c20; white-space: normal; }
+.preset-grid strong { font-size: 15px; }
+.preset-grid .mono { font-size: 11px; color: var(--mute); align-self: center; }
+.preset-grid small { grid-column: 1 / -1; color: var(--mute); font-weight: 500; font-size: 12px; line-height: 1.35; }
+.preset-grid button:hover { border-color: var(--ink); }
 .tracks.editing .track:has(.lane.edit) { height: 84px; }
 .lane.edit { cursor: crosshair; touch-action: none; outline: 1px solid #555864; }
 .lane .note { position: absolute; height: 9px; min-width: 9px; padding: 0; border: 0; border-radius: 3px; background: var(--cyan); cursor: grab; translate: 0 50%; }

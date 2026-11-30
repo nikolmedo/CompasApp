@@ -53,10 +53,14 @@ export class Engine {
 
   constructor(readonly ctx: BaseAudioContext) {
     const compressor = ctx.createDynamicsCompressor()
-    compressor.threshold.value = -14
-    compressor.ratio.value = 4
+    // Works as a limiter: a full loop with chords, bass and drums must not clip the output.
+    compressor.threshold.value = -16
+    compressor.knee.value = 6
+    compressor.ratio.value = 14
+    compressor.attack.value = 0.003
+    compressor.release.value = 0.12
     this.master = ctx.createGain()
-    this.master.gain.value = 0.8
+    this.master.gain.value = 0.62
     this.analyser = ctx.createAnalyser()
     this.analyser.fftSize = 256
     compressor.connect(this.master)

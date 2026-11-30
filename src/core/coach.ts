@@ -98,6 +98,8 @@ export interface CoachContext {
   recentKeys: PlayedNote[]
   recentPads: PlayedNote[]
   tracks: Track[]
+  /** Ids of layers whose instrument is a bass. */
+  bassTracks: string[]
   key: number
   scale: ScaleId
   scaleOn: boolean
@@ -164,7 +166,8 @@ export function suggest(ctx: CoachContext): Tip {
   if (melodic.length === 0) return { id: ctx.chordOn ? 'addChords' : 'tryChordMode', action: ctx.chordOn ? undefined : 'chordOn' }
 
   const lowest = Math.min(...melodic.flatMap((track) => track.notes.map((note) => note.note)))
-  if (lowest >= 48) return { id: 'addBass', action: 'armNextTrack' }
+  const hasBass = lowest < 48 || melodic.some((track) => ctx.bassTracks.includes(track.id))
+  if (!hasBass) return { id: 'addBass', action: 'armNextTrack' }
   if (melodic.length < 2) return { id: 'addMelody', action: 'armNextTrack' }
 
   const velocities = [...ctx.recentKeys, ...ctx.recentPads].slice(-24).map((n) => n.velocity)

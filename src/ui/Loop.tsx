@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { INSTRUMENTS, KITS, PAD_NAMES, instrumentById, kitById } from '../audio/sounds'
 import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
+import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import {
-  audio, audioTime, clearTrack, deleteNotes, moveNotes, positionBeats, previewNote, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, undo,
+  audio, audioTime, clearTrack, deleteNotes, loadPreset, moveNotes, positionBeats, previewNote, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, undo,
 } from '../state/performer'
 import { set, updateTrack, useStore } from '../state/store'
 
@@ -126,6 +127,32 @@ function SoundPicker({ track }: { track: Track }) {
             ))}
           </div>
         ))}
+      </div>
+    </>
+  )
+}
+
+/** Starter loops by genre, one click away from the loop they fill. */
+function PresetPicker() {
+  const t = useT()
+  const lang = useStore((s) => s.lang)
+  const panel = useRef<HTMLDivElement>(null)
+  return (
+    <>
+      <button type="button" popoverTarget="preset-picker" style={{ anchorName: '--presets' } as React.CSSProperties}>
+        {t('starterLoops')}
+      </button>
+      <div ref={panel} id="preset-picker" popover="auto" className="presets" style={{ positionAnchor: '--presets' } as React.CSSProperties}>
+        <p className="hint">{t('starterLoopsHint')}</p>
+        <div className="preset-grid">
+          {PRESETS.map((preset) => (
+            <button key={preset.id} type="button" onClick={() => { loadPreset(preset.id); panel.current?.hidePopover() }}>
+              <strong>{preset.name}</strong>
+              <span className="mono">{preset.bpm} BPM</span>
+              <small>{preset.hint[lang]}</small>
+            </button>
+          ))}
+        </div>
       </div>
     </>
   )
@@ -317,6 +344,8 @@ export function Tracks() {
   return (
     <section className={`tracks${recording ? ' recording' : ''}${editing ? ' editing' : ''}`} aria-label="Loop">
       <div className="tracks-bar">
+        {!editing && <PresetPicker />}
+        {!editing && <span className="grow" />}
         {editing && <p className="hint">{t('editHint')}</p>}
         {editing && count > 0 && <span className="mono">{count} {t('selectedCount')}</span>}
         {editing && <button type="button" disabled={count === 0} onClick={removeSelection} title="Delete">{t('deleteSelection')}</button>}

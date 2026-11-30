@@ -35,6 +35,7 @@ src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   mapping.ts             MIDI parsing, control mapping, MIDI learn, device SysEx reports
   display.ts             Messages that draw on the MPK's own screen
   coach.ts               Lesson scoring and the next-step suggestion rules
+  presets.ts             Starter loops by genre, described as drum grids, chord symbols and figures
   core.test.ts           Tests for everything above
 src/audio/
   engine.ts              Synth voices, drums, FX. Works on any BaseAudioContext
@@ -112,6 +113,7 @@ The same control message can arrive on more than one control port. `isEcho` in `
 | Task | Where | Remember |
 | --- | --- | --- |
 | Add an instrument or kit | `src/audio/sounds.ts` | Data only. A kit needs 16 pads |
+| Add a starter loop | `PRESETS` in `src/core/presets.ts` | Drum strings are 16 or 32 steps. The second sound must be a bass. Original genre idioms only, no transcriptions of songs |
 | Add a lesson | `src/lessons/lessons.ts` | Text in `es` and `en`. Use an existing `StepCheck` kind when possible |
 | Add a UI string | `src/i18n/strings.ts` | Add to both `es` and `en`. The type forces it |
 | Add a persisted setting | `src/state/store.ts` | Add to `State`, `initial` and `PERSISTED` |

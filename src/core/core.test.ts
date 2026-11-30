@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { INSTRUMENTS, KITS } from '../audio/sounds'
+import { buildPreset, parseChord, PRESET_BARS, PRESETS } from './presets'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
@@ -361,6 +363,7 @@ describe('coach', () => {
       { id: 'a', kind: 'keys', sound: 'p', volume: 1, muted: false, notes: [] },
       { id: 'b', kind: 'keys', sound: 'p', volume: 1, muted: false, notes: [] },
     ],
+    bassTracks: [],
     key: 0,
     scale: 'Maj',
     scaleOn: false,
@@ -391,6 +394,14 @@ describe('coach', () => {
     expect(suggest(chords)).toEqual({ id: 'addBass', action: 'armNextTrack' })
     const bass = withNotes(chords, 'b', [36, 43])
     expect(suggest(bass).id).toBe('tryArp')
+  })
+
+  it('counts a layer played with a bass instrument as the bass, even on the middle keys', () => {
+    const drums = withNotes({ ...base, recentPads: keys([0]) }, 'drums', [0, 1])
+    const chords = withNotes(drums, 'a', [60, 64, 67])
+    const bassOnMiddleKeys = withNotes(chords, 'b', [48, 55])
+    expect(suggest(bassOnMiddleKeys).id).toBe('addBass')
+    expect(suggest({ ...bassOnMiddleKeys, bassTracks: ['b'] }).id).not.toBe('addBass')
   })
 
   it('addresses loose timing before anything else that builds the loop', () => {
@@ -433,5 +444,69 @@ describe('controller screen', () => {
     expect(displayRows({ ...base, playing: true, headline: 'Am' }).map((row) => row.text)).toEqual(['PLAY', 'Am', '96 BPM  C Maj'])
     expect(displayRows({ ...base, playing: true, recording: true })[0]).toMatchObject({ text: 'REC', background: 0xe2382a })
     expect(displayRows({ ...base, playing: true, recording: true, countingIn: true })[0].text).toBe('COUNT IN')
+  })
+})
+
+describe('starter loops', () => {
+  it('offers at least 15 styles with unique ids and sounds that exist', () => {
+    expect(PRESETS.length).toBeGreaterThanOrEqual(15)
+    expect(new Set(PRESETS.map((preset) => preset.id)).size).toBe(PRESETS.length)
+    const kits = KITS.map((kit) => kit.id)
+    const instruments = INSTRUMENTS.map((instrument) => instrument.id)
+    for (const preset of PRESETS) {
+      expect(kits, preset.id).toContain(preset.kit)
+      for (const sound of preset.sounds) expect(instruments, preset.id).toContain(sound)
+      expect(INSTRUMENTS.find((instrument) => instrument.id === preset.sounds[1])?.category, preset.id).toBe('bass')
+      expect(preset.bpm).toBeGreaterThanOrEqual(60)
+      expect(preset.bpm).toBeLessThanOrEqual(180)
+    }
+  })
+
+  it('reads chord symbols', () => {
+    expect(parseChord('C')).toEqual({ root: 0, intervals: [0, 4, 7] })
+    expect(parseChord('F#m7')).toEqual({ root: 6, intervals: [0, 3, 7, 10] })
+    expect(parseChord('Bbmaj7')).toEqual({ root: 10, intervals: [0, 4, 7, 11] })
+    expect(() => parseChord('Hx')).toThrow()
+  })
+
+  it('builds every style into four playable layers that fit the loop', () => {
+    const beats = PRESET_BARS * 4
+    for (const preset of PRESETS) {
+      for (const pattern of Object.values(preset.drums)) {
+        expect([16, 32], `${preset.id} drum pattern length`).toContain(pattern.length)
+        expect(pattern, preset.id).toMatch(/^[Xxo.]+$/)
+      }
+      const built = buildPreset(preset)
+      expect(built.drums.length, preset.id).toBeGreaterThan(8)
+      expect(built.chords.length, preset.id).toBeGreaterThan(0)
+      expect(built.bass.length, preset.id).toBeGreaterThan(0)
+      for (const hit of built.drums) {
+        expect(hit.note, preset.id).toBeGreaterThanOrEqual(0)
+        expect(hit.note, preset.id).toBeLessThan(16)
+      }
+      for (const layer of [built.chords, built.bass, built.lead]) {
+        for (const note of layer) {
+          expect(note.start, preset.id).toBeGreaterThanOrEqual(0)
+          expect(note.start, preset.id).toBeLessThan(beats)
+          expect(note.note, preset.id).toBeGreaterThanOrEqual(36)
+          expect(note.note, preset.id).toBeLessThanOrEqual(96)
+          expect(note.velocity).toBeGreaterThan(0)
+          expect(note.velocity).toBeLessThanOrEqual(1)
+        }
+      }
+      // Bass lines stay in the octave a player reaches on the keys; chords stay around middle C.
+      expect(Math.max(...built.bass.map((note) => note.note)), preset.id).toBeLessThanOrEqual(84)
+      expect(Math.min(...built.chords.map((note) => note.note)), preset.id).toBeGreaterThanOrEqual(48)
+    }
+  })
+
+  it('swings only the offbeats and keeps straight styles on the grid', () => {
+    const jazz = buildPreset(PRESETS.find((preset) => preset.id === 'jazz')!)
+    const walking = jazz.bass.map((note) => note.start)
+    expect(walking.slice(0, 4)).toEqual([0, 1, 2, 3])
+    const comp = [...new Set(jazz.chords.map((note) => +note.start.toFixed(3)))]
+    expect(comp.slice(0, 2)).toEqual([0, 1.67])
+    const pop = buildPreset(PRESETS.find((preset) => preset.id === 'pop')!)
+    expect(pop.drums.every((hit) => Number.isInteger(hit.start * 4))).toBe(true)
   })
 })

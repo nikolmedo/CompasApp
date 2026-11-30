@@ -25,6 +25,7 @@ Compas removes the wall. There is one screen. The red button records. What you p
 | You want to | In Compas |
 | --- | --- |
 | Hear something right away | Open the app and press a key. Sounds are built in. |
+| Start from something that already grooves | Load one of 17 starter loops (pop, rock, jazz, funk, trap, house, reggaeton and more) and play over it. |
 | Build a beat with chords and bass | Press record, play the pads, then the keys. Each layer keeps its own sound. |
 | Fix a note that landed late | Open edit mode and drag it. |
 | Actually learn the MPK | Ten lessons that listen to you and score your timing. |
@@ -35,6 +36,8 @@ Compas removes the wall. There is one screen. The red button records. What you p
 ### A looper that stays out of the way
 
 One row for the pads and three layers for the keys, each with its own instrument. Count-in, metronome, tap tempo, quantize, undo and redo. The loop is saved when you close the app.
+
+Not sure where to begin? **Starter loops** fills all four layers with a beat, chords, a bass line and a melody in one of 17 styles, each with its own tempo, key and sounds. Mute a layer and play it yourself, or open edit mode and change it.
 
 ### A coach that reads what you play
 

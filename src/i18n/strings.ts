@@ -31,6 +31,8 @@ const es = {
   clear: 'Borrar',
   empty: 'Vacía. Grabá algo encima.',
   emptyDrums: 'Vacía. Apretá grabar y tocá los pads.',
+  starterLoops: 'Loops de inicio',
+  starterLoopsHint: 'Elegí un estilo para arrancar con batería, acordes, bajo y melodía. Reemplaza el loop actual; Deshacer lo recupera.',
   edit: 'Editar',
   editDone: 'Listo',
   editHint: 'Arrastrá una nota para moverla (se pega a la grilla de Cuantizar). Arrastrá sobre una zona vacía para seleccionar varias. Shift + clic suma a la selección.',
@@ -193,6 +195,8 @@ const en: Strings = {
   clear: 'Clear',
   empty: 'Empty. Record something on top.',
   emptyDrums: 'Empty. Press record and play the pads.',
+  starterLoops: 'Starter loops',
+  starterLoopsHint: 'Pick a style to start with drums, chords, bass and a melody. It replaces the current loop; Undo brings it back.',
   edit: 'Edit',
   editDone: 'Done',
   editHint: 'Drag a note to move it (it snaps to the Quantize grid). Drag over an empty area to select several. Shift + click adds to the selection.',
@@ -334,8 +338,8 @@ export function useT() {
 
 export const TIPS: Record<TipId, Record<Lang, [title: string, body: string]>> = {
   startHere: {
-    es: ['Empecemos', 'Tocá las teclas o los pads para escuchar los sonidos. Si es tu primera vez, la primera lección te ubica en cinco minutos.'],
-    en: ['Let us begin', 'Play the keys or pads to hear the sounds. If this is your first time, the first lesson gets you oriented in five minutes.'],
+    es: ['Empecemos', 'Tocá las teclas o los pads para escuchar los sonidos, o cargá un loop de inicio y tocá encima. Si es tu primera vez, la primera lección te ubica en cinco minutos.'],
+    en: ['Let us begin', 'Play the keys or pads to hear the sounds, or load a starter loop and play over it. If this is your first time, the first lesson gets you oriented in five minutes.'],
   },
   tryScale: {
     es: ['Probá con Scale', 'Varias notas quedaron fuera de la escala. Con Scale activado las teclas se corrigen solas y podés improvisar sin miedo.'],

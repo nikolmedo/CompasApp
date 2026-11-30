@@ -9,6 +9,7 @@ import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
 } from '../core/mapping'
+import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
 import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
 import { DISPLAY } from '../core/display'
 import { answerScreenQuery, setDisplayOutput } from './deviceDisplay'
@@ -240,6 +241,35 @@ export function previewNote(track: Track, note: LoopNote) {
   const engine = audio()
   if (track.kind === 'drums') engine.drum(track.id, track.sound, note.note, note.velocity)
   else engine.playNote(track.id, track.sound, note.note, note.velocity, audioTime(), Math.min(0.6, note.duration * secondsPerBeat()))
+}
+
+/**
+ * Replaces the loop with a starter loop: beat, chords, bass and lead, with the
+ * style's tempo, key and sounds. The previous notes stay one undo away.
+ */
+export function loadPreset(id: string) {
+  const spec = presetById(id)
+  if (!spec) return
+  stop()
+  pushUndo()
+  const built = buildPreset(spec)
+  const [drums, ...layers] = get().tracks
+  const parts = [built.chords, built.bass, built.lead]
+  set({
+    bars: PRESET_BARS,
+    key: spec.key,
+    scale: spec.scale,
+    armed: layers[0].id,
+    tracks: [
+      { ...drums, sound: spec.kit, muted: false, notes: built.drums },
+      ...layers.map((track, i) => ({ ...track, sound: spec.sounds[i], muted: false, notes: parts[i] ?? [] })),
+    ],
+    lcd: { big: spec.name, sub: `${spec.bpm} BPM` },
+  })
+  setBpm(spec.bpm)
+  refreshMix()
+  play()
+  signal('preset')
 }
 
 /** Snaps everything already recorded to the current grid. */
@@ -599,6 +629,7 @@ function refreshTip() {
     recentKeys,
     recentPads,
     tracks: state.tracks,
+    bassTracks: state.tracks.filter((track) => track.kind === 'keys' && instrumentById(track.sound).category === 'bass').map((track) => track.id),
     key: state.key,
     scale: state.scale,
     scaleOn: state.scaleOn,
