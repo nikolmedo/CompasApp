@@ -22,10 +22,15 @@ export interface PresetSpec {
   swing?: number
   /** Subdivision that swings, in beats: 0.5 for eighths, 0.25 for sixteenths. */
   swingUnit?: number
-  /** Pad index -> steps. 16 steps per bar; a 32-step string spans two bars. `X` accent, `x` hit, `o` ghost, `.` rest. */
+  /** Pad index -> steps, 16 per bar. A string of 16, 32 or 64 steps spans one, two or four bars. `X` accent, `x` hit, `o` ghost, `.` rest. */
   drums: Record<number, string>
   /** One chord symbol per bar, repeated to fill four bars. */
   chords: string[]
+  /**
+   * How the chord is laid out. `power` is root, fifth and octave (rock guitar);
+   * `rootless` drops the root and keeps third, seventh and ninth (jazz piano, the bass has the root).
+   */
+  voicing?: 'full' | 'power' | 'rootless'
   comp: keyof typeof COMP
   bass: keyof typeof BASS
   lead: keyof typeof LEAD
@@ -105,109 +110,120 @@ const LEAD = {
   swing: [[0, 2, 0.5, 0.7], [0.5, 3, 0.5, 0.6], [1.5, 10, 1, 0.75], [3, 1, 0.5, 0.65], [3.5, 0, 0.5, 0.6]],
 } satisfies Record<string, Figure>
 
-const KICK = 0, SNARE = 1, HAT = 2, OPEN = 3, CLAP = 4, RIM = 6, SHAKER = 7, RIDE = 10, COWBELL = 13, CONGA = 14
+const KICK = 0, SNARE = 1, HAT = 2, OPEN = 3, CLAP = 4, LOW_TOM = 5, RIM = 6, SHAKER = 7
+const RIDE = 10, CRASH = 11, HIGH_TOM = 12, BELL = 13, CONGA = 14
+/** A pattern that only plays in the fourth bar: fills and turnarounds. */
+const lastBar = (steps: string) => '.'.repeat(48) + steps
+/** A pattern that only plays on the first bar: the crash that opens the loop. */
+const firstBar = (steps: string) => steps + '.'.repeat(48)
 
 export const PRESETS: PresetSpec[] = [
   {
-    id: 'pop', name: 'Pop', hint: { es: 'Cuatro acordes, bombo en 1 y 3', en: 'Four chords, kick on 1 and 3' },
-    bpm: 104, key: 0, scale: 'Maj', kit: 'room', sounds: ['piano', 'pickbass', 'bells'],
+    id: 'pop', name: 'Pop', hint: { es: 'Piano, cuatro acordes, bombo en 1 y 3', en: 'Piano, four chords, kick on 1 and 3' },
+    bpm: 104, key: 0, scale: 'Maj', kit: 'room', sounds: ['piano', 'fingerbass', 'bells'],
     drums: { [KICK]: 'X.......x.x.....', [SNARE]: '....X.......X...', [HAT]: 'x.o.x.o.x.o.x.o.' },
     chords: ['C', 'G', 'Am', 'F'], comp: 'halves', bass: 'rootFifth', lead: 'call',
   },
   {
-    id: 'rock', name: 'Rock', hint: { es: 'Corcheas parejas y redoblante fuerte', en: 'Driving eighths and a loud backbeat' },
-    bpm: 128, key: 9, scale: 'Aeol', kit: 'room', sounds: ['brass', 'pickbass', 'lead'],
-    drums: { [KICK]: 'X.....x.X.x.....', [SNARE]: '....X.......X...', [HAT]: 'x.x.x.x.x.x.x.x.', [11]: 'X...............................' },
-    chords: ['Am', 'F', 'C', 'G'], comp: 'eighths', bass: 'eighths', lead: 'answer',
+    id: 'rock', name: 'Rock', hint: { es: 'Guitarra distorsionada en quintas y batería fuerte', en: 'Overdriven power chords and loud drums' },
+    bpm: 132, key: 4, scale: 'Aeol', kit: 'rock', sounds: ['distguitar', 'fingerbass', 'distguitar'],
+    drums: {
+      [KICK]: 'X.....x.X.x.....', [SNARE]: '....X.......X...', [HAT]: 'x.x.x.x.x.x.x.x.',
+      [CRASH]: firstBar('X...............'), [HIGH_TOM]: lastBar('..........xx....'), [LOW_TOM]: lastBar('............xxx.'),
+    },
+    chords: ['E', 'G', 'A', 'C'], voicing: 'power', comp: 'eighths', bass: 'eighths', lead: 'answer',
   },
   {
-    id: 'jazz', name: 'Jazz Swing', hint: { es: 'Platillo con swing y bajo caminante', en: 'Swung ride and a walking bass' },
-    bpm: 132, key: 0, scale: 'Maj', kit: 'room', sounds: ['epiano', 'pickbass', 'bells'], swing: 0.34, swingUnit: 0.5,
-    drums: { [RIDE]: 'x...x.x.x...x.x.', [HAT]: '....x.......x...', [KICK]: 'o.......o.......', [SNARE]: '..........o.....................' },
-    chords: ['Dm7', 'G7', 'Cmaj7', 'A7'], comp: 'charleston', bass: 'walk', lead: 'swing',
+    id: 'jazz', name: 'Jazz Swing', hint: { es: 'Platillo con swing, contrabajo caminante y piano', en: 'Swung ride, walking upright bass and piano' },
+    bpm: 138, key: 0, scale: 'Maj', kit: 'jazz', sounds: ['piano', 'upright', 'vibes'], swing: 0.34, swingUnit: 0.5,
+    drums: {
+      [RIDE]: 'x...x.x.x...x.x.', [HAT]: '....x.......x...', [KICK]: 'o...o...o...o...',
+      [SNARE]: '..........o...........o.......o.', [BELL]: firstBar('x...............'),
+    },
+    chords: ['Dm7', 'G7', 'Cmaj7', 'A7'], voicing: 'rootless', comp: 'charleston', bass: 'walk', lead: 'swing',
   },
   {
-    id: 'bossa', name: 'Bossa Nova', hint: { es: 'Aro sincopado y acordes suaves', en: 'Syncopated rim and soft chords' },
-    bpm: 126, key: 5, scale: 'Maj', kit: 'latin', sounds: ['epiano', 'subbass', 'pluck'],
-    drums: { [KICK]: 'x..x..x.x..x..x.', [RIM]: 'x..x..x...x..x..', [SHAKER]: 'xoxoxoxoxoxoxoxo' },
-    chords: ['Fmaj7', 'G7', 'Gm7', 'C7'], comp: 'bossa', bass: 'bossa', lead: 'sparse',
+    id: 'bossa', name: 'Bossa Nova', hint: { es: 'Guitarra suave, aro sincopado y contrabajo', en: 'Soft guitar, syncopated cross-stick and upright bass' },
+    bpm: 126, key: 5, scale: 'Maj', kit: 'jazz', sounds: ['cleanguitar', 'upright', 'vibes'],
+    drums: { [KICK]: 'x..x..x.x..x..x.', [RIM]: 'x..x..x...x..x..', [SHAKER]: 'xoxoxoxoxoxoxoxo', [HAT]: '....x.......x...' },
+    chords: ['Fmaj7', 'G7', 'Gm7', 'C7'], voicing: 'rootless', comp: 'bossa', bass: 'bossa', lead: 'sparse',
   },
   {
-    id: 'funk', name: 'Funk', hint: { es: 'Semicorcheas, fantasmas y bajo sincopado', en: 'Sixteenths, ghost notes and a syncopated bass' },
-    bpm: 102, key: 4, scale: 'Dor', kit: 'room', sounds: ['epiano', 'acidbass', 'brass'],
+    id: 'funk', name: 'Funk', hint: { es: 'Guitarra rasgueada, bajo slap y vientos', en: 'Scratch guitar, slap bass and horns' },
+    bpm: 104, key: 4, scale: 'Dor', kit: 'rock', sounds: ['mutedguitar', 'slapbass', 'brass'],
     drums: { [KICK]: 'X..x..x...x..x..', [SNARE]: '....X..o.o..X..o', [HAT]: 'xxoxxxoxxxoxxxox', [OPEN]: '..............x.' },
-    chords: ['Em7', 'Em7', 'A7', 'A7'], comp: 'funk', bass: 'syncop', lead: 'stab',
+    chords: ['E9', 'E9', 'A9', 'A9'], comp: 'funk', bass: 'syncop', lead: 'stab',
   },
   {
-    id: 'boombap', name: 'Boom Bap', hint: { es: 'Hip-hop clásico con swing', en: 'Classic hip-hop with swing' },
-    bpm: 90, key: 2, scale: 'Aeol', kit: 'lofi', sounds: ['epiano', 'subbass', 'bells'], swing: 0.22, swingUnit: 0.25,
+    id: 'boombap', name: 'Boom Bap', hint: { es: 'Hip-hop clásico: batería polvorienta y contrabajo', en: 'Classic hip-hop: dusty drums and upright bass' },
+    bpm: 90, key: 2, scale: 'Aeol', kit: 'lofi', sounds: ['epiano', 'upright', 'vibes'], swing: 0.22, swingUnit: 0.25,
     drums: { [KICK]: 'X......x..x.....', [SNARE]: '....X.......X...', [HAT]: 'x.x.x.x.x.x.x.x.', [OPEN]: '..............................x.' },
     chords: ['Dm7', 'Bbmaj7', 'Gm7', 'A7'], comp: 'hold', bass: 'sub', lead: 'sparse',
   },
   {
-    id: 'trap', name: 'Trap', hint: { es: 'Sub grave y hi-hats rápidos', en: 'Deep sub and fast hi-hats' },
-    bpm: 140, key: 1, scale: 'Aeol', kit: '808', sounds: ['pad', 'subbass', 'bells'],
+    id: 'trap', name: 'Trap', hint: { es: 'Bajo 808 que cae y hi-hats rápidos', en: 'Sliding 808 bass and fast hi-hats' },
+    bpm: 140, key: 1, scale: 'Aeol', kit: '808', sounds: ['pad', 'sub808', 'bells'],
     drums: { [KICK]: 'X.........x.....X......x..x.....', [CLAP]: '........X.......', [HAT]: 'x.x.x.x.x.xxx.x.x.x.x.x.xxxxx.x.', [OPEN]: '..............................x.' },
     chords: ['C#m', 'A', 'F#m', 'G#m'], comp: 'hold', bass: 'sub', lead: 'arp',
   },
   {
-    id: 'lofi', name: 'Lo-Fi', hint: { es: 'Lento, polvoriento y relajado', en: 'Slow, dusty and relaxed' },
-    bpm: 78, key: 3, scale: 'Maj', kit: 'lofi', sounds: ['epiano', 'subbass', 'pluck'], swing: 0.26, swingUnit: 0.25,
+    id: 'lofi', name: 'Lo-Fi', hint: { es: 'Lento y relajado, con guitarra limpia', en: 'Slow and relaxed, with clean guitar' },
+    bpm: 78, key: 3, scale: 'Maj', kit: 'lofi', sounds: ['epiano', 'upright', 'cleanguitar'], swing: 0.26, swingUnit: 0.25,
     drums: { [KICK]: 'X.....x...x.....', [SNARE]: '....x.......x...', [HAT]: 'x.o.x.o.x.o.x.o.' },
-    chords: ['Ebmaj7', 'Cm7', 'Abmaj7', 'Bb7'], comp: 'pushed', bass: 'root', lead: 'answer',
+    chords: ['Ebmaj7', 'Cm7', 'Abmaj7', 'Bb7'], voicing: 'rootless', comp: 'pushed', bass: 'root', lead: 'answer',
   },
   {
-    id: 'house', name: 'House', hint: { es: 'Bombo en los cuatro tiempos', en: 'Kick on all four beats' },
+    id: 'house', name: 'House', hint: { es: 'Bombo en los cuatro tiempos y órgano', en: 'Kick on all four beats and organ stabs' },
     bpm: 124, key: 9, scale: 'Aeol', kit: '808', sounds: ['organ', 'acidbass', 'pluck'],
-    drums: { [KICK]: 'X...X...X...X...', [CLAP]: '....X.......X...', [HAT]: '..x...x...x...x.', [SHAKER]: 'o.oxo.oxo.oxo.ox' },
+    drums: { [KICK]: 'X...X...X...X...', [CLAP]: '....X.......X...', [OPEN]: '..x...x...x...x.', [SHAKER]: 'o.oxo.oxo.oxo.ox' },
     chords: ['Am7', 'Fmaj7', 'C', 'G'], comp: 'house', bass: 'offbeat', lead: 'stab',
   },
   {
-    id: 'techno', name: 'Techno', hint: { es: 'Hipnótico, un solo acorde', en: 'Hypnotic, a single chord' },
-    bpm: 132, key: 5, scale: 'Phryg', kit: '808', sounds: ['pad', 'acidbass', 'lead'],
-    drums: { [KICK]: 'X...X...X...X...', [HAT]: '..x...x...x...x.', [CLAP]: '....x.......x...', [RIM]: '...x..x....x..x.' },
+    id: 'techno', name: 'Techno', hint: { es: 'Hipnótico y oscuro, casi un solo acorde', en: 'Hypnotic and dark, nearly one chord' },
+    bpm: 132, key: 5, scale: 'Phryg', kit: '808', sounds: ['supersaw', 'acidbass', 'lead'],
+    drums: { [KICK]: 'X...X...X...X...', [OPEN]: '..x...x...x...x.', [CLAP]: '....x.......x...', [RIM]: '...x..x....x..x.', [HAT]: 'o.o.o.o.o.o.o.o.' },
     chords: ['Fm', 'Fm', 'Fm', 'Gb'], comp: 'offbeats', bass: 'eighths', lead: 'arp',
   },
   {
-    id: 'reggae', name: 'Reggae', hint: { es: 'One drop: bombo y aro en el 3', en: 'One drop: kick and rim on beat 3' },
-    bpm: 76, key: 7, scale: 'Maj', kit: 'room', sounds: ['organ', 'subbass', 'pluck'],
+    id: 'reggae', name: 'Reggae', hint: { es: 'One drop, guitarra a contratiempo y bajo gordo', en: 'One drop, offbeat guitar and a fat bass' },
+    bpm: 76, key: 7, scale: 'Maj', kit: 'room', sounds: ['cleanguitar', 'fingerbass', 'organ'],
     drums: { [KICK]: '........X.......', [RIM]: '........X.......', [HAT]: 'x.x.x.x.x.x.x.x.', [OPEN]: '......................x.........' },
     chords: ['G', 'Em', 'C', 'D'], comp: 'skank', bass: 'reggae', lead: 'sparse',
   },
   {
-    id: 'reggaeton', name: 'Reggaeton', hint: { es: 'El dembow', en: 'The dembow rhythm' },
-    bpm: 94, key: 11, scale: 'Aeol', kit: 'latin', sounds: ['pluck', 'subbass', 'lead'],
+    id: 'reggaeton', name: 'Reggaeton', hint: { es: 'El dembow con bajo 808', en: 'The dembow rhythm with 808 bass' },
+    bpm: 94, key: 11, scale: 'Aeol', kit: 'latin', sounds: ['pluck', 'sub808', 'lead'],
     drums: { [KICK]: 'X...X...X...X...', [SNARE]: '...x..x....x..x.', [HAT]: 'x.x.x.x.x.x.x.x.' },
     chords: ['Bm', 'G', 'D', 'A'], comp: 'pushed', bass: 'dembow', lead: 'hook',
   },
   {
-    id: 'blues', name: 'Blues Shuffle', hint: { es: 'Tresillos y acordes de séptima', en: 'Triplet feel and seventh chords' },
-    bpm: 108, key: 4, scale: 'Blues', kit: 'room', sounds: ['organ', 'pickbass', 'lead'], swing: 0.34, swingUnit: 0.5,
-    drums: { [KICK]: 'X.......x.x.....', [SNARE]: '....X.......X...', [HAT]: 'x.x.x.x.x.x.x.x.' },
+    id: 'blues', name: 'Blues Shuffle', hint: { es: 'Tresillos, séptimas y guitarra con mordida', en: 'Triplet feel, sevenths and a guitar with bite' },
+    bpm: 108, key: 4, scale: 'Blues', kit: 'rock', sounds: ['organ', 'fingerbass', 'distguitar'], swing: 0.34, swingUnit: 0.5,
+    drums: { [KICK]: 'X.......x.x.....', [SNARE]: '....X.......X...', [RIDE]: 'x.x.x.x.x.x.x.x.', [HAT]: '....x.......x...' },
     chords: ['E7', 'A7', 'E7', 'B7'], comp: 'charleston', bass: 'shuffle', lead: 'swing',
   },
   {
     id: 'rnb', name: 'R&B', hint: { es: 'Acordes con novena y groove lento', en: 'Ninth chords and a slow groove' },
-    bpm: 84, key: 8, scale: 'Maj', kit: 'lofi', sounds: ['epiano', 'subbass', 'bells'], swing: 0.18, swingUnit: 0.25,
+    bpm: 84, key: 8, scale: 'Maj', kit: 'lofi', sounds: ['epiano', 'fingerbass', 'bells'], swing: 0.18, swingUnit: 0.25,
     drums: { [KICK]: 'X.....x..x......', [CLAP]: '....X.......X...', [HAT]: 'x.xxx.x.x.xxx.x.', [SHAKER]: '..o...o...o...o.' },
     chords: ['Abmaj9', 'Fm9', 'Dbmaj7', 'Eb9'], comp: 'pushed', bass: 'root', lead: 'call',
   },
   {
-    id: 'disco', name: 'Disco', hint: { es: 'Bajo en octavas y hi-hat abierto', en: 'Octave bass and open hi-hats' },
-    bpm: 118, key: 2, scale: 'Dor', kit: 'room', sounds: ['strings', 'pickbass', 'brass'],
+    id: 'disco', name: 'Disco', hint: { es: 'Cuerdas, bajo en octavas y hi-hat abierto', en: 'Strings, octave bass and open hi-hats' },
+    bpm: 118, key: 2, scale: 'Dor', kit: 'rock', sounds: ['strings', 'fingerbass', 'clav'],
     drums: { [KICK]: 'X...X...X...X...', [SNARE]: '....X.......X...', [HAT]: 'x.x.x.x.x.x.x.x.', [OPEN]: '..x...x...x...x.' },
-    chords: ['Dm7', 'G7', 'Cmaj7', 'Am7'], comp: 'offbeats', bass: 'octaves', lead: 'stab',
+    chords: ['Dm7', 'G7', 'Cmaj7', 'Am7'], comp: 'hold', bass: 'octaves', lead: 'stab',
   },
   {
-    id: 'synthwave', name: 'Synthwave', hint: { es: 'Arpegios y bajo en corcheas, años 80', en: 'Arpeggios and eighth-note bass, the 80s' },
-    bpm: 100, key: 6, scale: 'Aeol', kit: '808', sounds: ['pad', 'acidbass', 'pluck'],
-    drums: { [KICK]: 'X...X...X...X...', [SNARE]: '....X.......X...', [HAT]: 'x.x.x.x.x.x.x.x.', [5]: '............................x.x.' },
+    id: 'synthwave', name: 'Synthwave', hint: { es: 'Sintes anchos, arpegios y bajo en corcheas', en: 'Wide synths, arpeggios and eighth-note bass' },
+    bpm: 100, key: 6, scale: 'Aeol', kit: '808', sounds: ['supersaw', 'acidbass', 'pluck'],
+    drums: { [KICK]: 'X...X...X...X...', [SNARE]: '....X.......X...', [HAT]: 'x.x.x.x.x.x.x.x.', [LOW_TOM]: lastBar('............x.x.') },
     chords: ['F#m', 'D', 'A', 'E'], comp: 'hold', bass: 'eighths', lead: 'arp',
   },
   {
-    id: 'afrobeat', name: 'Afrobeat', hint: { es: 'Percusión entrelazada y cencerro', en: 'Interlocking percussion and cowbell' },
-    bpm: 108, key: 10, scale: 'Mixo', kit: 'latin', sounds: ['organ', 'pickbass', 'brass'],
-    drums: { [KICK]: 'X..x....X.x.....', [SNARE]: '....x..x....x...', [SHAKER]: 'xoxoxoxoxoxoxoxo', [COWBELL]: 'x..x..x...x.x...', [CONGA]: '..x...x..x...xx.' },
+    id: 'afrobeat', name: 'Afrobeat', hint: { es: 'Percusión entrelazada, guitarra y vientos', en: 'Interlocking percussion, guitar and horns' },
+    bpm: 108, key: 10, scale: 'Mixo', kit: 'latin', sounds: ['mutedguitar', 'fingerbass', 'brass'],
+    drums: { [KICK]: 'X..x....X.x.....', [SNARE]: '....x..x....x...', [SHAKER]: 'xoxoxoxoxoxoxoxo', [BELL]: 'x..x..x...x.x...', [CONGA]: '..x...x..x...xx.' },
     chords: ['Bb7', 'Bb7', 'Eb7', 'Bb7'], comp: 'funk', bass: 'syncop', lead: 'hook',
   },
 ]
@@ -228,6 +244,17 @@ function tonePitch(chord: Chord, tone: number, base: number): number {
   const octave = tone >= 10 ? 12 : 0
   const index = (tone % 10) % chord.intervals.length
   return base + chord.root + chord.intervals[index] + octave
+}
+
+/** Semitones above the root for each note of the chord, in the chosen layout. */
+export function voice(chord: Chord, voicing: PresetSpec['voicing'] = 'full'): number[] {
+  if (voicing === 'power') return [0, 7, 12]
+  if (voicing === 'rootless') {
+    const [, third, fifth, seventh] = chord.intervals
+    // Third, seventh and ninth; a plain triad keeps its fifth and takes the root on top.
+    return seventh === undefined ? [third, fifth, 12] : [third, seventh, 14]
+  }
+  return chord.intervals
 }
 
 /** Turns a preset description into the notes of its four layers. */
@@ -265,7 +292,7 @@ export function buildPreset(spec: PresetSpec): BuiltPreset {
     // uses on the 25 keys: bass instruments already sound two octaves lower than the key played.
     const chordBase = chord.root >= 7 ? 48 : 60
     for (const [beat, , length, velocity = 0.65] of COMP[spec.comp] as Figure) {
-      for (const interval of chord.intervals) chords.push(note(at + beat, chordBase + chord.root + interval, length, velocity))
+      for (const interval of voice(chord, spec.voicing)) chords.push(note(at + beat, chordBase + chord.root + interval, length, velocity))
     }
     for (const [beat, tone, length, velocity = 0.85] of BASS[spec.bass] as Figure) {
       bass.push(note(at + beat, tonePitch(chord, tone, 48), length, velocity))

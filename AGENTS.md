@@ -112,7 +112,7 @@ The same control message can arrive on more than one control port. `isEcho` in `
 
 | Task | Where | Remember |
 | --- | --- | --- |
-| Add an instrument or kit | `src/audio/sounds.ts` | Data only. A kit needs 16 pads |
+| Add an instrument or kit | `src/audio/sounds.ts` | Data only. A kit needs 16 pads. `drive` + `cabinet` make a guitar amp, `pitchDrop` a plucked or 808 attack, `metal` a cymbal |
 | Add a starter loop | `PRESETS` in `src/core/presets.ts` | Drum strings are 16 or 32 steps. The second sound must be a bass. Original genre idioms only, no transcriptions of songs |
 | Add a lesson | `src/lessons/lessons.ts` | Text in `es` and `en`. Use an existing `StepCheck` kind when possible |
 | Add a UI string | `src/i18n/strings.ts` | Add to both `es` and `en`. The type forces it |

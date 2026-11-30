@@ -126,7 +126,7 @@ To ship signed and notarized macOS builds, add these repository secrets: `MAC_CS
 
 ## Good to know
 
-- **Sounds are synthesized.** Twelve instruments and four drum kits are generated in the app, which is why it is small and works offline. They are good for practice and sketching, not a replacement for a sampled piano. You can load your own audio files onto the pads.
+- **Sounds are synthesized.** 22 instruments (keys, overdriven and clean guitars, electric, upright, slap and 808 basses, synths, pads) and six drum kits are generated in the app, which is why it is small and works offline. They are good for practice and sketching, not a replacement for sampled instruments. You can load your own audio files onto the pads.
 - **Scale, Chord and Arp run on the controller.** With the MPK connected, the notes arrive already processed. The app versions apply to on-screen playing, or to the MPK if you turn that on in Setup.
 - **ARP, LATCH and NOTE REPEAT are not mirrored.** The controller does not report those buttons to the computer. They work on the device as usual.
 - **Chord and Scale are mirrored as toggles.** The controller sends the same message for on and off, so if the two ever disagree, press the on-screen button once.

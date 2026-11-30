@@ -30,6 +30,24 @@ interface Voice {
 }
 
 const BEND_RANGE_CENTS = 200
+/** Frequency ratios of the six oscillators in a cymbal, as in classic analogue drum machines. */
+const METAL_RATIOS = [2, 3, 4.16, 5.43, 6.79, 8.21]
+
+const driveCurves = new Map<number, Float32Array<ArrayBuffer>>()
+/** Soft-clipping curve for an overdrive amount of 0-1, built once per amount. */
+function driveCurve(amount: number): Float32Array<ArrayBuffer> {
+  let curve = driveCurves.get(amount)
+  if (!curve) {
+    const gain = 1 + amount * 28
+    curve = new Float32Array(1024)
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1
+      curve[i] = Math.tanh(x * gain) / Math.tanh(gain)
+    }
+    driveCurves.set(amount, curve)
+  }
+  return curve
+}
 
 /**
  * All sound is synthesized here, on whichever context it is given: the live
@@ -170,8 +188,35 @@ export class Engine {
     amp.gain.setValueAtTime(0, time)
     amp.gain.linearRampToValueAtTime(level, time + attack)
     amp.gain.setTargetAtTime(level * spec.amp.sustain, time + attack, spec.amp.decay / 3)
+    // Drive sits after the amplitude envelope on purpose: a clipper before it would flatten
+    // every note to the same level, while here a harder hit drives the amp harder.
     filter.connect(amp)
-    amp.connect(channel.input)
+    let out: AudioNode = amp
+    if (spec.drive) {
+      const shaper = ctx.createWaveShaper()
+      shaper.curve = driveCurve(spec.drive)
+      const trim = ctx.createGain()
+      trim.gain.value = 0.32 / (0.32 + spec.drive * 0.5)
+      // The clipper needs a hot signal to bite; the trim brings the result back to the mix level.
+      const push = ctx.createGain()
+      push.gain.value = 2.6
+      out.connect(push)
+      push.connect(shaper)
+      shaper.connect(trim)
+      out = trim
+    }
+    if (spec.cabinet) {
+      const low = ctx.createBiquadFilter()
+      low.type = 'highpass'
+      low.frequency.value = spec.cabinet[0]
+      const high = ctx.createBiquadFilter()
+      high.type = 'lowpass'
+      high.frequency.value = spec.cabinet[1]
+      out.connect(low)
+      low.connect(high)
+      out = high
+    }
+    out.connect(channel.input)
 
     const oscs: OscillatorNode[] = []
     const carriers: OscillatorNode[] = []
@@ -188,7 +233,13 @@ export class Engine {
     for (const part of spec.oscs) {
       const osc = ctx.createOscillator()
       osc.type = part.type
-      osc.frequency.value = frequency * 2 ** (part.pitch / 12)
+      const pitch = frequency * 2 ** (part.pitch / 12)
+      if (spec.pitchDrop) {
+        osc.frequency.setValueAtTime(pitch * 2 ** (spec.pitchDrop[0] / 12), time)
+        osc.frequency.exponentialRampToValueAtTime(pitch, time + spec.pitchDrop[1])
+      } else {
+        osc.frequency.value = pitch
+      }
       osc.detune.value = part.detune + this.bendCents
       lfoGain?.connect(osc.detune)
       const gain = ctx.createGain()
@@ -308,6 +359,25 @@ export class Engine {
       amp.connect(out)
       osc.start(time)
       osc.stop(time + decay + 0.05)
+    }
+    if (spec.metal) {
+      const [base, highpass, decay, gain] = spec.metal
+      const filter = this.ctx.createBiquadFilter()
+      filter.type = 'highpass'
+      filter.frequency.value = highpass
+      const amp = this.ctx.createGain()
+      amp.gain.setValueAtTime(gain * level, time)
+      amp.gain.exponentialRampToValueAtTime(0.001, time + decay)
+      filter.connect(amp)
+      amp.connect(out)
+      for (const ratio of METAL_RATIOS) {
+        const osc = this.ctx.createOscillator()
+        osc.type = 'square'
+        osc.frequency.value = base * ratio
+        osc.connect(filter)
+        osc.start(time)
+        osc.stop(time + decay + 0.05)
+      }
     }
     if (spec.noise) {
       const [type, frequency, q, decay, gain] = spec.noise

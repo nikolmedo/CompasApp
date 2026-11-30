@@ -107,7 +107,7 @@ function SoundPicker({ track }: { track: Track }) {
   const groups =
     track.kind === 'drums'
       ? [{ title: t('kits'), items: KITS.map((kit) => ({ id: kit.id, name: kit.name })) }]
-      : (['keys', 'synth', 'bass', 'pad'] as const).map((category) => ({
+      : (['keys', 'guitar', 'bass', 'synth', 'pad'] as const).map((category) => ({
           title: t(category),
           items: INSTRUMENTS.filter((instrument) => instrument.category === category),
         }))

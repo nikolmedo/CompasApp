@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INSTRUMENTS, KITS } from '../audio/sounds'
-import { buildPreset, parseChord, PRESET_BARS, PRESETS } from './presets'
+import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
@@ -469,11 +469,32 @@ describe('starter loops', () => {
     expect(() => parseChord('Hx')).toThrow()
   })
 
+  it('lays chords out the way each style plays them', () => {
+    expect(voice(parseChord('E'), 'power')).toEqual([0, 7, 12])
+    expect(voice(parseChord('Dm7'), 'rootless')).toEqual([3, 10, 14])
+    expect(voice(parseChord('F'), 'rootless')).toEqual([4, 7, 12])
+    expect(voice(parseChord('G7'))).toEqual([0, 4, 7, 10])
+    const rock = buildPreset(PRESETS.find((preset) => preset.id === 'rock')!)
+    const firstChord = rock.chords.filter((note) => note.start === 0).map((note) => note.note)
+    expect(firstChord).toEqual([64, 71, 76])
+  })
+
+  it('gives rock and jazz the instruments that define them', () => {
+    const by = (id: string) => PRESETS.find((preset) => preset.id === id)!
+    expect(by('rock')).toMatchObject({ kit: 'rock', voicing: 'power' })
+    expect(by('rock').sounds[0]).toBe('distguitar')
+    expect(by('jazz')).toMatchObject({ kit: 'jazz', voicing: 'rootless', bass: 'walk' })
+    expect(by('jazz').sounds).toEqual(['piano', 'upright', 'vibes'])
+    // No two styles share the same kit, chord sound and bass sound.
+    const signatures = PRESETS.map((preset) => `${preset.kit}/${preset.sounds[0]}/${preset.sounds[1]}/${preset.comp}/${preset.bass}`)
+    expect(new Set(signatures).size).toBe(PRESETS.length)
+  })
+
   it('builds every style into four playable layers that fit the loop', () => {
     const beats = PRESET_BARS * 4
     for (const preset of PRESETS) {
       for (const pattern of Object.values(preset.drums)) {
-        expect([16, 32], `${preset.id} drum pattern length`).toContain(pattern.length)
+        expect([16, 32, 64], `${preset.id} drum pattern length`).toContain(pattern.length)
         expect(pattern, preset.id).toMatch(/^[Xxo.]+$/)
       }
       const built = buildPreset(preset)
