@@ -79,6 +79,14 @@ export function evaluateDynamics(velocities: number[], requiredSpread: number): 
   }
 }
 
+/**
+ * Adds a hit to the current attempt of `size` hits. A full attempt is finished,
+ * so the next hit starts a new one: there is always a way to try again.
+ */
+export function addToAttempt(attempt: number[], velocity: number, size: number): number[] {
+  return attempt.length >= size ? [velocity] : [...attempt, velocity]
+}
+
 export interface PlayedNote {
   note: number
   velocity: number

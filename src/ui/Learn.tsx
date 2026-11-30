@@ -91,19 +91,22 @@ function Target({ check }: { check: StepCheck }) {
 }
 
 /** One bar per hit, as tall as it was hard, with the softest and hardest values in MIDI terms (1-127). */
-function Dynamics({ required }: { required: number }) {
+function Dynamics({ required, amount }: { required: number; amount: number }) {
   const t = useT()
   const hits = useLesson((s) => s.hits)
   const dynamics = useLesson((s) => s.dynamics)
-  if (!dynamics) return null
   const midi = (value: number) => Math.round(value * 127)
+  // One slot per hit of the attempt, so it is visible how many are left before it is judged.
   return (
     <div className="dynamics">
       <div className="hit-bars" aria-hidden="true">
-        {hits.map((hit, i) => <i key={i} style={{ height: `${Math.max(6, hit * 100)}%` }} />)}
+        {Array.from({ length: amount }, (_, i) => (
+          <i key={i} className={i < hits.length ? '' : 'pending'} style={{ height: i < hits.length ? `${Math.max(6, hits[i] * 100)}%` : undefined }} />
+        ))}
       </div>
       <p className="mono">
-        {t('softest')} {midi(dynamics.softest)} · {t('hardest')} {midi(dynamics.hardest)} · {t('rangeNeeded')} {midi(required)}
+        {t('hitOf')} {hits.length}/{amount}
+        {dynamics && <> · {t('softest')} {midi(dynamics.softest)} · {t('hardest')} {midi(dynamics.hardest)} · {t('rangeNeeded')} {midi(required)}</>}
       </p>
     </div>
   )
@@ -156,7 +159,7 @@ function LessonPlayer({ id }: { id: string }) {
 
         <Target check={check} />
         {check.kind === 'groove' && <GrooveGrid check={check} />}
-        {check.kind === 'count' && check.velocitySpread !== undefined && <Dynamics required={check.velocitySpread} />}
+        {check.kind === 'count' && check.velocitySpread !== undefined && <Dynamics required={check.velocitySpread} amount={check.amount} />}
 
         <div className="actions">
           {check.kind === 'groove' && !passed && (

@@ -4,7 +4,7 @@ import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepSt
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
-import { advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
+import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
   it('has the 19 scales of the MPK mini IV, each starting on its root', () => {
@@ -331,6 +331,17 @@ describe('lesson evaluation', () => {
     expect(evaluateDynamics([0.8, 0.9, 0.85], 0.18)).toMatchObject({ enough: false, fullLevel: false })
     expect(evaluateDynamics([1, 1, 1, 1], 0.18)).toMatchObject({ enough: false, fullLevel: true })
     expect(evaluateDynamics([1, 1], 0.18).fullLevel).toBe(false)
+  })
+
+  it('starts a new attempt once the previous one is full, so a failed attempt can be retried', () => {
+    let attempt: number[] = []
+    for (const v of [0.9, 0.9, 0.9]) attempt = addToAttempt(attempt, v, 3)
+    expect(attempt).toEqual([0.9, 0.9, 0.9])
+    expect(evaluateDynamics(attempt, 0.16).enough).toBe(false)
+    attempt = addToAttempt(attempt, 0.5, 3)
+    expect(attempt).toEqual([0.5])
+    for (const v of [0.9, 0.5]) attempt = addToAttempt(attempt, v, 3)
+    expect(evaluateDynamics(attempt, 0.16).enough).toBe(true)
   })
 
   it('follows note sequences by pitch class and detects held chords', () => {

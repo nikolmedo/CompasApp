@@ -257,8 +257,9 @@ li.done .number { color: var(--lime); }
 .targets span.hit { background: var(--lime); border-color: var(--lime); color: #111; }
 .dynamics { display: grid; gap: 6px; }
 .dynamics p { font-size: 12.5px; color: var(--mute); }
-.hit-bars { display: flex; align-items: flex-end; gap: 4px; height: 56px; padding: 4px 6px; border-radius: 6px; background: #17181c; min-width: 220px; }
-.hit-bars i { width: 12px; border-radius: 2px 2px 0 0; background: var(--cyan); }
+.hit-bars { display: flex; align-items: flex-end; gap: 4px; height: 56px; padding: 4px 6px; border-radius: 6px; background: #17181c; width: max-content; }
+.hit-bars i { width: 16px; border-radius: 2px 2px 0 0; background: var(--cyan); }
+.hit-bars i.pending { height: 3px; background: var(--line); }
 .actions .skip { align-self: center; margin-left: 6px; font-size: 13px; padding: 0; }
 .meter { width: min(100%, 520px); height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--cyan); transition: width .2s; }

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, type DynamicsResult, type TimingResult } from '../core/coach'
+import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, type DynamicsResult, type TimingResult } from '../core/coach'
 import { inScale, pitchClass, SCALES } from '../core/theory'
 import { audio, audioTime, onPerform, outputLatency, stop, type PerformEvent } from '../state/performer'
 import { armedTrack, drumTrack, get, set, useStore } from '../state/store'
@@ -203,17 +203,23 @@ function onEvent(event: PerformEvent) {
       (check.source === 'keys' && event.type === 'key' && (!check.inScale || inScale(event.note, get().key, get().scale))) ||
       (check.source === 'pads' && event.type === 'pad' && (check.pad === undefined || check.pad === event.index))
     if (!matches || (event.type !== 'key' && event.type !== 'pad')) return
-    position++
-    velocities.push(event.velocity)
+    // A soft-and-loud step is played in attempts of `amount` hits; other count steps just add up.
+    if (check.velocitySpread !== undefined) {
+      velocities = addToAttempt(velocities, event.velocity, check.amount)
+      position = velocities.length
+    } else {
+      position++
+    }
     const dynamics = check.velocitySpread === undefined ? null : evaluateDynamics(velocities, check.velocitySpread)
+    const complete = position >= check.amount
     const enoughRange = dynamics === null || dynamics.enough
     update({
       progress: Math.min(1, position / check.amount),
-      slip: position >= check.amount && !enoughRange,
-      hits: dynamics ? velocities.slice(-16) : [],
+      slip: complete && !enoughRange,
+      hits: dynamics ? [...velocities] : [],
       dynamics,
     })
-    if (position >= check.amount && enoughRange) pass()
+    if (complete && enoughRange) pass()
   } else if (check.kind === 'groove' && event.type === 'pad' && (state.phase === 'playing' || state.phase === 'countIn')) {
     hits.push({ pad: event.index, time: audioTime() })
   } else if (check.kind === 'echo' && event.type === 'key' && state.phase === 'playing') {
