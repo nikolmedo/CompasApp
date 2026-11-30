@@ -63,7 +63,7 @@ export interface DynamicsResult {
   softest: number
   hardest: number
   enough: boolean
-  /** Every hit arrived at full strength: the controller's Full Level is almost certainly on. */
+  /** Every hit arrived at full strength: Full Level is on, or the pads saturate on a normal hit. */
   fullLevel: boolean
 }
 

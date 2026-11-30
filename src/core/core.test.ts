@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
-import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, trackFullLevel, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
+import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
@@ -155,20 +155,6 @@ describe('midi mapping', () => {
     expect(resolve(press, 'control', mapping)).toEqual({ target: 'action', id: 'record' })
     expect(resolve(parseMidi([0x80, 94, 0])!, 'control', mapping)).toBeNull()
     expect(resolve(press, 'performance', mapping)).toMatchObject({ target: 'key' })
-  })
-
-  it('infers Full Level from pads that always hit 127 and clears it on the first softer hit', () => {
-    let streak = 0
-    const feed = (velocity: number) => {
-      const result = trackFullLevel(streak, velocity)
-      streak = result.streak
-      return result.fullLevel
-    }
-    expect([127, 127, 127].map(feed)).toEqual([null, null, null])
-    expect(feed(127)).toBe(true)
-    expect(feed(127)).toBe(true)
-    expect(feed(90)).toBe(false)
-    expect(feed(127)).toBeNull()
   })
 
   it('infers the octave from notes outside the 25-key window', () => {
