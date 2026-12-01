@@ -164,6 +164,18 @@ const es = {
   monitorEmpty: 'Tocá algo en el MPK para ver qué manda.',
   cheats: 'Atajos del MPK mini IV',
   language: 'Idioma',
+  updates: 'Actualizaciones',
+  checkUpdates: 'Buscar actualizaciones al abrir',
+  checkUpdatesHint: 'Consulta los releases de Compas en GitHub. Es lo único que la app pide a internet; no envía datos tuyos.',
+  version: 'Versión',
+  checkNow: 'Buscar ahora',
+  checking: 'Buscando…',
+  upToDate: 'Tenés la última versión.',
+  updateError: 'No se pudo consultar GitHub',
+  updateAvailable: 'Compas {version} está disponible.',
+  download: 'Descargar',
+  whatsNew: 'Novedades',
+  dismiss: 'Cerrar',
 }
 
 type Strings = typeof es
@@ -330,6 +342,18 @@ const en: Strings = {
   monitorEmpty: 'Touch something on the MPK to see what it sends.',
   cheats: 'MPK mini IV shortcuts',
   language: 'Language',
+  updates: 'Updates',
+  checkUpdates: 'Check for updates at startup',
+  checkUpdatesHint: 'Looks at the Compas releases on GitHub. It is the only thing the app asks the internet for; none of your data is sent.',
+  version: 'Version',
+  checkNow: 'Check now',
+  checking: 'Checking…',
+  upToDate: 'You have the latest version.',
+  updateError: 'Could not reach GitHub',
+  updateAvailable: 'Compas {version} is available.',
+  download: 'Download',
+  whatsNew: "What's new",
+  dismiss: 'Close',
 }
 
 const DICT: Record<Lang, Strings> = { es, en }

@@ -84,6 +84,13 @@ export interface State {
   keyMarks: boolean
   learn: LearnTarget | null
   monitor: string[]
+  /** Look for a newer release on GitHub at startup (desktop app only). */
+  checkUpdates: boolean
+  /** Version whose update banner was closed; it stays hidden until a newer one appears. */
+  dismissedUpdate: string
+  /** Empty outside the desktop app, which is how the UI knows update checks are possible. */
+  appVersion: string
+  update: UpdateState
 
   activeKeys: number[]
   activePads: number[]
@@ -93,6 +100,11 @@ export interface State {
   lessonsDone: Record<string, boolean>
   lessonId: string | null
 }
+
+export type UpdateState =
+  | { status: 'idle' | 'checking' | 'current' }
+  | { status: 'error'; error: string }
+  | { status: 'available'; version: string; pageUrl: string; downloadUrl: string }
 
 export const defaultTracks = (): Track[] => [
   { id: 'drums', kind: 'drums', sound: '808', volume: 0.9, muted: false, notes: [] },
@@ -154,6 +166,10 @@ const initial: State = {
   keyMarks: true,
   learn: null,
   monitor: [],
+  checkUpdates: true,
+  dismissedUpdate: '',
+  appVersion: '',
+  update: { status: 'idle' },
   activeKeys: [],
   activePads: [],
   padPressure: 0,
@@ -167,6 +183,7 @@ const initial: State = {
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
   'metronome', 'quantize', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'keyMarks', 'lessonsDone',
+  'checkUpdates', 'dismissedUpdate',
 ] as const satisfies readonly (keyof State)[]
 
 const STORAGE_KEY = 'compas.v1'

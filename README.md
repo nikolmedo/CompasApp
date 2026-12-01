@@ -109,6 +109,10 @@ The builds are not code-signed yet, so the system asks before the first launch:
 - **Windows:** on the SmartScreen notice choose **More info**, then **Run anyway**.
 - **macOS:** open the app once, then allow it under **System Settings → Privacy & Security → Open Anyway**.
 
+### Updates
+
+The installed app looks for a newer release on GitHub shortly after it starts and every few hours. When one is out, a banner offers the installer for your system and the release notes; run the installer over the current version. This is the only request the app makes to the internet, and it sends nothing about you. Turn it off, or check by hand, under **Setup → Updates**.
+
 ## Build an installer yourself
 
 ```bash
@@ -123,6 +127,8 @@ Output goes to `release/`.
 Create a release on GitHub with a version tag such as `v1.2.0` and publish it. The tag must be a full version number, and it must point to a commit that already contains the workflow file. The [release workflow](.github/workflows/release.yml) runs the tests, builds both platforms with that version number and attaches the installers to the release. To try a build without releasing, run the workflow by hand from the Actions tab; the files are kept as workflow artifacts.
 
 To ship signed and notarized macOS builds, add these repository secrets: `MAC_CSC_LINK` (base64 of the Developer ID `.p12`, on one line: `base64 -w0` on Linux), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Without them the workflow builds unsigned.
+
+Installed apps see a new release once its installer for their platform is attached, so a release only reaches users after the workflow finishes.
 
 ## Good to know
 

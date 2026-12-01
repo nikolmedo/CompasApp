@@ -2,6 +2,7 @@ import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi } from '../state/performer'
 import { set, useStore, type Lang, type LearnTarget } from '../state/store'
+import { checkForUpdates } from '../state/updates'
 
 const sameTarget = (a: LearnTarget | null, b: LearnTarget) =>
   a !== null && a.type === b.type && (a.type === 'action' ? a.id === (b as typeof a).id : a.index === (b as typeof a).index)
@@ -116,6 +117,35 @@ function Options() {
   )
 }
 
+function Updates() {
+  const t = useT()
+  const version = useStore((s) => s.appVersion)
+  const enabled = useStore((s) => s.checkUpdates)
+  const update = useStore((s) => s.update)
+  if (!version) return null
+  return (
+    <section>
+      <h2>{t('updates')}</h2>
+      <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => set({ checkUpdates: e.target.checked })} />{t('checkUpdates')}</label>
+      <p className="hint">{t('checkUpdatesHint')}</p>
+      <div className="row">
+        <span className="grow">{t('version')} <span className="mono">{version}</span></span>
+        <button type="button" disabled={update.status === 'checking'} onClick={() => void checkForUpdates()}>{t('checkNow')}</button>
+      </div>
+      {update.status === 'checking' && <p className="hint">{t('checking')}</p>}
+      {update.status === 'current' && <p className="hint">{t('upToDate')}</p>}
+      {update.status === 'error' && <p className="error">{t('updateError')} ({update.error})</p>}
+      {update.status === 'available' && (
+        <p className="row">
+          <span className="grow">{t('updateAvailable').replace('{version}', update.version)}</span>
+          <a className="button primary" href={update.downloadUrl} target="_blank" rel="noreferrer">{t('download')}</a>
+          <a className="button" href={update.pageUrl} target="_blank" rel="noreferrer">{t('whatsNew')}</a>
+        </p>
+      )}
+    </section>
+  )
+}
+
 function Monitor() {
   const t = useT()
   const lines = useStore((s) => s.monitor)
@@ -148,6 +178,7 @@ export function Setup() {
       <div className="column">
         <Device />
         <Options />
+        <Updates />
         <Monitor />
       </div>
       <div className="column">
