@@ -4,7 +4,7 @@ import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
-import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, type LoopNote, type Track } from './loop'
+import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, RELEASES_PAGE, type UpdateState } from './update'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
@@ -86,10 +86,14 @@ describe('arpeggiator', () => {
     expect(arp.next(held, rest, 2)?.notes).toEqual([64])
   })
 
-  it('mutate lifts a step one octave', () => {
+  it('mutate lifts a step one octave and keeps notes within MIDI 0-127', () => {
     const arp = new Arpeggiator(() => 0)
     const event = arp.next([60], { ...DEFAULT_ARP, mutate: true, mutatePercent: 50, randomPercent: 1 }, 0)
     expect(event?.notes).toEqual([72])
+    expect(arpCycle([120], 'Up', 3).every((n) => n >= 0 && n <= 127)).toBe(true)
+    const high = arp.next([124], { ...DEFAULT_ARP, mutate: true, mutatePercent: 100, randomPercent: 1 }, 0)
+    expect(high?.notes[0]).toBeLessThanOrEqual(127)
+    expect(high?.notes[0]! % 12).toBe(124 % 12)
   })
 })
 
@@ -305,15 +309,46 @@ describe('loop', () => {
     expect(resizeNotes(notes, 8, 16).map((n) => n.start)).toEqual([0, 6, 8, 14])
   })
 
-  it('exports a format 1 MIDI file with a tempo track', () => {
+  it('exports a format 1 MIDI file with a tempo track and clamps out-of-range pitches', () => {
     const tracks: Track[] = [
       { id: 'drums', kind: 'drums', sound: 'k', volume: 1, muted: false, notes: [note(0, 0)] },
-      { id: 'keys', kind: 'keys', sound: 'p', volume: 1, muted: false, notes: [note(1, 64)] },
+      { id: 'keys', kind: 'keys', sound: 'p', volume: 1, muted: false, notes: [note(1, 140)] },
     ]
     const file = toMidiFile(tracks, 120, [36])
     expect(String.fromCharCode(...file.slice(0, 4))).toBe('MThd')
     expect([...file.slice(8, 14)]).toEqual([0, 1, 0, 3, 1, 224])
     expect([...file]).toContain(0x99)
+    // Note-on on channel 0 must have pitch clamped to 127 (0x7f), never >= 0x80.
+    const idx = file.indexOf(0x90)
+    expect(file[idx + 1]).toBe(127)
+  })
+
+  it('validates and sanitizes imported song files', () => {
+    expect(validateSong(null)).toBeNull()
+    expect(validateSong({ format: 'other', tracks: [] })).toBeNull()
+    expect(validateSong({ format: 'compas-song', tracks: [{ id: 'drums', kind: 'drums', sound: '808', volume: 1, muted: false, notes: [] }] })).toBeNull()
+
+    const valid = validateSong({
+      format: 'compas-song',
+      bpm: 999,
+      bars: 4,
+      key: 14,
+      scale: 'Maj',
+      armed: 'missing',
+      knobs: [0.5, -1, 2, 0.5, 0.2, 0, 0.8, 0.8],
+      tracks: [
+        { id: 'drums', kind: 'drums', sound: '808', volume: 1.5, muted: false, notes: [{ start: 18, duration: 0.25, note: 20, velocity: 2 }] },
+        { id: 'keys1', kind: 'keys', sound: 'epiano', volume: 0.8, muted: true, notes: [{ start: 1, duration: 0.5, note: 60, velocity: 0.7 }] },
+      ],
+    })!
+    expect(valid).not.toBeNull()
+    expect(valid.bpm).toBe(240)
+    expect(valid.bars).toBe(4)
+    expect(valid.key).toBe(2)
+    expect(valid.armed).toBe('keys1')
+    expect(valid.knobs).toEqual([0.5, 0, 1, 0.5, 0.2, 0, 0.8, 0.8])
+    expect(valid.tracks[0].volume).toBe(1)
+    expect(valid.tracks[0].notes[0]).toMatchObject({ start: 2, note: 15, velocity: 1 })
   })
 })
 

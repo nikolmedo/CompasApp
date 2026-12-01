@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useT } from './i18n/strings'
-import { connectMidi, keyDown, keyUp, padDown, padUp, setOctave, togglePlay, toggleRecord } from './state/performer'
+import { useLesson } from './lessons/runner'
+import { connectMidi, dismissToast, keyDown, keyUp, padDown, padUp, redo, releaseAllUiInputs, setOctave, togglePlay, toggleRecord, undo } from './state/performer'
 import { set, useStore, type View } from './state/store'
 import { installUpdate, startUpdateChecks } from './state/updates'
 import { Controller } from './ui/Controller'
@@ -19,15 +20,35 @@ function useComputerKeyboard() {
     const typing = (event: KeyboardEvent) =>
       event.target instanceof HTMLElement && event.target.matches('input:not([type=range]):not([type=checkbox]), select, textarea')
     const down = (event: KeyboardEvent) => {
+      const state = useStore.getState()
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing(event)) {
+        const key = event.key.toLowerCase()
+        if (key === 'z') {
+          event.preventDefault()
+          if (event.shiftKey) redo()
+          else undo()
+          return
+        }
+        if (key === 'y') {
+          event.preventDefault()
+          redo()
+          return
+        }
+      }
+      if (event.key === 'Escape' && state.learn) {
+        set({ learn: null })
+        event.preventDefault()
+        return
+      }
       if (typing(event) || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
       const key = event.key.toLowerCase()
-      const state = useStore.getState()
+      const lessonBusy = state.view === 'learn' && ['countIn', 'playing', 'listening'].includes(useLesson.getState().phase)
       if (key in NOTE_KEYS) keyDown(60 + NOTE_KEYS[key], 0.8, 'ui', event.shiftKey)
       else if (/^[1-8]$/.test(key)) padDown(state.bank * 8 + Number(key) - 1, 0.9)
       else if (key === 'z') setOctave(state.octave - 1)
       else if (key === 'x') setOctave(state.octave + 1)
-      else if (key === 'r') toggleRecord()
-      else if (key === ' ') togglePlay()
+      else if (key === 'r' && state.view !== 'setup' && !lessonBusy) toggleRecord()
+      else if (key === ' ' && state.view !== 'setup' && !lessonBusy) togglePlay()
       else return
       event.preventDefault()
     }
@@ -41,7 +62,9 @@ function useComputerKeyboard() {
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('change', release)
+    window.addEventListener('blur', releaseAllUiInputs)
     return () => {
+      window.removeEventListener('blur', releaseAllUiInputs)
       window.removeEventListener('change', release)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
@@ -102,6 +125,22 @@ function UpdateBanner() {
   )
 }
 
+function Toast() {
+  const t = useT()
+  const toast = useStore((s) => s.toast)
+  const canUndo = useStore((s) => s.canUndo)
+  if (!toast) return null
+  return (
+    <div className="toast" role="status">
+      <span>{t(toast.key)}</span>
+      {toast.undo && canUndo && (
+        <button type="button" onClick={() => { undo(); dismissToast() }}>{t('undo')}</button>
+      )}
+      <button type="button" className="link" aria-label={t('dismiss')} onClick={dismissToast}>×</button>
+    </div>
+  )
+}
+
 export function App() {
   const view = useStore((s) => s.view)
   const lang = useStore((s) => s.lang)
@@ -141,6 +180,7 @@ export function App() {
         {view === 'learn' && <Learn />}
         {view === 'setup' && <Setup />}
       </main>
+      <Toast />
     </div>
   )
 }

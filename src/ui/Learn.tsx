@@ -3,10 +3,13 @@ import { PAD_COLORS, PAD_NAMES } from '../audio/sounds'
 import { NOTE_NAMES, SOLFEGE } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { lessonById, LESSONS, type StepCheck } from '../lessons/lessons'
-import { demoGroove, leaveLesson, nextStep, replayEcho, retryStep, skipStep, startEcho, startGroove, startLesson, useLesson } from '../lessons/runner'
+import {
+  confirmHardwareStep, demoGroove, leaveLesson, nextStep, prevStep, replayEcho, retryStep, skipStep, startEcho, startGroove, startLesson, useLesson,
+} from '../lessons/runner'
 import { audioTime } from '../state/performer'
 import { useStore } from '../state/store'
 import { Controller } from './Controller'
+import { Tracks } from './Loop'
 
 function LessonList() {
   const t = useT()
@@ -115,6 +118,7 @@ function Dynamics({ required, amount }: { required: number; amount: number }) {
 function LessonPlayer({ id }: { id: string }) {
   const t = useT()
   const lang = useStore((s) => s.lang)
+  const connected = useStore((s) => s.inputs.length > 0)
   const state = useLesson()
   const lesson = lessonById(id)!
   const step = lesson.steps[state.stepIndex]
@@ -137,6 +141,22 @@ function LessonPlayer({ id }: { id: string }) {
   }
 
   const passed = state.phase === 'passed'
+  const reached = check.kind === 'sequence' ? Math.round(state.progress * check.notes.length) : 0
+  const targetPitchClasses = passed
+    ? []
+    : check.kind === 'sequence'
+      ? check.notes[reached] !== undefined ? [check.notes[reached]] : []
+      : check.kind === 'chord'
+        ? check.notes
+        : []
+  const targetPads = passed
+    ? []
+    : check.kind === 'groove'
+      ? check.parts.map((part) => part.pad)
+      : check.kind === 'count' && check.source === 'pads' && check.pad !== undefined
+        ? [check.pad]
+        : []
+
   const feedback = passed
     ? t('wellDone')
     : state.phase === 'failed'
@@ -154,7 +174,10 @@ function LessonPlayer({ id }: { id: string }) {
   return (
     <div className="lesson">
       <div className="lesson-card">
-        <button type="button" className="link" onClick={leaveLesson}>← {t('back')}</button>
+        <div className="lesson-nav">
+          <button type="button" className="link" onClick={leaveLesson}>← {t('back')}</button>
+          {state.stepIndex > 0 && <button type="button" className="link" onClick={prevStep}>{t('prevStep')}</button>}
+        </div>
         <p className="eyebrow">{lesson.title[lang]} · {t('step')} {state.stepIndex + 1}/{lesson.steps.length}</p>
         <p className="instruction">{step.text[lang]}</p>
         {step.onDevice && <p className="on-device"><b>{t('onDevice')}</b> {step.onDevice[lang]}</p>}
@@ -176,6 +199,9 @@ function LessonPlayer({ id }: { id: string }) {
               <button type="button" onClick={replayEcho}>{t('replay')}</button>
             </>
           )}
+          {connected && step.hardwareUnreported && !passed && (
+            <button type="button" className="primary" onClick={confirmHardwareStep}>{t('doneOnDevice')}</button>
+          )}
           {state.phase === 'failed' && <button type="button" onClick={retryStep}>{t('again')}</button>}
           {passed && (
             <button type="button" className="primary" onClick={nextStep} autoFocus>
@@ -195,7 +221,8 @@ function LessonPlayer({ id }: { id: string }) {
           </p>
         )}
       </div>
-      <Controller />
+      {lesson.showTracks && <Tracks />}
+      <Controller targetPitchClasses={targetPitchClasses} targetPads={targetPads} />
     </div>
   )
 }

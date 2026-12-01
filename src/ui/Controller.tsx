@@ -2,7 +2,7 @@ import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { PAD_COLORS, PAD_NAMES } from '../audio/sounds'
 import { KNOB_LABELS, SHIFT_PADS, useT } from '../i18n/strings'
 import { CHORD_TYPES, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type ScaleId } from '../core/theory'
-import { audio, keyDown, keyUp, padDown, padUp, runAction, setArp, setKnob, setLatch, setOctave, signal } from '../state/performer'
+import { audio, keyDown, keyUp, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal } from '../state/performer'
 import { KNOBS, set, useStore } from '../state/store'
 
 const LOW = 48
@@ -10,13 +10,13 @@ const HIGH = 72
 const BLACK = new Set([1, 3, 6, 8, 10])
 
 /** Lower on the key or pad = harder hit, so a mouse can still play dynamics. */
-function velocityFromPointer(event: ReactPointerEvent<HTMLElement>): number {
-  const box = event.currentTarget.getBoundingClientRect()
-  const depth = (event.clientY - box.top) / box.height
+function velocityFromBox(element: HTMLElement, clientY: number): number {
+  const box = element.getBoundingClientRect()
+  const depth = (clientY - box.top) / box.height
   return Math.min(1, Math.max(0.25, 0.3 + depth * 0.75))
 }
 
-function Keyboard() {
+function Keyboard({ targetPitchClasses = [] }: { targetPitchClasses?: number[] }) {
   const key = useStore((s) => s.key)
   const scale = useStore((s) => s.scale)
   const guided = useStore((s) => s.scaleOn || s.chordOn)
@@ -27,16 +27,41 @@ function Keyboard() {
   const marks = useStore((s) => s.keyMarks && s.mode !== 'pro')
   const inScale = scalePitchClasses(key, scale)
   const names = lang === 'es' ? SOLFEGE : NOTE_NAMES
+  const dragging = useRef(new Map<number, number>())
 
   const whites: number[] = []
   for (let note = LOW; note <= HIGH; note++) if (!BLACK.has(note % 12)) whites.push(note)
 
-  const press = (note: number) => (event: ReactPointerEvent<HTMLElement>) => {
+  const keyElFrom = (target: EventTarget | null) => (target instanceof HTMLElement ? target.closest<HTMLElement>('[data-raw]') : null)
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = keyElFrom(event.target)
+    if (!el) return
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    keyDown(note, velocityFromPointer(event), 'ui', event.shiftKey || shift)
+    const raw = Number(el.dataset.raw)
+    dragging.current.set(event.pointerId, raw)
+    keyDown(raw, velocityFromBox(el, event.clientY), 'ui', event.shiftKey || shift)
   }
-  const release = (note: number) => () => keyUp(note, 'ui')
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const prev = dragging.current.get(event.pointerId)
+    if (prev === undefined) return
+    const el = keyElFrom(document.elementFromPoint(event.clientX, event.clientY))
+    if (!el) return
+    const next = Number(el.dataset.raw)
+    if (next === prev) return
+    keyUp(prev, 'ui')
+    dragging.current.set(event.pointerId, next)
+    keyDown(next, velocityFromBox(el, event.clientY), 'ui', event.shiftKey || shift)
+  }
+
+  const onPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const prev = dragging.current.get(event.pointerId)
+    if (prev === undefined) return
+    dragging.current.delete(event.pointerId)
+    keyUp(prev, 'ui')
+  }
 
   const renderKey = (note: number, black: boolean, whiteIndex: number) => {
     const sounding = note + offset
@@ -46,19 +71,18 @@ function Keyboard() {
     if (pc === key) {
       if (marks) classes.push('root')
     } else if (guided) classes.push(inScale.includes(pc) ? 'in' : 'out')
+    if (targetPitchClasses.includes(pc)) classes.push('target')
     if (active.includes(sounding)) classes.push('down')
     return (
       <button
         key={note}
         type="button"
         className={classes.join(' ')}
+        data-raw={note}
         data-key={sounding}
         style={black ? { left: `calc(${whiteIndex} * 100% / ${whites.length})` } : undefined}
         aria-label={`${noteName(sounding)}${Math.floor(sounding / 12) - 1}`}
         tabIndex={-1}
-        onPointerDown={press(note)}
-        onPointerUp={release(note)}
-        onPointerCancel={release(note)}
       >
         {marks && <span>{names[pc]}{!black && pc === 0 ? Math.floor(sounding / 12) - 1 : ''}</span>}
       </button>
@@ -72,10 +96,20 @@ function Keyboard() {
     keys.push(renderKey(note, black, whiteIndex))
     if (!black) whiteIndex++
   }
-  return <div className="keyboard">{keys}</div>
+  return (
+    <div
+      className="keyboard"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+    >
+      {keys}
+    </div>
+  )
 }
 
-function Pads() {
+function Pads({ targetPads = [] }: { targetPads?: number[] }) {
   const bank = useStore((s) => s.bank)
   const shift = useStore((s) => s.shift)
   const active = useStore((s) => s.activePads)
@@ -111,14 +145,14 @@ function Pads() {
           <button
             key={slot}
             type="button"
-            className={`pad${active.includes(index) ? ' lit' : ''}${shift && flags[slot] ? ' on' : ''}`}
+            className={`pad${active.includes(index) ? ' lit' : ''}${shift && flags[slot] ? ' on' : ''}${targetPads.includes(index) ? ' target' : ''}`}
             data-pad={index}
             style={{ '--pad': PAD_COLORS[slot] } as React.CSSProperties}
             onPointerDown={(event) => {
               event.preventDefault()
               if (shift) return shiftFunction(slot)
               event.currentTarget.setPointerCapture(event.pointerId)
-              padDown(index, velocityFromPointer(event))
+              padDown(index, velocityFromBox(event.currentTarget, event.clientY))
             }}
             onPointerUp={() => padUp(index)}
             onPointerCancel={() => padUp(index)}
@@ -137,6 +171,7 @@ function Knob({ index }: { index: number }) {
   const lang = useStore((s) => s.lang)
   const drag = useRef<{ y: number; value: number } | null>(null)
   const label = KNOB_LABELS[KNOBS[index]][lang]
+  const percent = Math.round(value * 100)
   return (
     <div className="knob-cell">
       <div
@@ -146,7 +181,8 @@ function Knob({ index }: { index: number }) {
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(value * 100)}
+        aria-valuenow={percent}
+        title={`${label}: ${percent}%`}
         style={{ '--turn': `${-135 + value * 270}deg` } as React.CSSProperties}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -156,10 +192,17 @@ function Knob({ index }: { index: number }) {
           if (drag.current) setKnob(index, drag.current.value + (drag.current.y - event.clientY) / 160)
         }}
         onPointerUp={() => (drag.current = null)}
+        onPointerCancel={() => (drag.current = null)}
+        onDoubleClick={() => resetKnob(index)}
         onWheel={(event) => setKnob(index, value - Math.sign(event.deltaY) * 0.04)}
         onKeyDown={(event) => {
-          if (event.key === 'ArrowUp' || event.key === 'ArrowRight') setKnob(index, value + 0.05)
-          if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') setKnob(index, value - 0.05)
+          if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+            event.preventDefault()
+            setKnob(index, value + 0.05)
+          } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+            event.preventDefault()
+            setKnob(index, value - 0.05)
+          }
         }}
       >
         <i />
@@ -198,6 +241,7 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
       onPointerMove={(event) => event.buttons === 1 && fromPointer(event)}
       // The pitch wheel is sprung on the hardware: it returns to centre when released.
       onPointerUp={() => kind === 'bend' && apply(0)}
+      onPointerCancel={() => kind === 'bend' && apply(0)}
     >
       <i style={{ bottom: `calc(${position} * (100% - 14px))` }} />
       <small>{kind === 'bend' ? 'PITCH' : 'MOD'}</small>
@@ -208,37 +252,47 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
 function Display() {
   const t = useT()
   const lcd = useStore((s) => s.lcd)
-  const state = useStore()
-  const pro = state.mode === 'pro'
+  const pro = useStore((s) => s.mode === 'pro')
+  const scaleOn = useStore((s) => s.scaleOn)
+  const chordOn = useStore((s) => s.chordOn)
+  const arpOn = useStore((s) => s.arpOn)
+  const padMode = useStore((s) => s.padMode)
+  const octave = useStore((s) => s.octave)
+  const key = useStore((s) => s.key)
+  const scale = useStore((s) => s.scale)
+  const bpm = useStore((s) => s.bpm)
+  const chordType = useStore((s) => s.chordType)
+  const inversion = useStore((s) => s.inversion)
+  const nonScale = useStore((s) => s.nonScale)
   return (
     <div className="display-block">
       <div className="lcd" aria-live="polite">
         <div className="badges">
-          <span className={state.scaleOn ? 'on scale' : ''}>SCALE</span>
-          <span className={state.chordOn ? 'on chord' : ''}>CHORD</span>
-          <span className={state.arpOn ? 'on arp' : ''}>ARP</span>
-          {state.padMode !== 'Notes' && <span className="on pad-mode">PADS {state.padMode.toUpperCase()}</span>}
-          <span className="oct">OCT {state.octave > 0 ? '+' : ''}{state.octave}</span>
+          <span className={scaleOn ? 'on scale' : ''}>SCALE</span>
+          <span className={chordOn ? 'on chord' : ''}>CHORD</span>
+          <span className={arpOn ? 'on arp' : ''}>ARP</span>
+          {padMode !== 'Notes' && <span className="on pad-mode">PADS {padMode.toUpperCase()}</span>}
+          <span className="oct">OCT {octave > 0 ? '+' : ''}{octave}</span>
         </div>
         <div className="big">{lcd.big || t('idleDisplay')}</div>
-        <div className="sub">{lcd.sub || `${NOTE_NAMES[state.key]} ${state.scale} · ${state.bpm} BPM`}</div>
+        <div className="sub">{lcd.sub || `${NOTE_NAMES[key]} ${scale} · ${bpm} BPM`}</div>
       </div>
       <div className="selectors">
         <label>
           {t('keyLabel')}
-          <select value={state.key} onChange={(e) => set({ key: Number(e.target.value) })}>
+          <select value={key} onChange={(e) => set({ key: Number(e.target.value) })}>
             {NOTE_NAMES.map((name, i) => <option key={name} value={i}>{name}</option>)}
           </select>
         </label>
         <label>
           {t('scaleLabel')}
-          <select id="scale-select" value={state.scale} onChange={(e) => set({ scale: e.target.value as ScaleId })}>
+          <select id="scale-select" value={scale} onChange={(e) => set({ scale: e.target.value as ScaleId })}>
             {SCALE_IDS.map((id) => <option key={id}>{id}</option>)}
           </select>
         </label>
         <label>
           {t('chordLabel')}
-          <select id="chord-type" value={state.chordType} onChange={(e) => set({ chordType: e.target.value as ChordType })}>
+          <select id="chord-type" value={chordType} onChange={(e) => set({ chordType: e.target.value as ChordType })}>
             {CHORD_TYPES.map((type) => <option key={type}>{type}</option>)}
           </select>
         </label>
@@ -246,13 +300,13 @@ function Display() {
           <>
             <label>
               {t('inversion')}
-              <select value={state.inversion} onChange={(e) => set({ inversion: Number(e.target.value) })}>
+              <select value={inversion} onChange={(e) => set({ inversion: Number(e.target.value) })}>
                 {['None', '1st', '2nd', '3rd'].map((name, i) => <option key={name} value={i}>{name}</option>)}
               </select>
             </label>
             <label>
               {t('nonScale')}
-              <select value={state.nonScale} onChange={(e) => set({ nonScale: e.target.value as 'Trans' | 'Igno' })}>
+              <select value={nonScale} onChange={(e) => set({ nonScale: e.target.value as 'Trans' | 'Igno' })}>
                 <option>Trans</option>
                 <option>Igno</option>
               </select>
@@ -271,8 +325,16 @@ function Display() {
  */
 function Buttons() {
   const t = useT()
-  const s = useStore()
-  const connected = s.inputs.length > 0
+  const connected = useStore((s) => s.inputs.length > 0)
+  const scaleOn = useStore((s) => s.scaleOn)
+  const chordOn = useStore((s) => s.chordOn)
+  const arpOn = useStore((s) => s.arpOn)
+  const latch = useStore((s) => s.latch)
+  const noteRepeat = useStore((s) => s.noteRepeat)
+  const fullLevel = useStore((s) => s.fullLevel)
+  const bank = useStore((s) => s.bank)
+  const shift = useStore((s) => s.shift)
+  const octave = useStore((s) => s.octave)
   const toggle = (label: string, on: boolean, onClick: () => void, extra = '', reported = true) => {
     if (!connected) {
       return (
@@ -290,18 +352,18 @@ function Buttons() {
   }
   return (
     <div className="buttons">
-      {toggle(t('scale'), s.scaleOn, () => { set({ scaleOn: !s.scaleOn }); signal('scale') }, 'scale')}
-      {toggle(t('chord'), s.chordOn, () => { set({ chordOn: !s.chordOn }); signal('chord') }, 'chord')}
-      {toggle(t('arp'), s.arpOn, () => setArp(!s.arpOn), 'arp', false)}
-      {toggle(t('latch'), s.latch, () => setLatch(!s.latch), '', false)}
-      {toggle(t('noteRepeat'), s.noteRepeat, () => runAction('noteRepeat'), '', false)}
-      {toggle(t('fullLevel'), s.fullLevel, () => runAction('fullLevel'), '', false)}
-      {toggle(`${t('bank')} ${s.bank ? 'B' : 'A'}`, s.bank === 1, () => runAction('bank'))}
-      {toggle(t('shift'), s.shift, () => set({ shift: !s.shift }), 'shift')}
+      {toggle(t('scale'), scaleOn, () => { set({ scaleOn: !scaleOn }); signal('scale') }, 'scale')}
+      {toggle(t('chord'), chordOn, () => { set({ chordOn: !chordOn }); signal('chord') }, 'chord')}
+      {toggle(t('arp'), arpOn, () => setArp(!arpOn), 'arp', false)}
+      {toggle(t('latch'), latch, () => setLatch(!latch), '', false)}
+      {toggle(t('noteRepeat'), noteRepeat, () => runAction('noteRepeat'), '', false)}
+      {toggle(t('fullLevel'), fullLevel, () => runAction('fullLevel'), '', false)}
+      {toggle(`${t('bank')} ${bank ? 'B' : 'A'}`, bank === 1, () => runAction('bank'))}
+      {toggle(t('shift'), shift, () => set({ shift: !shift }), 'shift')}
       {!connected && (
         <>
-          <button type="button" className="hw-button" onClick={() => setOctave(s.octave - 1)}>{t('octave')} −</button>
-          <button type="button" className="hw-button" onClick={() => setOctave(s.octave + 1)}>{t('octave')} +</button>
+          <button type="button" className="hw-button" onClick={() => setOctave(octave - 1)}>{t('octave')} −</button>
+          <button type="button" className="hw-button" onClick={() => setOctave(octave + 1)}>{t('octave')} +</button>
         </>
       )}
       {connected && <p className="buttons-note">{t('buttonsReadOnly')}</p>}
@@ -309,8 +371,13 @@ function Buttons() {
   )
 }
 
+interface ControllerProps {
+  targetPitchClasses?: number[]
+  targetPads?: number[]
+}
+
 /** The on-screen MPK: every control works with the mouse and mirrors what the hardware sends. */
-export function Controller() {
+export function Controller({ targetPitchClasses, targetPads }: ControllerProps = {}) {
   const t = useT()
   const shift = useStore((s) => s.shift)
   return (
@@ -318,7 +385,7 @@ export function Controller() {
       <div className="deck">
         <Buttons />
         <Display />
-        <Pads />
+        <Pads targetPads={targetPads} />
         <div className="knobs">
           {KNOBS.map((id, index) => <Knob key={id} index={index} />)}
         </div>
@@ -329,7 +396,7 @@ export function Controller() {
           <Wheel kind="bend" />
           <Wheel kind="mod" />
         </div>
-        <Keyboard />
+        <Keyboard targetPitchClasses={targetPitchClasses} />
       </div>
     </section>
   )

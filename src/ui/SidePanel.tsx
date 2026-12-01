@@ -144,14 +144,20 @@ function Samples() {
   const names = useStore((s) => s.sampleNames)
   const input = useRef<HTMLInputElement>(null)
   const target = useRef(0)
+  const [failed, setFailed] = useState(false)
   return (
     <div className="samples">
       <h4>{t('samples')} · Bank {bank ? 'B' : 'A'}</h4>
       <p className="hint">{t('samplesHint')}</p>
       <input
         ref={input} type="file" accept="audio/*" hidden
-        onChange={(e) => { const file = e.target.files?.[0]; if (file) void loadPadSample(target.current, file); e.target.value = '' }}
+        onChange={async (e) => {
+          const file = e.target.files?.[0]
+          if (file) setFailed(!(await loadPadSample(target.current, file)))
+          e.target.value = ''
+        }}
       />
+      {failed && <p className="error" role="alert">{t('sampleFailed')}</p>}
       {Array.from({ length: 8 }, (_, slot) => {
         const index = bank * 8 + slot
         return (

@@ -61,11 +61,18 @@ export const DEFAULT_ARP: ArpSettings = {
   steps: defaultSteps(),
 }
 
+/** Folds a note by octaves into the valid MIDI range 0-127, keeping its pitch class. */
+const clampMidi = (note: number) => {
+  while (note > 127) note -= 12
+  while (note < 0) note += 12
+  return note
+}
+
 /** One cycle of the arpeggio for the held notes (given in the order played). */
 export function arpCycle(held: number[], mode: ArpMode, octaves: number): number[] {
   if (held.length === 0) return []
   const spread = (notes: number[]) =>
-    Array.from({ length: octaves }, (_, octave) => notes.map((n) => n + 12 * octave)).flat()
+    Array.from({ length: octaves }, (_, octave) => notes.map((n) => clampMidi(n + 12 * octave))).flat()
   if (mode === 'Ord') return spread(held)
   const up = spread([...held].sort((a, b) => a - b))
   if (mode === 'Dwn') return [...up].reverse()
@@ -115,7 +122,7 @@ export class Arpeggiator {
       notes = [cycle[index]]
       this.cursor++
     }
-    if (settings.mutate && this.random() * 100 < settings.mutatePercent) notes = notes.map((n) => n + 12)
+    if (settings.mutate && this.random() * 100 < settings.mutatePercent) notes = notes.map((n) => clampMidi(n + 12))
 
     return {
       notes,

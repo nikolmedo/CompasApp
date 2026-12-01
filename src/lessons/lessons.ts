@@ -28,6 +28,8 @@ export interface LessonStep {
   check: StepCheck
   /** App settings applied when the step starts, so the exercise works as described. */
   setup?: Partial<State>
+  /** True when the MPK does not report this mode over MIDI, so connected users confirm it manually. */
+  hardwareUnreported?: boolean
 }
 
 export interface Lesson {
@@ -35,6 +37,8 @@ export interface Lesson {
   title: Text
   goal: Text
   minutes: number
+  /** Show the loop tracks alongside the controller so the user can arm layers and pick sounds. */
+  showTracks?: boolean
   steps: LessonStep[]
 }
 
@@ -127,6 +131,7 @@ export const LESSONS: Lesson[] = [
         text: { es: 'Activá Note Repeat.', en: 'Turn on Note Repeat.' },
         onDevice: { es: 'Botón NOTE REPEAT. Manteniéndolo y tocando una tecla de división cambiás la velocidad.', en: 'NOTE REPEAT button. Hold it and press a Time Division key to change the rate.' },
         check: { kind: 'state', check: (state) => state.noteRepeat },
+        hardwareUnreported: true,
       },
       {
         text: { es: 'Mantené apretado el pad 3: se repite solo, a tempo, mientras no lo sueltes.', en: 'Hold pad 3: it retriggers by itself, in time, for as long as you hold it.' },
@@ -189,6 +194,7 @@ export const LESSONS: Lesson[] = [
         onDevice: { es: 'Botón ARP. Mantener ARP + girar una perilla cambia el parámetro impreso debajo.', en: 'ARP button. Hold ARP and turn a knob to change the parameter printed under it.' },
         check: { kind: 'state', check: (state) => state.arpOn },
         setup: { ...plain, chordOn: true },
+        hardwareUnreported: true,
       },
       {
         text: { es: 'Mantené una tecla (Chord sigue activado, así que es un acorde entero). Tocá cuatro acordes distintos.', en: 'Hold a key (Chord is still on, so it is a full chord). Play four different chords.' },
@@ -198,6 +204,7 @@ export const LESSONS: Lesson[] = [
         text: { es: 'Activá Latch: el arpegio sigue sonando aunque sueltes las teclas y te deja la otra mano libre.', en: 'Turn Latch on: the arpeggio keeps going after you let go, freeing your other hand.' },
         onDevice: { es: 'Botón LATCH.', en: 'LATCH button.' },
         check: { kind: 'state', check: (state) => state.latch },
+        hardwareUnreported: true,
       },
     ],
   },
@@ -206,6 +213,7 @@ export const LESSONS: Lesson[] = [
     title: { es: 'Tu primer loop', en: 'Your first loop' },
     goal: { es: 'Grabar batería, acordes y bajo, una capa a la vez.', en: 'Record drums, chords and bass, one layer at a time.' },
     minutes: 10,
+    showTracks: true,
     steps: [
       {
         text: { es: 'Apretá el botón rojo de grabar. Cuenta 4 clics y empieza. Tocá bombo y redoblante con los pads; el loop se repite y lo que tocás queda grabado. Grabá al menos 4 golpes.', en: 'Press the red record button. It counts 4 clicks and starts. Play kick and snare on the pads; the loop repeats and keeps what you play. Record at least 4 hits.' },
@@ -228,6 +236,7 @@ export const LESSONS: Lesson[] = [
     title: { es: 'Moldeá el sonido', en: 'Shape the sound' },
     goal: { es: 'Cambiar de instrumento y usar perillas y ruedas.', en: 'Change instruments and use the knobs and wheels.' },
     minutes: 5,
+    showTracks: true,
     steps: [
       {
         text: { es: 'Cada capa tiene su propio instrumento y los pads su propio kit. Tocá el nombre del sonido de una capa y elegí otro.', en: 'Every layer has its own instrument and the pads their own kit. Click a layer sound name and pick another.' },

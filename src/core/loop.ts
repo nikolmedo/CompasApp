@@ -1,3 +1,5 @@
+import { SCALES, type ScaleId } from './theory'
+
 export interface LoopNote {
   /** Position in beats from the loop start, always within [0, loop length). */
   start: number
@@ -111,7 +113,7 @@ export function toMidiFile(tracks: Track[], bpm: number, drumNotes: number[]): U
     body.length & 0xff,
     ...body,
   ]
-  const tempo = Math.round(60_000_000 / bpm)
+  const tempo = Math.round(60_000_000 / Math.max(1, bpm))
   const tempoTrack = [0, 0xff, 0x51, 3, (tempo >> 16) & 0xff, (tempo >> 8) & 0xff, tempo & 0xff, 0, 0xff, 0x2f, 0]
   const chunks = [chunk('MTrk', tempoTrack)]
   let melodicChannel = 0
@@ -120,10 +122,12 @@ export function toMidiFile(tracks: Track[], bpm: number, drumNotes: number[]): U
     const channel = track.kind === 'drums' ? 9 : melodicChannel++ % 9
     const events: { tick: number; bytes: number[] }[] = []
     for (const note of track.notes) {
-      const pitch = track.kind === 'drums' ? (drumNotes[note.note] ?? 36) : note.note
-      const on = Math.round(note.start * PPQ)
+      const rawPitch = track.kind === 'drums' ? (drumNotes[note.note] ?? 36) : note.note
+      const pitch = Math.max(0, Math.min(127, Math.round(rawPitch)))
+      const on = Math.max(0, Math.round(note.start * PPQ))
       const off = on + Math.max(1, Math.round((track.kind === 'drums' ? 0.25 : note.duration) * PPQ))
-      events.push({ tick: on, bytes: [0x90 | channel, pitch, Math.max(1, Math.round(note.velocity * 127))] })
+      const vel = Math.max(1, Math.min(127, Math.round(note.velocity * 127)))
+      events.push({ tick: on, bytes: [0x90 | channel, pitch, vel] })
       events.push({ tick: off, bytes: [0x80 | channel, pitch, 0] })
     }
     events.sort((a, b) => a.tick - b.tick || a.bytes[0] - b.bytes[0])
@@ -138,4 +142,73 @@ export function toMidiFile(tracks: Track[], bpm: number, drumNotes: number[]): U
   }
   const header = chunk('MThd', [0, 1, 0, chunks.length, (PPQ >> 8) & 0xff, PPQ & 0xff])
   return Uint8Array.from([...header, ...chunks.flat()])
+}
+
+export interface ValidatedSong {
+  bpm?: number
+  bars?: number
+  tracks: Track[]
+  armed?: string
+  key?: number
+  scale?: ScaleId
+  knobs?: number[]
+  quantize?: GridId
+}
+
+const VALID_BARS = [1, 2, 4, 8]
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+/** Validates and sanitizes an imported `.compas.json` file. Returns null if malformed. */
+export function validateSong(raw: unknown): ValidatedSong | null {
+  if (!raw || typeof raw !== 'object') return null
+  const song = raw as Record<string, unknown>
+  if (song.format !== 'compas-song' || !Array.isArray(song.tracks)) return null
+
+  const bars = finite(song.bars) && VALID_BARS.includes(Math.round(song.bars)) ? Math.round(song.bars) : undefined
+  const length = (bars ?? 2) * 4
+
+  const tracks: Track[] = []
+  for (const item of song.tracks) {
+    if (!item || typeof item !== 'object') return null
+    const t = item as Record<string, unknown>
+    if (typeof t.id !== 'string' || !t.id || (t.kind !== 'drums' && t.kind !== 'keys') || typeof t.sound !== 'string') return null
+    if (!Array.isArray(t.notes)) return null
+    const maxNote = t.kind === 'drums' ? 15 : 127
+    const notes: LoopNote[] = []
+    for (const n of t.notes) {
+      if (!n || typeof n !== 'object') continue
+      const note = n as Record<string, unknown>
+      if (!finite(note.start) || !finite(note.duration) || !finite(note.note) || !finite(note.velocity)) continue
+      notes.push({
+        start: quantizeBeat(note.start, 0, length),
+        duration: clamp(note.duration, 0.05, length),
+        note: Math.round(clamp(note.note, 0, maxNote)),
+        velocity: clamp(note.velocity, 0.01, 1),
+      })
+    }
+    tracks.push({
+      id: t.id,
+      kind: t.kind,
+      sound: t.sound,
+      volume: finite(t.volume) ? clamp(t.volume, 0, 1) : 0.8,
+      muted: Boolean(t.muted),
+      notes,
+    })
+  }
+  if (!tracks.some((t) => t.kind === 'drums') || !tracks.some((t) => t.kind === 'keys')) return null
+
+  const keysIds = new Set(tracks.filter((t) => t.kind === 'keys').map((t) => t.id))
+  const result: ValidatedSong = { tracks }
+  if (finite(song.bpm)) result.bpm = Math.round(clamp(song.bpm, 30, 240))
+  if (bars !== undefined) result.bars = bars
+  if (typeof song.armed === 'string' && keysIds.has(song.armed)) result.armed = song.armed
+  else result.armed = tracks.find((t) => t.kind === 'keys')!.id
+  if (finite(song.key)) result.key = ((Math.round(song.key) % 12) + 12) % 12
+  if (typeof song.scale === 'string' && song.scale in SCALES) result.scale = song.scale as ScaleId
+  if (Array.isArray(song.knobs) && song.knobs.length === 8 && song.knobs.every(finite)) {
+    result.knobs = song.knobs.map((v) => clamp(v, 0, 1))
+  }
+  if (typeof song.quantize === 'string' && song.quantize in GRIDS) result.quantize = song.quantize as GridId
+  return result
 }

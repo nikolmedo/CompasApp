@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, type DynamicsResult, type TimingResult } from '../core/coach'
 import { inScale, pitchClass, SCALES } from '../core/theory'
-import { audio, audioTime, onPerform, outputLatency, stop, type PerformEvent } from '../state/performer'
+import { audio, audioTime, cancelAudioGroup, onPerform, outputLatency, stop, type PerformEvent } from '../state/performer'
 import { armedTrack, drumTrack, get, set, useStore } from '../state/store'
 import { lessonById, type LessonStep } from './lessons'
 
@@ -40,6 +40,7 @@ const later = (fn: () => void, ms: number) => timers.push(setTimeout(fn, ms))
 const cancelTimers = () => {
   timers.forEach(clearTimeout)
   timers = []
+  cancelAudioGroup('lesson')
 }
 
 function currentStep(): LessonStep | undefined {
@@ -86,6 +87,13 @@ export function nextStep() {
 
 export const retryStep = () => beginStep(lesson().stepIndex)
 
+export const prevStep = () => {
+  if (lesson().stepIndex > 0) beginStep(lesson().stepIndex - 1)
+}
+
+/** Passes a step whose hardware mode the MPK never reports over MIDI, without penalizing lesson completion. */
+export const confirmHardwareStep = () => pass()
+
 /** Moves on without passing the step, so no exercise can ever block the rest of the lesson. */
 export function skipStep() {
   skippedAny = true
@@ -100,14 +108,15 @@ const COUNT_IN_BEATS = 4
 export function demoGroove() {
   const step = currentStep()
   if (step?.check.kind !== 'groove') return
+  cancelAudioGroup('lesson')
   const { bpm, parts } = step.check
   const beat = 60 / bpm
   const start = audioTime() + 0.1
   const drums = drumTrack(get())
   for (let bar = 0; bar < 2; bar++) {
-    for (let b = 0; b < 4; b++) audio().click(start + (bar * 4 + b) * beat, b === 0)
+    for (let b = 0; b < 4; b++) audio().click(start + (bar * 4 + b) * beat, b === 0, 'lesson')
     for (const part of parts) {
-      for (const at of part.beats) audio().drum(drums.id, drums.sound, part.pad, 0.9, start + (bar * 4 + at) * beat)
+      for (const at of part.beats) audio().drum(drums.id, drums.sound, part.pad, 0.9, start + (bar * 4 + at) * beat, 'lesson')
     }
   }
 }
@@ -122,7 +131,7 @@ export function startGroove() {
   const engine = audio()
   const origin = audioTime() + 0.15
   const first = origin + COUNT_IN_BEATS * beat
-  for (let b = 0; b < COUNT_IN_BEATS + bars * 4; b++) engine.click(origin + b * beat, b % 4 === 0)
+  for (let b = 0; b < COUNT_IN_BEATS + bars * 4; b++) engine.click(origin + b * beat, b % 4 === 0, 'lesson')
   hits = []
   update({ phase: 'countIn', result: null, grooveStart: first, progress: 0 })
   later(() => update({ phase: 'playing' }), (COUNT_IN_BEATS * beat + 0.15 - 0.2) * 1000)
@@ -170,11 +179,12 @@ export function startEcho() {
 
 export function replayEcho() {
   if (phrase.length === 0) return startEcho()
+  cancelTimers()
   const state = get()
   const track = armedTrack(state)
   const gap = 0.55
   const start = audioTime() + 0.1
-  phrase.forEach((note, i) => audio().playNote(track.id, track.sound, note, 0.8, start + i * gap, gap * 0.8))
+  phrase.forEach((note, i) => audio().playNote(track.id, track.sound, note, 0.8, start + i * gap, gap * 0.8, 'lesson'))
   position = 0
   update({ phase: 'listening', slip: false })
   later(() => update({ phase: 'playing' }), (phrase.length * gap + 0.1) * 1000)
