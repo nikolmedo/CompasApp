@@ -6,7 +6,7 @@ import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepSt
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
-import { checkRelease, compareVersions, installerFor, RELEASES_PAGE } from './update'
+import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, RELEASES_PAGE, type UpdateState } from './update'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
@@ -594,5 +594,68 @@ describe('update', () => {
   it('rejects a response that is not a release', () => {
     expect(checkRelease(null, '0.1.0', 'win32', 'x64')).toEqual({ kind: 'invalid' })
     expect(checkRelease({ message: 'Not Found' }, '0.1.0', 'win32', 'x64')).toEqual({ kind: 'invalid' })
+  })
+
+  describe('background updater events', () => {
+    const page = 'https://github.com/nikolmedo/CompasApp/releases/tag/v0.2.0'
+    const downloading = (percent: number): UpdateState => ({ status: 'downloading', version: '0.2.0', percent, pageUrl: page })
+    const downloaded: UpdateState = { status: 'downloaded', version: '0.2.0', pageUrl: page }
+
+    it('starts downloading as soon as a newer version is found', () => {
+      const checking = nextUpdateState({ status: 'idle' }, { type: 'checking' })
+      expect(checking).toEqual({ status: 'checking' })
+      expect(nextUpdateState(checking, { type: 'available', version: '0.2.0' })).toEqual(downloading(0))
+    })
+
+    it('reports download progress as a whole percent between 0 and 100', () => {
+      expect(nextUpdateState(downloading(0), { type: 'progress', percent: 41.6 })).toEqual(downloading(42))
+      expect(nextUpdateState(downloading(42), { type: 'progress', percent: 140 })).toEqual(downloading(100))
+      expect(nextUpdateState({ status: 'current' }, { type: 'progress', percent: 50 })).toEqual({ status: 'current' })
+      // Progress events arrive many times a second; an unchanged percent must not produce a new state.
+      const at42 = downloading(42)
+      expect(nextUpdateState(at42, { type: 'progress', percent: 42.3 })).toBe(at42)
+      expect(nextUpdateState(at42, { type: 'progress', percent: Number.NaN })).toBe(at42)
+    })
+
+    it('asks for a restart once the download is complete', () => {
+      expect(nextUpdateState(downloading(100), { type: 'downloaded', version: '0.2.0' })).toEqual(downloaded)
+    })
+
+    it('says the app is current when nothing newer exists', () => {
+      expect(nextUpdateState({ status: 'checking' }, { type: 'not-available' })).toEqual({ status: 'current' })
+    })
+
+    it('keeps a finished or running download through a later check', () => {
+      expect(nextUpdateState(downloaded, { type: 'checking' })).toEqual(downloaded)
+      expect(nextUpdateState(downloading(30), { type: 'not-available' })).toEqual(downloading(30))
+    })
+
+    it('treats a release still waiting for its update files as current', () => {
+      // The release workflow publishes the release first and attaches latest.yml minutes later.
+      const missing = { type: 'error' as const, message: 'Cannot find latest.yml in the latest release artifacts', code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' }
+      expect(nextUpdateState({ status: 'checking' }, missing)).toEqual({ status: 'current' })
+      const none = { type: 'error' as const, message: 'No published versions on GitHub', code: 'ERR_UPDATER_NO_PUBLISHED_VERSIONS' }
+      expect(nextUpdateState({ status: 'checking' }, none)).toEqual({ status: 'current' })
+    })
+
+    it('reports a failed check or download as an error', () => {
+      expect(nextUpdateState({ status: 'checking' }, { type: 'error', message: 'net::ERR_INTERNET_DISCONNECTED' })).toEqual({
+        status: 'error',
+        error: 'net::ERR_INTERNET_DISCONNECTED',
+      })
+      expect(nextUpdateState(downloading(60), { type: 'error', message: 'sha512 checksum mismatch' })).toEqual({ status: 'error', error: 'sha512 checksum mismatch' })
+    })
+
+    it('checks again only when nothing is downloading, or a download has gone quiet', () => {
+      expect(needsCheck({ status: 'current' }, 0)).toBe(true)
+      expect(needsCheck({ status: 'error', error: 'offline' }, 0)).toBe(true)
+      expect(needsCheck(downloaded, DOWNLOAD_STALL_MS * 10)).toBe(false)
+      expect(needsCheck(downloading(30), DOWNLOAD_STALL_MS - 1)).toBe(false)
+      expect(needsCheck(downloading(30), DOWNLOAD_STALL_MS)).toBe(true)
+    })
+
+    it('keeps the downloaded update when installing it fails, so the user can retry', () => {
+      expect(nextUpdateState(downloaded, { type: 'error', message: 'installer exited' })).toEqual({ ...downloaded, error: 'installer exited' })
+    })
   })
 })

@@ -69,3 +69,68 @@ export function checkRelease(release: unknown, currentVersion: string, platform:
   const pageUrl = typeof data.html_url === 'string' && data.html_url.startsWith(PAGE_PREFIX) ? data.html_url : RELEASES_PAGE
   return { kind: 'available', version, pageUrl, downloadUrl }
 }
+
+/**
+ * What the app shows about updates. `available` is the manual path (macOS): a link to the installer.
+ * `downloading` and `downloaded` are the background path (Windows): the installer is fetched by itself and
+ * the user only chooses when to restart. `downloaded.error` means installing failed and can be retried.
+ */
+export type UpdateState =
+  | { status: 'idle' | 'checking' | 'current' }
+  | { status: 'error'; error: string }
+  | { status: 'available'; version: string; pageUrl: string; downloadUrl: string }
+  | { status: 'downloading'; version: string; percent: number; pageUrl: string }
+  | { status: 'downloaded'; version: string; pageUrl: string; error?: string }
+
+/** Events forwarded by electron/main.cjs from electron-updater. `code` is electron-updater's error code. */
+export type UpdaterEvent =
+  | { type: 'checking' }
+  | { type: 'available'; version: string }
+  | { type: 'not-available' }
+  | { type: 'progress'; percent: number }
+  | { type: 'downloaded'; version: string }
+  | { type: 'error'; message: string; code?: string }
+
+/** A release without latest.yml yet (its files are still uploading) or no release at all: nothing to install. */
+const NOTHING_TO_INSTALL = new Set(['ERR_UPDATER_CHANNEL_FILE_NOT_FOUND', 'ERR_UPDATER_NO_PUBLISHED_VERSIONS'])
+
+/**
+ * A download with no event for this long is treated as stuck. electron-updater drops a silent socket after 60 s
+ * and reports an error, so this only catches the cases where no event arrives at all.
+ */
+export const DOWNLOAD_STALL_MS = 3 * 60 * 1000
+
+/** Whether a check should run now. A finished download waits for the restart; a running one is left alone until it goes quiet. */
+export function needsCheck(state: UpdateState, msSinceLastEvent: number): boolean {
+  if (state.status === 'downloaded') return false
+  if (state.status === 'downloading') return msSinceLastEvent >= DOWNLOAD_STALL_MS
+  return true
+}
+
+export function releasePageFor(version: string): string {
+  return `${PAGE_PREFIX}tag/v${version.replace(/^v/i, '')}`
+}
+
+/** Folds one background-updater event into the update state. */
+export function nextUpdateState(state: UpdateState, event: UpdaterEvent): UpdateState {
+  const busy = state.status === 'downloading' || state.status === 'downloaded'
+  switch (event.type) {
+    case 'checking':
+      return busy ? state : { status: 'checking' }
+    case 'available':
+      return { status: 'downloading', version: event.version, percent: 0, pageUrl: releasePageFor(event.version) }
+    case 'not-available':
+      return state.status === 'checking' ? { status: 'current' } : state
+    case 'progress': {
+      if (state.status !== 'downloading' || !Number.isFinite(event.percent)) return state
+      const percent = Math.round(Math.min(100, Math.max(0, event.percent)))
+      return percent === state.percent ? state : { ...state, percent }
+    }
+    case 'downloaded':
+      return { status: 'downloaded', version: event.version, pageUrl: releasePageFor(event.version) }
+    case 'error':
+      if (state.status === 'downloaded') return { ...state, error: event.message }
+      if (state.status === 'checking' && event.code && NOTHING_TO_INSTALL.has(event.code)) return { status: 'current' }
+      return { status: 'error', error: event.message }
+  }
+}

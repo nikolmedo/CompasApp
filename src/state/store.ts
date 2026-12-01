@@ -4,6 +4,7 @@ import type { Tip } from '../core/coach'
 import type { GridId, Track } from '../core/loop'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
+import type { UpdateState } from '../core/update'
 
 export type Lang = 'es' | 'en'
 export type Mode = 'beginner' | 'pro'
@@ -101,10 +102,7 @@ export interface State {
   lessonId: string | null
 }
 
-export type UpdateState =
-  | { status: 'idle' | 'checking' | 'current' }
-  | { status: 'error'; error: string }
-  | { status: 'available'; version: string; pageUrl: string; downloadUrl: string }
+export type { UpdateState }
 
 export const defaultTracks = (): Track[] => [
   { id: 'drums', kind: 'drums', sound: '808', volume: 0.9, muted: false, notes: [] },
