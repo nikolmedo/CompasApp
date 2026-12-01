@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useT } from './i18n/strings'
 import { connectMidi, keyDown, keyUp, padDown, padUp, setOctave, togglePlay, toggleRecord } from './state/performer'
 import { set, useStore, type View } from './state/store'
-import { startUpdateChecks } from './state/updates'
+import { installUpdate, startUpdateChecks } from './state/updates'
 import { Controller } from './ui/Controller'
 import { Learn } from './ui/Learn'
 import { Tracks, Transport } from './ui/Loop'
@@ -86,12 +86,16 @@ function UpdateBanner() {
   const t = useT()
   const update = useStore((s) => s.update)
   const dismissed = useStore((s) => s.dismissedUpdate)
-  if (update.status !== 'available' || update.version === dismissed) return null
+  if ((update.status !== 'available' && update.status !== 'downloaded') || update.version === dismissed) return null
+  const message = update.status === 'available' ? 'updateAvailable' : update.error ? 'updateInstallFailed' : 'updateReady'
   return (
     <div className="update-banner" role="status">
-      <span className="grow">{t('updateAvailable').replace('{version}', update.version)}</span>
+      <span className="grow">{t(message).replace('{version}', update.version)}</span>
+      {update.status === 'downloaded' && (
+        <button type="button" className="primary" onClick={installUpdate}>{t('restartToUpdate')}</button>
+      )}
       {/* target=_blank goes through the main process, which opens https links in the system browser. */}
-      <a className="button primary" href={update.downloadUrl} target="_blank" rel="noreferrer">{t('download')}</a>
+      {update.status === 'available' && <a className="button primary" href={update.downloadUrl} target="_blank" rel="noreferrer">{t('download')}</a>}
       <a className="button" href={update.pageUrl} target="_blank" rel="noreferrer">{t('whatsNew')}</a>
       <button type="button" aria-label={t('dismiss')} title={t('dismiss')} onClick={() => set({ dismissedUpdate: update.version })}>×</button>
     </div>

@@ -2,7 +2,7 @@ import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi } from '../state/performer'
 import { set, useStore, type Lang, type LearnTarget } from '../state/store'
-import { checkForUpdates } from '../state/updates'
+import { checkForUpdates, installUpdate } from '../state/updates'
 
 const sameTarget = (a: LearnTarget | null, b: LearnTarget) =>
   a !== null && a.type === b.type && (a.type === 'action' ? a.id === (b as typeof a).id : a.index === (b as typeof a).index)
@@ -130,7 +130,7 @@ function Updates() {
       <p className="hint">{t('checkUpdatesHint')}</p>
       <div className="row">
         <span className="grow">{t('version')} <span className="mono">{version}</span></span>
-        <button type="button" disabled={update.status === 'checking'} onClick={() => void checkForUpdates()}>{t('checkNow')}</button>
+        <button type="button" disabled={['checking', 'downloading', 'downloaded'].includes(update.status)} onClick={() => void checkForUpdates()}>{t('checkNow')}</button>
       </div>
       {update.status === 'checking' && <p className="hint">{t('checking')}</p>}
       {update.status === 'current' && <p className="hint">{t('upToDate')}</p>}
@@ -142,6 +142,17 @@ function Updates() {
           <a className="button" href={update.pageUrl} target="_blank" rel="noreferrer">{t('whatsNew')}</a>
         </p>
       )}
+      {update.status === 'downloading' && (
+        <p className="hint">{t('updateDownloading').replace('{version}', update.version).replace('{percent}', String(update.percent))}</p>
+      )}
+      {update.status === 'downloaded' && (
+        <p className="row">
+          <span className="grow">{t(update.error ? 'updateInstallFailed' : 'updateReady').replace('{version}', update.version)}</span>
+          <button type="button" className="primary" onClick={installUpdate}>{t('restartToUpdate')}</button>
+          <a className="button" href={update.pageUrl} target="_blank" rel="noreferrer">{t('whatsNew')}</a>
+        </p>
+      )}
+      {update.status === 'downloaded' && update.error && <p className="error">{update.error}</p>}
     </section>
   )
 }

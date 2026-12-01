@@ -111,7 +111,12 @@ The builds are not code-signed yet, so the system asks before the first launch:
 
 ### Updates
 
-The installed app looks for a newer release on GitHub shortly after it starts and every few hours. When one is out, a banner offers the installer for your system and the release notes; run the installer over the current version. This is the only request the app makes to the internet, and it sends nothing about you. Turn it off, or check by hand, under **Setup → Updates**.
+The installed app looks for a newer release on GitHub shortly after it starts and every few hours.
+
+- **Windows:** the new version downloads in the background and its checksum is verified. When it is ready, a banner offers **Restart**. If you keep playing instead, it installs the next time you close Compas.
+- **macOS:** a banner offers the disk image for your Mac and the release notes; install it over the current version. The app cannot replace itself here because the build is not code-signed.
+
+Talking to GitHub about updates is the only thing the app does on the internet, and it sends nothing about you. Turn it off, or check by hand, under **Setup → Updates**. Version 0.1.0 predates the background updater: update it by hand once.
 
 ## Build an installer yourself
 

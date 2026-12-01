@@ -20,15 +20,15 @@ Guide for AI agents and new contributors working on Compas, a desktop looper and
 | `npm run app` | Build, then open Electron on `dist/` |
 | `npm run dist:win` / `npm run dist:mac` | Installer into `release/`. The mac target must run on a Mac |
 
-Releases are built by `.github/workflows/release.yml` when a GitHub release is published: it sets the version from the tag, runs the tests, packages Windows and macOS and attaches the installers. Keep the installer file patterns in that workflow in step with `artifactName` in `package.json`.
+Releases are built by `.github/workflows/release.yml` when a GitHub release is published: it sets the version from the tag, runs the tests, packages Windows and macOS and attaches the installers. Keep the installer file patterns in that workflow in step with `artifactName` in `package.json`. Windows releases also need `latest.yml` (uploaded after the installer) and the `.blockmap`, or the background updater finds nothing.
 
 There is no linter or formatter configured. Match the surrounding style: no semicolons, single quotes, 2-space indent, lines up to about 150 columns.
 
 ## Architecture
 
 ```
-electron/main.cjs        Window, navigation lock, MIDI + SysEx permission, release lookup for updates
-electron/preload.cjs     The renderer's only bridge to main: app version and the latest release
+electron/main.cjs        Window, navigation lock, MIDI + SysEx permission, updates (electron-updater on Windows, release lookup on macOS)
+electron/preload.cjs     The renderer's only bridge to main: app version and the app's own updates
 src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   theory.ts              19 scales, chord building, snapping to scale
   arp.ts                 Arpeggiator: modes, divisions, swing, pattern steps
@@ -36,7 +36,7 @@ src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   mapping.ts             MIDI parsing, control mapping, MIDI learn, device SysEx reports
   display.ts             Messages that draw on the MPK's own screen
   coach.ts               Lesson scoring and the next-step suggestion rules
-  update.ts              Reads the latest GitHub release: version compare, installer per platform
+  update.ts              Update state: latest-release check per platform, background updater events
   presets.ts             Starter loops by genre, described as drum grids, chord symbols and figures
   core.test.ts           Tests for everything above
 src/audio/
@@ -149,7 +149,8 @@ The same control message can arrive on more than one control port. `isEcho` in `
 
 ## Do not
 
-- Do not add network calls, telemetry or remote assets. The app is offline by design and the CSP enforces it. The one exception is the update check: `electron/main.cjs` fetches `RELEASES_API` from the main process, so the renderer CSP stays closed. Keep that URL in step with `src/core/update.ts`, and do not widen the preload bridge.
+- Do not add network calls, telemetry or remote assets. The app is offline by design and the CSP enforces it. The one exception is updates, handled in the main process so the renderer CSP stays closed: on Windows `electron-updater` reads the repository in `build.publish` and downloads the installer; on macOS `electron/main.cjs` fetches `RELEASES_API`. Keep that URL in step with `src/core/update.ts`, and do not widen the preload bridge beyond updates.
+- Never call `quitAndInstall` on your own. The user may be mid-take; only the Restart button installs, otherwise the update installs on quit.
 - Do not send SysEx ids other than the ones listed above. Several ids in Akai's scripts change device settings or enter firmware update mode.
 - Do not add a dependency for something the platform already does (Web Audio, Web MIDI, Popover, CSS anchor positioning).
 - Do not commit `release/`, `dist/` or `node_modules/`.

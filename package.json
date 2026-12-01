@@ -45,6 +45,11 @@
       "category": "public.app-category.music",
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
     },
+    "publish": {
+      "provider": "github",
+      "owner": "nikolmedo",
+      "repo": "CompasApp"
+    },
     "directories": {
       "output": "release"
     },
@@ -53,6 +58,7 @@
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
+    "electron-updater": "^6.8.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.0"

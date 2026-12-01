@@ -27,11 +27,16 @@ jobs:
           - name: Windows
             os: windows-latest
             target: --win
-            files: release/*.exe
+            # The installer and its .blockmap, which lets later updates download only the changed blocks.
+            files: release/*.exe*
+            # electron-updater reads this to find and verify the installer. It is uploaded after the
+            # installer, so a client never sees a manifest pointing at a file that is not there yet.
+            manifest: release/latest.yml
           - name: macOS
             os: macos-latest
             target: --mac
             files: release/*.dmg
+            manifest: ''
     steps:
       - uses: actions/checkout@v7
 
@@ -106,10 +111,20 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" ${{ matrix.files }} --clobber
 
+      - name: Attach the update manifest to the release
+        if: github.event_name == 'release' && matrix.manifest != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" ${{ matrix.manifest }} --clobber
+
       - name: Keep installers as workflow artifacts
         if: github.event_name != 'release'
         uses: actions/upload-artifact@v7
         with:
           name: compas-${{ matrix.name }}
-          path: ${{ matrix.files }}
+          path: |
+            ${{ matrix.files }}
+            ${{ matrix.manifest }}
           if-no-files-found: error
