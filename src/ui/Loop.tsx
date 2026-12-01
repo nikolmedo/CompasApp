@@ -5,9 +5,41 @@ import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import {
-  audio, audioTime, clearTrack, deleteNotes, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, undo,
+  analyser, audio, audioTime, clearTrack, deleteNotes, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
 import { set, updateTrack, useStore } from '../state/store'
+
+/** Subtle output level meter driven directly from the audio analyser without React re-renders. */
+function LevelMeter() {
+  const fill = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let frame = 0
+    let data: Uint8Array<ArrayBuffer> | null = null
+    const draw = () => {
+      const node = analyser()
+      if (node && fill.current) {
+        if (!data || data.length !== node.fftSize) data = new Uint8Array(new ArrayBuffer(node.fftSize))
+        node.getByteTimeDomainData(data)
+        let peak = 0
+        for (let i = 0; i < data.length; i++) {
+          const v = Math.abs(data[i] - 128) / 128
+          if (v > peak) peak = v
+        }
+        const level = Math.min(1, peak * 1.8)
+        fill.current.style.transform = `scaleX(${level.toFixed(3)})`
+        fill.current.classList.toggle('hot', level > 0.85)
+      }
+      frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  return (
+    <div className="vu" aria-hidden="true">
+      <div ref={fill} className="vu-fill" />
+    </div>
+  )
+}
 
 /** Play, record, tempo and loop length. The only timeline controls the app has. */
 export function Transport() {
@@ -22,20 +54,33 @@ export function Transport() {
   const canUndo = useStore((s) => s.canUndo)
   const canRedo = useStore((s) => s.canRedo)
   const readout = useRef<HTMLSpanElement>(null)
+  const [bpmDraft, setBpmDraft] = useState(String(bpm))
+
+  useEffect(() => setBpmDraft(String(bpm)), [bpm])
 
   useEffect(() => {
+    if (!playing) {
+      if (readout.current) readout.current.textContent = '1.1'
+      return
+    }
     let frame = 0
     const draw = () => {
       const beat = positionBeats()
       const wrapped = ((beat % (bars * 4)) + bars * 4) % (bars * 4)
       if (readout.current) {
-        readout.current.textContent = !playing ? '1.1' : beat < 0 ? `-${Math.ceil(-beat)}` : `${Math.floor(wrapped / 4) + 1}.${Math.floor(wrapped % 4) + 1}`
+        readout.current.textContent = beat < 0 ? `-${Math.ceil(-beat)}` : `${Math.floor(wrapped / 4) + 1}.${Math.floor(wrapped % 4) + 1}`
       }
       frame = requestAnimationFrame(draw)
     }
     frame = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(frame)
   }, [playing, bars])
+
+  const commitBpm = () => {
+    const parsed = Number(bpmDraft)
+    if (Number.isFinite(parsed) && bpmDraft.trim() !== '') setBpm(parsed)
+    else setBpmDraft(String(bpm))
+  }
 
   return (
     <div className="transport">
@@ -50,14 +95,30 @@ export function Transport() {
       <span className="position" ref={readout}>1.1</span>
 
       <div className="group">
-        <button type="button" onClick={undo} disabled={!canUndo}>{t('undo')}</button>
-        <button type="button" onClick={redo} disabled={!canRedo}>{t('redo')}</button>
+        <button type="button" onClick={undo} disabled={!canUndo} title="Ctrl+Z">{t('undo')}</button>
+        <button type="button" onClick={redo} disabled={!canRedo} title="Ctrl+Shift+Z">{t('redo')}</button>
       </div>
 
       <div className="group tempo">
         <input
-          type="number" min={30} max={240} value={bpm} aria-label="BPM"
-          onChange={(e) => e.target.value && setBpm(Number(e.target.value))}
+          type="number" min={30} max={240} value={bpmDraft} aria-label="BPM"
+          onChange={(e) => {
+            const raw = e.target.value
+            setBpmDraft(raw)
+            const n = Number(raw)
+            // Apply stepper clicks immediately once inside the valid range, without fighting partial typing like "1" -> "120".
+            if (raw.length >= 2 && Number.isFinite(n) && n >= 30 && n <= 240) setBpm(n)
+          }}
+          onBlur={commitBpm}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              commitBpm()
+              e.currentTarget.blur()
+            } else if (e.key === 'Escape') {
+              setBpmDraft(String(bpm))
+              e.currentTarget.blur()
+            }
+          }}
         />
         <span>BPM</span>
         <button type="button" onClick={tapTempo}>{t('tap')}</button>
@@ -80,6 +141,8 @@ export function Transport() {
           </select>
         </label>
       </div>
+
+      <LevelMeter />
     </div>
   )
 }
@@ -136,6 +199,7 @@ function SoundPicker({ track }: { track: Track }) {
 function PresetPicker() {
   const t = useT()
   const lang = useStore((s) => s.lang)
+  const presetId = useStore((s) => s.presetId)
   const panel = useRef<HTMLDivElement>(null)
   return (
     <>
@@ -146,7 +210,12 @@ function PresetPicker() {
         <p className="hint">{t('starterLoopsHint')}</p>
         <div className="preset-grid">
           {PRESETS.map((preset) => (
-            <button key={preset.id} type="button" onClick={() => { loadPreset(preset.id); panel.current?.hidePopover() }}>
+            <button
+              key={preset.id}
+              type="button"
+              className={preset.id === presetId ? 'current' : ''}
+              onClick={() => { loadPreset(preset.id); panel.current?.hidePopover() }}
+            >
               <strong>{preset.name}</strong>
               <span className="mono">{preset.bpm} BPM</span>
               <small>{preset.hint[lang]}</small>
@@ -228,16 +297,22 @@ function Lane({ track, beats, editing, selection, onSelect }: LaneProps) {
     const origin = beatAt(event.clientX)
     const target = event.currentTarget
     const move = (e: PointerEvent) => setDrag({ anchor: index, delta: snapDelta(note.start, beatAt(e.clientX) - origin, grid, beats) })
-    const up = (e: PointerEvent) => {
+    const cleanup = () => {
       target.removeEventListener('pointermove', move)
       target.removeEventListener('pointerup', up)
-      const delta = snapDelta(note.start, beatAt(e.clientX) - origin, grid, beats)
+      target.removeEventListener('pointercancel', cancel)
       setDrag(null)
+    }
+    const cancel = () => cleanup()
+    const up = (e: PointerEvent) => {
+      cleanup()
+      const delta = snapDelta(note.start, beatAt(e.clientX) - origin, grid, beats)
       // A plain click must not nudge a note onto the grid.
       if (Math.abs(e.clientX - event.clientX) > 3) moveNotes(track.id, indices, delta)
     }
     target.addEventListener('pointermove', move)
     target.addEventListener('pointerup', up)
+    target.addEventListener('pointercancel', cancel)
   }
 
   const startMarquee = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -246,15 +321,21 @@ function Lane({ track, beats, editing, selection, onSelect }: LaneProps) {
     const target = event.currentTarget
     setMarquee({ from, to: from })
     const move = (e: PointerEvent) => setMarquee({ from, to: beatAt(e.clientX) })
-    const up = (e: PointerEvent) => {
+    const cleanup = () => {
       target.removeEventListener('pointermove', move)
       target.removeEventListener('pointerup', up)
+      target.removeEventListener('pointercancel', cancel)
       setMarquee(null)
+    }
+    const cancel = () => cleanup()
+    const up = (e: PointerEvent) => {
+      cleanup()
       const indices = Math.abs(e.clientX - event.clientX) > 3 ? notesInRange(track.notes, from, beatAt(e.clientX)) : []
       onSelect(indices.length ? { trackId: track.id, indices: new Set(indices) } : null)
     }
     target.addEventListener('pointermove', move)
     target.addEventListener('pointerup', up)
+    target.addEventListener('pointercancel', cancel)
   }
 
   return (
@@ -291,6 +372,7 @@ export function Tracks() {
   const t = useT()
   const tracks = useStore((s) => s.tracks)
   const armed = useStore((s) => s.armed)
+  const soloTrackId = useStore((s) => s.soloTrackId)
   const bars = useStore((s) => s.bars)
   const playing = useStore((s) => s.playing)
   const recording = useStore((s) => s.recording)
@@ -358,9 +440,11 @@ export function Tracks() {
         {tracks.map((track) => {
           const isDrums = track.kind === 'drums'
           const isArmed = isDrums || track.id === armed
+          const isSolo = soloTrackId === track.id
+          const dimmed = soloTrackId ? !isSolo : track.muted
           if (!isDrums) layer++
           return (
-            <div key={track.id} className={`track ${track.kind}${isArmed ? ' armed' : ''}${track.muted ? ' muted' : ''}`}>
+            <div key={track.id} className={`track ${track.kind}${isArmed ? ' armed' : ''}${dimmed ? ' muted' : ''}`}>
               <button
                 type="button"
                 className="arm"
@@ -370,7 +454,13 @@ export function Tracks() {
                 onClick={() => set({ armed: track.id })}
               />
               <div className="who">
-                <strong>{isDrums ? t('drums') : `${t('layer')} ${layer}`}</strong>
+                {isDrums ? (
+                  <strong>{t('drums')}</strong>
+                ) : (
+                  <button type="button" className="layer-label" onClick={() => set({ armed: track.id })} title={isArmed ? t('armed') : t('arm')}>
+                    {`${t('layer')} ${layer}`}
+                  </button>
+                )}
                 <SoundPicker track={track} />
               </div>
               <Lane track={track} beats={bars * 4} editing={editing} selection={selection} onSelect={setSelection} />
@@ -381,10 +471,14 @@ export function Tracks() {
                 />
               )}
               <button
+                type="button" className={`small solo${isSolo ? ' on' : ''}`} aria-pressed={isSolo} title={t('solo')} aria-label={t('solo')}
+                onClick={() => toggleSolo(track.id)}
+              >S</button>
+              <button
                 type="button" className={`small${track.muted ? ' on' : ''}`} aria-pressed={track.muted} title={t('mute')} aria-label={t('mute')}
                 onClick={() => { updateTrack(track.id, { muted: !track.muted }); refreshMix() }}
               >M</button>
-              <button type="button" className="small" title={t('clear')} aria-label={t('clear')} disabled={track.notes.length === 0} onClick={() => clearTrack(track.id)}>×</button>
+              <button type="button" className="small clear-btn" title={t('clear')} aria-label={t('clear')} disabled={track.notes.length === 0} onClick={() => clearTrack(track.id)}>×</button>
             </div>
           )
         })}

@@ -3,17 +3,18 @@ import { INSTRUMENTS, instrumentById, kitById, KITS, PAD_NAMES } from '../audio/
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
-  GRIDS, notesInWindow, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, toMidiFile, type LoopNote, type Track,
+  GRIDS, notesInWindow, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, toMidiFile, validateSong, type LoopNote, type Track,
 } from '../core/loop'
 import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
-import { chordFor, chordName, noteLabel, romanNumeral, snapToScale } from '../core/theory'
+import { chordFor, chordName, noteLabel, romanNumeral, snapToScale, type ScaleId } from '../core/theory'
 import { DISPLAY } from '../core/display'
+import { KNOB_LABELS } from '../i18n/strings'
 import { answerScreenQuery, setDisplayOutput } from './deviceDisplay'
-import { armedTrack, defaultTracks, drumTrack, get, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
+import { armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, KNOBS, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
 
 export type InputSource = 'ui' | 'midi'
 
@@ -51,16 +52,21 @@ export function audio(): Engine {
 }
 
 export const audioTime = () => ctx?.currentTime ?? 0
+/** Stops scheduled one-shot audio in a named group (e.g. lesson demos) without touching live voices. */
+export const cancelAudioGroup = (group: string) => engine?.cancelGroup(group)
 /** Seconds between scheduling a sound and hearing it; lessons subtract it when judging timing. */
 export const outputLatency = () => (ctx ? ctx.baseLatency + (ctx.outputLatency || 0) : 0)
 export const analyser = () => engine?.analyser
+
+const isTrackMuted = (state: Pick<State, 'soloTrackId'>, track: Track) =>
+  state.soloTrackId ? track.id !== state.soloTrackId : track.muted
 
 function applyMix(target: Engine, state: State) {
   const [tone, resonance, attack, release, reverb, delay, keysVolume, padsVolume] = state.knobs
   for (const track of state.tracks) {
     const isDrums = track.kind === 'drums'
     const group = isDrums ? padsVolume : keysVolume
-    target.setVolume(track.id, track.muted ? 0 : track.volume * group * 1.25)
+    target.setVolume(track.id, isTrackMuted(state, track) ? 0 : track.volume * group * 1.25)
     target.setSends(track.id, isDrums ? reverb * 0.35 : reverb * 0.9, isDrums ? 0 : delay * 0.7)
     if (!isDrums) target.setShape(track.id, { tone, resonance, attack, release })
   }
@@ -69,6 +75,26 @@ function applyMix(target: Engine, state: State) {
 
 export function refreshMix() {
   if (engine) applyMix(engine, get())
+}
+
+export function toggleSolo(trackId: string) {
+  set((state) => ({ soloTrackId: state.soloTrackId === trackId ? null : trackId }))
+  refreshMix()
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+let toastSeq = 0
+function showToast(key: 'trackCleared' | 'loopCleared' | 'freshStarted', undo = true) {
+  clearTimeout(toastTimer)
+  const id = ++toastSeq
+  set({ toast: { id, key, undo } })
+  toastTimer = setTimeout(() => {
+    if (get().toast?.id === id) set({ toast: null })
+  }, 4500)
+}
+export const dismissToast = () => {
+  clearTimeout(toastTimer)
+  set({ toast: null })
 }
 
 // ---------- visual feedback without re-rendering on every scheduled note ----------
@@ -168,12 +194,15 @@ export function setBars(bars: number) {
 
 // ---------- undo ----------
 
-/** Everything a loop is: notes and sound per track, its length and its tempo. */
+/** Everything a loop is: notes, sound and mute per track, plus length, tempo, key and scale. */
 interface Snapshot {
   bars: number
   bpm: number
+  key: number
+  scale: ScaleId
   notes: Record<string, LoopNote[]>
   sounds: Record<string, string>
+  muted: Record<string, boolean>
 }
 const undoStack: Snapshot[] = []
 const redoStack: Snapshot[] = []
@@ -182,20 +211,27 @@ const snapshot = (): Snapshot => {
   return {
     bars: state.bars,
     bpm: state.bpm,
+    key: state.key,
+    scale: state.scale,
     notes: Object.fromEntries(state.tracks.map((track) => [track.id, track.notes])),
     sounds: Object.fromEntries(state.tracks.map((track) => [track.id, track.sound])),
+    muted: Object.fromEntries(state.tracks.map((track) => [track.id, track.muted])),
   }
 }
 function restore(snap: Snapshot) {
   set((state) => ({
     bars: snap.bars,
+    key: snap.key,
+    scale: snap.scale,
     tracks: state.tracks.map((track) => ({
       ...track,
       notes: snap.notes[track.id] ?? track.notes,
       sound: snap.sounds[track.id] ?? track.sound,
+      muted: snap.muted[track.id] ?? track.muted,
     })),
   }))
   if (snap.bpm !== get().bpm) setBpm(snap.bpm)
+  refreshMix()
 }
 const syncUndo = () => set({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 })
 
@@ -225,11 +261,13 @@ export function redo() {
 export function clearTrack(id: string) {
   pushUndo()
   updateTrack(id, { notes: [] })
+  showToast('trackCleared', true)
 }
 
 export function clearAll() {
   pushUndo()
-  set((state) => ({ tracks: state.tracks.map((track) => ({ ...track, notes: [] })) }))
+  set((state) => ({ tracks: state.tracks.map((track) => ({ ...track, notes: [] })), presetId: null }))
+  showToast('loopCleared', true)
 }
 
 /** Edit mode: move the selected notes of a track in time. One undo step per move. */
@@ -273,6 +311,8 @@ export function loadPreset(id: string) {
     key: spec.key,
     scale: spec.scale,
     armed: layers[0].id,
+    soloTrackId: null,
+    presetId: spec.id,
     tracks: [
       { ...drums, sound: spec.kit, muted: false, notes: built.drums },
       ...layers.map((track, i) => ({ ...track, sound: spec.sounds[i], muted: false, notes: parts[i] ?? [] })),
@@ -292,9 +332,13 @@ export function loadPreset(id: string) {
 export function startFresh() {
   stop()
   pushUndo()
-  set({ tracks: defaultTracks(), armed: 'keys1', bars: 2, key: 0, scale: 'Maj', lastTakeOffsetMs: null, editing: false, lcd: { big: '', sub: '' } })
+  set({
+    tracks: defaultTracks(), armed: 'keys1', soloTrackId: null, presetId: null, bars: 2, key: 0, scale: 'Maj',
+    lastTakeOffsetMs: null, editing: false, lcd: { big: '', sub: '' },
+  })
   setBpm(96)
   refreshMix()
+  showToast('freshStarted', true)
   signal('fresh')
 }
 
@@ -384,7 +428,7 @@ function tick() {
     if (state.countingIn && beatAt(now) >= 0) set({ countingIn: false })
     const length = loopBeats(state)
     for (const track of state.tracks) {
-      if (track.muted) continue
+      if (isTrackMuted(state, track)) continue
       for (const note of notesInWindow(track.notes, Math.max(0, from), until, length)) {
         if ((skipUntil.get(note.source) ?? -Infinity) > note.at) continue
         const time = timeAt(note.at)
@@ -474,7 +518,7 @@ function runClock(state: State, now: number, horizon: number) {
 
 // ---------- playing: keys ----------
 
-const heldKeys = new Map<string, number[]>()
+const heldKeys = new Map<string, { trackId: string; notes: number[] }>()
 const recentKeys: PlayedNote[] = []
 const recentPads: PlayedNote[] = []
 const remember = (list: PlayedNote[], note: number, velocity: number) => {
@@ -482,17 +526,15 @@ const remember = (list: PlayedNote[], note: number, velocity: number) => {
   if (list.length > 32) list.shift()
 }
 
-function startNote(note: number, velocity: number) {
-  const state = get()
-  const track = armedTrack(state)
-  audio().noteOn(track.id, track.sound, note, velocity)
+function startNote(trackId: string, sound: string, note: number, velocity: number) {
+  audio().noteOn(trackId, sound, note, velocity)
   const beat = recordable(audioTime())
-  if (beat !== null) pending.set(note, { trackId: track.id, rawBeat: beat, velocity })
+  if (beat !== null) pending.set(note, { trackId, rawBeat: beat, velocity })
   set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => n !== note), note] }))
 }
 
-function endNote(note: number) {
-  engine?.noteOff(armedTrack(get()).id, note)
+function endNote(trackId: string, note: number) {
+  engine?.noteOff(trackId, note)
   const held = pending.get(note)
   if (held) {
     pending.delete(note)
@@ -534,35 +576,44 @@ export function keyDown(raw: number, velocity: number, source: InputSource, shif
   remember(recentKeys, note, velocity)
   showOnDisplay(notes, state)
 
+  const track = armedTrack(state)
   const frozen = state.freeze && state.latch && arpHeld.length > 0 && arpKeysDown === 0
   if (processed && state.arpOn && !frozen) {
     if (state.latch && arpKeysDown === 0) arpHeld = []
     arpKeysDown++
     arpHeld = [...arpHeld, ...notes.filter((n) => !arpHeld.includes(n))]
-    heldKeys.set(id, [])
+    heldKeys.set(id, { trackId: track.id, notes: [] })
     arpNotesByKey.set(id, notes)
   } else {
-    for (const n of notes) startNote(n, velocity)
-    heldKeys.set(id, notes)
+    for (const n of notes) startNote(track.id, track.sound, n, velocity)
+    heldKeys.set(id, { trackId: track.id, notes })
   }
-  emit({ type: 'key', note, notes, velocity, held: [...heldKeys.values(), ...arpNotesByKey.values()].flat() })
+  emit({ type: 'key', note, notes, velocity, held: [...[...heldKeys.values()].flatMap((h) => h.notes), ...[...arpNotesByKey.values()].flat()] })
 }
 
 const arpNotesByKey = new Map<string, number[]>()
 
 export function keyUp(raw: number, source: InputSource) {
   const id = `${source}:${raw}`
-  const notes = heldKeys.get(id)
-  if (!notes) return
+  const entry = heldKeys.get(id)
+  if (!entry) return
   heldKeys.delete(id)
-  for (const note of notes) endNote(note)
+  for (const note of entry.notes) endNote(entry.trackId, note)
   const arpNotes = arpNotesByKey.get(id)
   if (arpNotes) {
     arpNotesByKey.delete(id)
     arpKeysDown = Math.max(0, arpKeysDown - 1)
     if (!get().latch) arpHeld = arpHeld.filter((n) => !arpNotes.includes(n))
   }
-  emit({ type: 'keyUp', held: [...heldKeys.values(), ...arpNotesByKey.values()].flat() })
+  emit({ type: 'keyUp', held: [...[...heldKeys.values()].flatMap((h) => h.notes), ...[...arpNotesByKey.values()].flat()] })
+}
+
+/** Releases all held on-screen / computer-keyboard notes and pads (e.g. when the window loses focus). */
+export function releaseAllUiInputs() {
+  for (const id of [...heldKeys.keys()]) {
+    if (id.startsWith('ui:')) keyUp(Number(id.slice(3)), 'ui')
+  }
+  for (const index of [...get().activePads]) padUp(index)
 }
 
 export function setArp(on: boolean) {
@@ -610,9 +661,17 @@ export function padUp(index: number) {
 }
 
 export function setKnob(index: number, value: number) {
-  set((state) => ({ knobs: state.knobs.map((v, i) => (i === index ? Math.min(1, Math.max(0, value)) : v)) }))
+  const clamped = Math.min(1, Math.max(0, value))
+  set((state) => ({
+    knobs: state.knobs.map((v, i) => (i === index ? clamped : v)),
+    lcd: { big: `${Math.round(clamped * 100)}%`, sub: KNOB_LABELS[KNOBS[index]][state.lang] },
+  }))
   refreshMix()
   signal('knob')
+}
+
+export function resetKnob(index: number) {
+  setKnob(index, DEFAULT_KNOBS[index])
 }
 
 export function setOctave(octave: number) {
@@ -889,11 +948,16 @@ function learn(event: NonNullable<ReturnType<typeof parseMidi>>, role: Role) {
 
 // ---------- samples, files and export ----------
 
-export async function loadPadSample(index: number, file: File) {
-  const buffer = await audio().ctx.decodeAudioData(await file.arrayBuffer())
-  sampleBuffers.set(index, buffer)
-  audio().setSample(index, buffer)
-  set((state) => ({ sampleNames: { ...state.sampleNames, [index]: file.name } }))
+export async function loadPadSample(index: number, file: File): Promise<boolean> {
+  try {
+    const buffer = await audio().ctx.decodeAudioData(await file.arrayBuffer())
+    sampleBuffers.set(index, buffer)
+    audio().setSample(index, buffer)
+    set((state) => ({ sampleNames: { ...state.sampleNames, [index]: file.name } }))
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function clearPadSample(index: number) {
@@ -923,11 +987,13 @@ export function saveSong() {
 
 export async function openSong(file: File): Promise<boolean> {
   try {
-    const song = JSON.parse(await file.text())
-    if (song.format !== 'compas-song' || !Array.isArray(song.tracks)) return false
+    const validated = validateSong(JSON.parse(await file.text()))
+    if (!validated) return false
     stop()
     pushUndo()
-    set(Object.fromEntries(SONG_KEYS.filter((key) => song[key] !== undefined).map((key) => [key, song[key]])) as Partial<State>)
+    const { bpm, ...rest } = validated
+    set({ ...rest, soloTrackId: null, presetId: null, editing: false })
+    if (bpm !== undefined) setBpm(bpm)
     refreshMix()
     return true
   } catch {
@@ -951,7 +1017,7 @@ export async function exportWav(repeats = 2) {
   applyMix(renderer, state)
   for (const [index, buffer] of sampleBuffers) renderer.setSample(index, buffer)
   for (const track of state.tracks as Track[]) {
-    if (track.muted) continue
+    if (isTrackMuted(state, track)) continue
     for (const note of notesInWindow(track.notes, 0, length * repeats, length)) {
       const time = 0.05 + note.at * beat
       if (track.kind === 'drums') renderer.drum(track.id, track.sound, note.note, note.velocity, time)

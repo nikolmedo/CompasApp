@@ -9,10 +9,11 @@ import type { UpdateState } from '../core/update'
 export type Lang = 'es' | 'en'
 export type Mode = 'beginner' | 'pro'
 export type View = 'play' | 'learn' | 'setup'
-export type Panel = 'coach' | 'arp' | 'mixer' | 'song'
+export type Panel = 'coach' | 'arp' | 'song'
 
 export const KNOBS = ['tone', 'resonance', 'attack', 'release', 'reverb', 'delay', 'keysVolume', 'padsVolume'] as const
 export type KnobId = (typeof KNOBS)[number]
+export const DEFAULT_KNOBS = [0.5, 0, 0, 0.5, 0.2, 0, 0.8, 0.8] as const
 
 export type { LearnTarget }
 
@@ -66,10 +67,16 @@ export interface State {
   tracks: Track[]
   /** Id of the keys track that live playing goes to. */
   armed: string
+  /** When set, only this track sounds in the loop; null plays all unmuted tracks. */
+  soloTrackId: string | null
+  /** Id of the starter preset currently loaded, if any. */
+  presetId: string | null
   sampleNames: Record<number, string>
   canUndo: boolean
   canRedo: boolean
   lastTakeOffsetMs: number | null
+  /** Brief status banner (e.g. after clearing a track) with optional one-click Undo. */
+  toast: { id: number; key: 'trackCleared' | 'loopCleared' | 'freshStarted'; undo: boolean } | null
 
   midiStatus: 'idle' | 'unsupported' | 'denied' | 'ready'
   inputs: PortInfo[]
@@ -135,7 +142,7 @@ const initial: State = {
   shift: false,
   bank: 0,
   padMode: 'Notes',
-  knobs: [0.5, 0, 0, 0.5, 0.2, 0, 0.8, 0.8],
+  knobs: [...DEFAULT_KNOBS],
   bend: 0,
   mod: 0,
   sustain: false,
@@ -149,10 +156,13 @@ const initial: State = {
   quantize: '1/16',
   tracks: defaultTracks(),
   armed: 'keys1',
+  soloTrackId: null,
+  presetId: null,
   sampleNames: {},
   canUndo: false,
   canRedo: false,
   lastTakeOffsetMs: null,
+  toast: null,
   midiStatus: 'idle',
   inputs: [],
   outputs: [],

@@ -68,6 +68,33 @@ export class Engine {
   private samples = new Map<number, AudioBuffer>()
   private compressor: DynamicsCompressorNode
   private delayNode: DelayNode
+  private groups = new Map<string, Set<AudioScheduledSourceNode>>()
+
+  private trackNode(group: string | undefined, node: AudioScheduledSourceNode) {
+    if (!group) return
+    let set = this.groups.get(group)
+    if (!set) {
+      set = new Set()
+      this.groups.set(group, set)
+    }
+    set.add(node)
+    node.onended = () => set?.delete(node)
+  }
+
+  /** Stops all future/in-flight scheduled audio belonging to `group` (e.g. lesson demos and clicks). */
+  cancelGroup(group: string) {
+    const set = this.groups.get(group)
+    if (!set) return
+    for (const node of set) {
+      try {
+        node.stop()
+        node.disconnect()
+      } catch {
+        // Already stopped or disconnected.
+      }
+    }
+    set.clear()
+  }
 
   constructor(readonly ctx: BaseAudioContext) {
     const compressor = ctx.createDynamicsCompressor()
@@ -293,8 +320,9 @@ export class Engine {
   }
 
   /** Plays a note of known length at an exact time (loop playback, arpeggiator, demos). */
-  playNote(channelId: string, instrumentId: string, note: number, velocity: number, time: number, seconds: number) {
+  playNote(channelId: string, instrumentId: string, note: number, velocity: number, time: number, seconds: number, group?: string) {
     const voice = this.startVoice(channelId, instrumentById(instrumentId), note, velocity, time)
+    for (const osc of voice.oscs) this.trackNode(group, osc)
     this.releaseVoice(voice, time + Math.max(0.03, seconds))
   }
 
@@ -330,7 +358,7 @@ export class Engine {
     this.sustained.clear()
   }
 
-  drum(channelId: string, kitId: string, padIndex: number, velocity: number, time = this.ctx.currentTime) {
+  drum(channelId: string, kitId: string, padIndex: number, velocity: number, time = this.ctx.currentTime, group?: string) {
     const out = this.channel(channelId).input
     const sample = this.samples.get(padIndex)
     if (sample) {
@@ -340,6 +368,7 @@ export class Engine {
       gain.gain.value = velocity
       source.connect(gain)
       gain.connect(out)
+      this.trackNode(group, source)
       source.start(time)
       return
     }
@@ -357,6 +386,7 @@ export class Engine {
       amp.gain.exponentialRampToValueAtTime(0.001, time + decay)
       osc.connect(amp)
       amp.connect(out)
+      this.trackNode(group, osc)
       osc.start(time)
       osc.stop(time + decay + 0.05)
     }
@@ -375,6 +405,7 @@ export class Engine {
         osc.type = 'square'
         osc.frequency.value = base * ratio
         osc.connect(filter)
+        this.trackNode(group, osc)
         osc.start(time)
         osc.stop(time + decay + 0.05)
       }
@@ -396,6 +427,7 @@ export class Engine {
         source.connect(filter)
         filter.connect(amp)
         amp.connect(out)
+        this.trackNode(group, source)
         source.start(start, Math.random() * 0.5)
         source.stop(start + length + 0.05)
       }
@@ -403,7 +435,7 @@ export class Engine {
   }
 
   /** Metronome click. */
-  click(time: number, accent: boolean) {
+  click(time: number, accent: boolean, group?: string) {
     const osc = this.ctx.createOscillator()
     const amp = this.ctx.createGain()
     osc.frequency.value = accent ? 1760 : 1180
@@ -411,6 +443,7 @@ export class Engine {
     amp.gain.exponentialRampToValueAtTime(0.001, time + 0.05)
     osc.connect(amp)
     amp.connect(this.master)
+    this.trackNode(group, osc)
     osc.start(time)
     osc.stop(time + 0.06)
   }
