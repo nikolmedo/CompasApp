@@ -264,26 +264,47 @@ function Display() {
   )
 }
 
+/**
+ * With an MPK connected the device owns these settings and the app cannot change them, so the
+ * buttons become indicators. SCALE, CHORD, BANK and SHIFT mirror what the device reports;
+ * ARP, LATCH, NOTE REPEAT and FULL LEVEL are never reported, so they are shown disabled.
+ */
 function Buttons() {
   const t = useT()
   const s = useStore()
-  const toggle = (label: string, on: boolean, onClick: () => void, extra = '') => (
-    <button type="button" className={`hw-button${on ? ' on' : ''} ${extra}`} aria-pressed={on} onClick={onClick}>
-      {label}
-    </button>
-  )
+  const connected = s.inputs.length > 0
+  const toggle = (label: string, on: boolean, onClick: () => void, extra = '', reported = true) => {
+    if (!connected) {
+      return (
+        <button type="button" className={`hw-button${on ? ' on' : ''} ${extra}`} aria-pressed={on} onClick={onClick}>
+          {label}
+        </button>
+      )
+    }
+    const lit = reported && on
+    return (
+      <button type="button" className={`hw-button readonly${lit ? ' on' : ''} ${extra}`} aria-pressed={lit} disabled={!reported} tabIndex={-1}>
+        {label}
+      </button>
+    )
+  }
   return (
     <div className="buttons">
       {toggle(t('scale'), s.scaleOn, () => { set({ scaleOn: !s.scaleOn }); signal('scale') }, 'scale')}
       {toggle(t('chord'), s.chordOn, () => { set({ chordOn: !s.chordOn }); signal('chord') }, 'chord')}
-      {toggle(t('arp'), s.arpOn, () => setArp(!s.arpOn), 'arp')}
-      {toggle(t('latch'), s.latch, () => setLatch(!s.latch))}
-      {toggle(t('noteRepeat'), s.noteRepeat, () => runAction('noteRepeat'))}
-      {toggle(t('fullLevel'), s.fullLevel, () => runAction('fullLevel'))}
+      {toggle(t('arp'), s.arpOn, () => setArp(!s.arpOn), 'arp', false)}
+      {toggle(t('latch'), s.latch, () => setLatch(!s.latch), '', false)}
+      {toggle(t('noteRepeat'), s.noteRepeat, () => runAction('noteRepeat'), '', false)}
+      {toggle(t('fullLevel'), s.fullLevel, () => runAction('fullLevel'), '', false)}
       {toggle(`${t('bank')} ${s.bank ? 'B' : 'A'}`, s.bank === 1, () => runAction('bank'))}
       {toggle(t('shift'), s.shift, () => set({ shift: !s.shift }), 'shift')}
-      <button type="button" className="hw-button" onClick={() => setOctave(s.octave - 1)}>{t('octave')} −</button>
-      <button type="button" className="hw-button" onClick={() => setOctave(s.octave + 1)}>{t('octave')} +</button>
+      {!connected && (
+        <>
+          <button type="button" className="hw-button" onClick={() => setOctave(s.octave - 1)}>{t('octave')} −</button>
+          <button type="button" className="hw-button" onClick={() => setOctave(s.octave + 1)}>{t('octave')} +</button>
+        </>
+      )}
+      {connected && <p className="buttons-note">{t('buttonsReadOnly')}</p>}
     </div>
   )
 }
