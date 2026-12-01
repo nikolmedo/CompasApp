@@ -78,13 +78,16 @@ ipcMain.handle('updates:info', (event) => {
 // The renderer checks during a download only once it has gone quiet (needsCheck in src/core/update.ts), so a check
 // cancels the download in flight and waits for it to settle before starting over.
 let download = null
+const CANCEL_WAIT_MS = 10_000
 
 ipcMain.handle('updates:check', async (event) => {
   const instance = fromApp(event) ? getUpdater() : null
   if (!instance) return
   if (download) {
+    // Bounded: a hung request that ignores the cancel must not hold this check, and the renderer with it, forever.
     download.token.cancel()
-    await download.done
+    await Promise.race([download.done, new Promise((resolve) => setTimeout(resolve, CANCEL_WAIT_MS))])
+    download = null
   }
   try {
     const result = await instance.checkForUpdates()

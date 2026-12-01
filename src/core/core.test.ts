@@ -627,7 +627,6 @@ describe('update', () => {
 
     it('keeps a finished or running download through a later check', () => {
       expect(nextUpdateState(downloaded, { type: 'checking' })).toEqual(downloaded)
-      expect(nextUpdateState(downloading(30), { type: 'not-available' })).toEqual(downloading(30))
     })
 
     it('treats a release still waiting for its update files as current', () => {
@@ -644,6 +643,11 @@ describe('update', () => {
         error: 'net::ERR_INTERNET_DISCONNECTED',
       })
       expect(nextUpdateState(downloading(60), { type: 'error', message: 'sha512 checksum mismatch' })).toEqual({ status: 'error', error: 'sha512 checksum mismatch' })
+    })
+
+    it('drops a stalled download when the re-check finds nothing to install', () => {
+      // Only the stall watchdog checks during a download; the release may have been pulled meanwhile.
+      expect(nextUpdateState(downloading(30), { type: 'not-available' })).toEqual({ status: 'current' })
     })
 
     it('checks again only when nothing is downloading, or a download has gone quiet', () => {

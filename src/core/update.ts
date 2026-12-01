@@ -120,7 +120,8 @@ export function nextUpdateState(state: UpdateState, event: UpdaterEvent): Update
     case 'available':
       return { status: 'downloading', version: event.version, percent: 0, pageUrl: releasePageFor(event.version) }
     case 'not-available':
-      return state.status === 'checking' ? { status: 'current' } : state
+      // A download only sees a check when the stall watchdog runs one, so "nothing newer" ends it.
+      return state.status === 'checking' || state.status === 'downloading' ? { status: 'current' } : state
     case 'progress': {
       if (state.status !== 'downloading' || !Number.isFinite(event.percent)) return state
       const percent = Math.round(Math.min(100, Math.max(0, event.percent)))
