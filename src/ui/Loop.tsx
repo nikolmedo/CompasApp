@@ -51,6 +51,7 @@ export function Transport() {
   const bars = useStore((s) => s.bars)
   const metronome = useStore((s) => s.metronome)
   const quantize = useStore((s) => s.quantize)
+  const timingAssist = useStore((s) => s.timingAssist)
   const canUndo = useStore((s) => s.canUndo)
   const canRedo = useStore((s) => s.canRedo)
   const readout = useRef<HTMLSpanElement>(null)
@@ -140,6 +141,15 @@ export function Transport() {
             {Object.keys(GRIDS).map((id) => <option key={id}>{id}</option>)}
           </select>
         </label>
+        <button
+          type="button"
+          className={timingAssist ? 'on' : ''}
+          aria-pressed={timingAssist}
+          title={t('timingAssistHint')}
+          onClick={() => set({ timingAssist: !timingAssist })}
+        >
+          {t('timingAssist')}
+        </button>
       </div>
 
       <LevelMeter />

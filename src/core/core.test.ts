@@ -4,7 +4,7 @@ import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
 import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
-import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
+import { notesInRange, notesInWindow, placeNote, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, tidyNotes, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, RELEASES_PAGE, type UpdateState } from './update'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
@@ -349,6 +349,61 @@ describe('loop', () => {
     expect(valid.knobs).toEqual([0.5, 0, 1, 0.5, 0.2, 0, 0.8, 0.8])
     expect(valid.tracks[0].volume).toBe(1)
     expect(valid.tracks[0].notes[0]).toMatchObject({ start: 2, note: 15, velocity: 1 })
+  })
+})
+
+describe('timing assist', () => {
+  const played = (start: number, duration: number, n = 60, velocity = 0.8): LoopNote => ({ start, duration, note: n, velocity })
+
+  it('puts a late note on the grid and rounds its length to whole steps', () => {
+    expect(placeNote([], played(1.09, 0.6), 0.25, 8)).toEqual([played(1, 0.5)])
+  })
+
+  it('uses a 1/16 grid when Quantize is off', () => {
+    expect(placeNote([], played(1.13, 0.2), 0, 8)).toEqual([played(1.25, 0.25)])
+  })
+
+  it('never makes a note shorter than one step', () => {
+    expect(placeNote([], played(2, 0.05), 0.5, 8)[0].duration).toBe(0.5)
+  })
+
+  it('stretches a note that stops just short of the next one', () => {
+    const out = placeNote([played(1, 0.5, 64)], played(0, 0.75), 0.25, 8)
+    expect(out[1]).toEqual(played(0, 1))
+  })
+
+  it('leaves a deliberate rest alone', () => {
+    const out = placeNote([played(2, 0.5, 64)], played(0, 1), 0.25, 8)
+    expect(out[1].duration).toBe(1)
+  })
+
+  it('cuts a note where the same pitch plays again, also across the loop end', () => {
+    expect(placeNote([played(1, 0.5)], played(0, 2), 0.25, 8)[1].duration).toBe(1)
+    expect(placeNote([played(0.5, 0.5)], played(7.5, 2), 0.25, 8)[1]).toEqual(played(7.5, 1))
+  })
+
+  it('cuts an earlier note of the same pitch that is still ringing', () => {
+    const out = placeNote([played(0, 4)], played(2, 1), 0.25, 8)
+    expect(out).toEqual([played(0, 2), played(2, 1)])
+  })
+
+  it('keeps only the louder of two hits on the same step', () => {
+    expect(placeNote([played(1, 0.5, 60, 0.9)], played(1.05, 0.5, 60, 0.4), 0.25, 8)).toEqual([played(1, 0.5, 60, 0.9)])
+    expect(placeNote([played(1, 0.5, 60, 0.4)], played(0.97, 0.5, 60, 0.9), 0.25, 8)).toEqual([played(1, 0.5, 60, 0.9)])
+  })
+
+  it('only snaps drum hits, their length is ignored on playback', () => {
+    expect(placeNote([played(0, 0.1, 3)], played(0.9, 0.1, 2), 0.25, 8, true)).toEqual([played(0, 0.1, 3), played(1, 0.1, 2)])
+  })
+
+  it('tidies a whole take in time order', () => {
+    const take = [played(1.1, 0.3, 64), played(0.05, 0.8, 60), played(0.95, 0.2, 60, 0.5)]
+    expect(tidyNotes(take, 0.25, 8)).toEqual([played(0, 1, 60), played(1, 0.25, 60, 0.5), played(1, 0.25, 64)])
+  })
+
+  it('stretches the previous note when the next one arrives later', () => {
+    expect(placeNote([played(0, 0.75)], played(1, 0.5, 64), 0.25, 8)[0].duration).toBe(1)
+    expect(placeNote([played(0, 0.5)], played(2, 0.5, 64), 0.25, 8)[0].duration).toBe(0.5)
   })
 })
 

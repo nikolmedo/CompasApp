@@ -3,7 +3,7 @@ import { INSTRUMENTS, instrumentById, kitById, KITS, PAD_NAMES } from '../audio/
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
-  GRIDS, notesInWindow, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, toMidiFile, validateSong, type LoopNote, type Track,
+  ASSIST_GRID, GRIDS, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, tidyNotes, toMidiFile, validateSong, type LoopNote, type Track,
 } from '../core/loop'
 import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
@@ -342,13 +342,19 @@ export function startFresh() {
   signal('fresh')
 }
 
-/** Snaps everything already recorded to the current grid. */
+/** Snaps everything already recorded to the current grid. With timing assist on, lengths are tidied too. */
 export function quantizeAll() {
   const state = get()
   const grid = GRIDS[state.quantize]
-  if (!grid) return
+  if (!grid && !state.timingAssist) return
   pushUndo()
-  set({ tracks: state.tracks.map((track) => ({ ...track, notes: quantizeNotes(track.notes, grid, loopBeats(state)) })) })
+  const length = loopBeats(state)
+  set({
+    tracks: state.tracks.map((track) => ({
+      ...track,
+      notes: state.timingAssist ? tidyNotes(track.notes, grid, length, track.kind === 'drums') : quantizeNotes(track.notes, grid, length),
+    })),
+  })
 }
 
 // ---------- recording ----------
@@ -372,13 +378,18 @@ function recordable(time: number): number | null {
 function addNote(trackId: string, rawBeat: number, duration: number, note: number, velocity: number) {
   const state = get()
   const length = loopBeats(state)
-  const grid = GRIDS[state.quantize]
-  const loopNote: LoopNote = { start: quantizeBeat(rawBeat, grid, length), duration: Math.min(duration, length), note, velocity }
-  skipUntil.set(loopNote, rawBeat + Math.max(grid, 0.25) + 0.05)
+  const grid = state.timingAssist && !GRIDS[state.quantize] ? ASSIST_GRID : GRIDS[state.quantize]
   const sixteenth = Math.round(rawBeat * 4) / 4
   takeOffsets.push(Math.abs(rawBeat - sixteenth) * secondsPerBeat() * 1000)
   const track = state.tracks.find((t) => t.id === trackId)
-  if (track) updateTrack(trackId, { notes: [...track.notes, loopNote] })
+  if (!track) return
+  const played: LoopNote = { start: quantizeBeat(rawBeat, grid, length), duration: Math.min(duration, length), note, velocity }
+  const notes = state.timingAssist
+    ? placeNote(track.notes, { ...played, start: rawBeat }, grid, length, track.kind === 'drums')
+    : [...track.notes, played]
+  const added = notes[notes.length - 1]
+  if (added !== track.notes[track.notes.length - 1]) skipUntil.set(added, rawBeat + Math.max(grid, 0.25) + 0.05)
+  updateTrack(trackId, { notes })
 }
 
 function finishTake() {

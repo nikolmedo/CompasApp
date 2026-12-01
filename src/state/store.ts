@@ -64,6 +64,8 @@ export interface State {
   countingIn: boolean
   metronome: boolean
   quantize: GridId
+  /** Beginner help: recorded notes land on the grid and get tidy lengths (see `placeNote`). */
+  timingAssist: boolean
   tracks: Track[]
   /** Id of the keys track that live playing goes to. */
   armed: string
@@ -154,6 +156,7 @@ const initial: State = {
   countingIn: false,
   metronome: true,
   quantize: '1/16',
+  timingAssist: false,
   tracks: defaultTracks(),
   armed: 'keys1',
   soloTrackId: null,
@@ -190,7 +193,7 @@ const initial: State = {
 /** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
-  'metronome', 'quantize', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'keyMarks', 'lessonsDone',
+  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'keyMarks', 'lessonsDone',
   'checkUpdates', 'dismissedUpdate',
 ] as const satisfies readonly (keyof State)[]
 

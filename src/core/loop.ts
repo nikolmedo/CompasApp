@@ -39,6 +39,54 @@ export function quantizeNotes(notes: LoopNote[], grid: number, loopBeats: number
   return notes.map((note) => ({ ...note, start: quantizeBeat(note.start, grid, loopBeats) }))
 }
 
+/** Grid that timing assist uses when Quantize is off: a beginner still needs a grid to land on. */
+export const ASSIST_GRID = GRIDS['1/16']
+
+/**
+ * Adds a played note the way timing assist hears it, for players who are still learning.
+ * The start lands on the grid and the length becomes a whole number of grid steps.
+ * A note that ends just short of the next note is stretched to meet it, so lines sound
+ * connected instead of choppy. A note that would still be ringing when the same pitch
+ * plays again is cut there, and the earlier note is cut where the new one starts.
+ * A repeat of the same pitch on the same step (a double hit) keeps only the louder one.
+ * `drums` skips the length rules: drum hits ignore duration on playback.
+ */
+export function placeNote(notes: LoopNote[], played: LoopNote, grid: number, loopBeats: number, drums = false): LoopNote[] {
+  const step = grid > 0 ? grid : ASSIST_GRID
+  const start = quantizeBeat(played.start, step, loopBeats)
+  const ahead = (from: number, to: number) => wrap(to - from, loopBeats)
+  const twin = notes.findIndex((n) => n.note === played.note && Math.abs(ahead(start, n.start)) < 1e-6)
+  if (twin >= 0) {
+    if (notes[twin].velocity >= played.velocity) return notes
+    notes = notes.filter((_, index) => index !== twin)
+  }
+  if (drums) return [...notes, { ...played, start, duration: played.duration }]
+
+  let duration = Math.min(loopBeats, Math.max(step, Math.round(played.duration / step) * step))
+  const later = notes.map((n) => ahead(start, n.start)).filter((gap) => gap > 1e-6)
+  const next = later.length ? Math.min(...later) : Infinity
+  if (next - duration > 1e-6 && next - duration <= step + 1e-6) duration = next
+  const samePitch = notes.filter((n) => n.note === played.note).map((n) => ahead(start, n.start)).filter((gap) => gap > 1e-6)
+  const nextSame = samePitch.length ? Math.min(...samePitch) : Infinity
+  if (nextSame < duration) duration = nextSame
+
+  // Notes usually arrive in playing order, so the earlier ones are fitted against this one too.
+  const onsets = notes.map((n) => n.start)
+  const fitted = notes.map((n) => {
+    const gap = ahead(n.start, start)
+    if (gap < 1e-6) return n
+    if (n.note === played.note && gap < n.duration) return { ...n, duration: gap }
+    const isNext = onsets.every((o) => { const d = ahead(n.start, o); return d < 1e-6 || d >= gap - 1e-6 })
+    return isNext && gap - n.duration > 1e-6 && gap - n.duration <= step + 1e-6 ? { ...n, duration: gap } : n
+  })
+  return [...fitted, { ...played, start, duration }]
+}
+
+/** Runs every note of a track through `placeNote` again, in time order: the assist applied after the fact. */
+export function tidyNotes(notes: LoopNote[], grid: number, loopBeats: number, drums = false): LoopNote[] {
+  return [...notes].sort((a, b) => a.start - b.start).reduce<LoopNote[]>((out, n) => placeNote(out, n, grid, loopBeats, drums), [])
+}
+
 /**
  * How far a dragged note really moves: the drag is free, but the note lands on
  * the grid. Returns the offset to apply to it and to everything moved with it.
