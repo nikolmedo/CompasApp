@@ -37,6 +37,8 @@ Compas removes the wall. There is one screen. The red button records. What you p
 
 One row for the pads and three layers for the keys, each with its own instrument. Count-in, metronome, tap tempo, quantize, undo and redo. The loop is saved when you close the app.
 
+**Easy mode** is for when you are still learning to play in time. Turn it on next to Quantize and every note you record lands on the grid (1/16 when Quantize is off), lasts a whole number of steps, stretches to meet the next note when it stopped just short, and is cut where the same note plays again. A double hit on one step keeps the louder one. With Easy mode on, *Snap what is recorded* tidies lengths too.
+
 Not sure where to begin? **Starter loops** fills all four layers with a beat, chords, a bass line and a melody in one of 17 styles, each with its own tempo, key and sounds. Mute a layer and play it yourself, or open edit mode and change it.
 
 ### A coach that reads what you play
