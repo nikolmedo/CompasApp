@@ -27,7 +27,8 @@ There is no linter or formatter configured. Match the surrounding style: no semi
 ## Architecture
 
 ```
-electron/main.cjs        Window, navigation lock, MIDI + SysEx permission
+electron/main.cjs        Window, navigation lock, MIDI + SysEx permission, release lookup for updates
+electron/preload.cjs     The renderer's only bridge to main: app version and the latest release
 src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   theory.ts              19 scales, chord building, snapping to scale
   arp.ts                 Arpeggiator: modes, divisions, swing, pattern steps
@@ -35,6 +36,7 @@ src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   mapping.ts             MIDI parsing, control mapping, MIDI learn, device SysEx reports
   display.ts             Messages that draw on the MPK's own screen
   coach.ts               Lesson scoring and the next-step suggestion rules
+  update.ts              Reads the latest GitHub release: version compare, installer per platform
   presets.ts             Starter loops by genre, described as drum grids, chord symbols and figures
   core.test.ts           Tests for everything above
 src/audio/
@@ -147,7 +149,7 @@ The same control message can arrive on more than one control port. `isEcho` in `
 
 ## Do not
 
-- Do not add network calls, telemetry or remote assets. The app is offline by design and the CSP enforces it.
+- Do not add network calls, telemetry or remote assets. The app is offline by design and the CSP enforces it. The one exception is the update check: `electron/main.cjs` fetches `RELEASES_API` from the main process, so the renderer CSP stays closed. Keep that URL in step with `src/core/update.ts`, and do not widen the preload bridge.
 - Do not send SysEx ids other than the ones listed above. Several ids in Akai's scripts change device settings or enter firmware update mode.
 - Do not add a dependency for something the platform already does (Web Audio, Web MIDI, Popover, CSS anchor positioning).
 - Do not commit `release/`, `dist/` or `node_modules/`.

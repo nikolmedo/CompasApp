@@ -6,6 +6,7 @@ import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepSt
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { notesInRange, notesInWindow, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, toMidiFile, type LoopNote, type Track } from './loop'
 import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
+import { checkRelease, compareVersions, installerFor, RELEASES_PAGE } from './update'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
@@ -529,5 +530,69 @@ describe('starter loops', () => {
     expect(comp.slice(0, 2)).toEqual([0, 1.67])
     const pop = buildPreset(PRESETS.find((preset) => preset.id === 'pop')!)
     expect(pop.drums.every((hit) => Number.isInteger(hit.start * 4))).toBe(true)
+  })
+})
+
+describe('update', () => {
+  // Shape of GET /repos/nikolmedo/CompasApp/releases/latest, trimmed to the fields the check reads.
+  const asset = (name: string) => ({ name, browser_download_url: `https://github.com/nikolmedo/CompasApp/releases/download/v0.2.0/${name}` })
+  const release = {
+    tag_name: 'v0.2.0',
+    html_url: 'https://github.com/nikolmedo/CompasApp/releases/tag/v0.2.0',
+    draft: false,
+    prerelease: false,
+    assets: [asset('Compas-Setup-0.2.0.exe'), asset('Compas-0.2.0-mac-arm64.dmg'), asset('Compas-0.2.0-mac-x64.dmg')],
+  }
+
+  it('compares versions numerically, with a pre-release before its release', () => {
+    expect(compareVersions('0.10.0', '0.9.1')).toBeGreaterThan(0)
+    expect(compareVersions('v1.2.0', '1.2.0')).toBe(0)
+    expect(compareVersions('1.2.0-rc.1', '1.2.0')).toBeLessThan(0)
+    expect(compareVersions('0.1.0', '0.2.0')).toBeLessThan(0)
+  })
+
+  it('picks the installer for the running platform and architecture', () => {
+    expect(installerFor(release.assets, 'win32', 'x64')).toBe(release.assets[0].browser_download_url)
+    expect(installerFor(release.assets, 'win32', 'arm64')).toBe(release.assets[0].browser_download_url)
+    expect(installerFor(release.assets, 'darwin', 'arm64')).toBe(release.assets[1].browser_download_url)
+    expect(installerFor(release.assets, 'darwin', 'x64')).toBe(release.assets[2].browser_download_url)
+    expect(installerFor(release.assets, 'linux', 'x64')).toBeUndefined()
+  })
+
+  it('reports a newer release with its page and installer', () => {
+    expect(checkRelease(release, '0.1.0', 'win32', 'x64')).toEqual({
+      kind: 'available',
+      version: '0.2.0',
+      pageUrl: release.html_url,
+      downloadUrl: release.assets[0].browser_download_url,
+    })
+  })
+
+  it('stays quiet when the app is current or ahead', () => {
+    expect(checkRelease(release, '0.2.0', 'win32', 'x64')).toEqual({ kind: 'current' })
+    expect(checkRelease(release, '0.3.0', 'darwin', 'arm64')).toEqual({ kind: 'current' })
+  })
+
+  it('waits until the installer for this platform is attached', () => {
+    // The release workflow uploads installers minutes after the release is published.
+    const bare = { ...release, assets: [asset('Compas-Setup-0.2.0.exe')] }
+    expect(checkRelease(bare, '0.1.0', 'darwin', 'arm64')).toEqual({ kind: 'current' })
+  })
+
+  it('ignores drafts, pre-releases and links outside the project', () => {
+    expect(checkRelease({ ...release, draft: true }, '0.1.0', 'win32', 'x64')).toEqual({ kind: 'current' })
+    expect(checkRelease({ ...release, prerelease: true }, '0.1.0', 'win32', 'x64')).toEqual({ kind: 'current' })
+    const foreign = { ...release, html_url: 'https://example.com/x', assets: [{ name: 'Compas-Setup-0.2.0.exe', browser_download_url: 'https://example.com/a.exe' }] }
+    expect(checkRelease(foreign, '0.1.0', 'win32', 'x64')).toEqual({ kind: 'current' })
+  })
+
+  it('falls back to the releases page when the release page link is missing', () => {
+    const result = checkRelease({ ...release, html_url: undefined }, '0.1.0', 'win32', 'x64')
+    expect(result).toMatchObject({ kind: 'available', pageUrl: RELEASES_PAGE })
+  })
+
+  it('rejects a response that is not a release', () => {
+    expect(checkRelease(null, '0.1.0', 'win32', 'x64')).toEqual({ kind: 'invalid' })
+    expect(checkRelease({ message: 'Not Found' }, '0.1.0', 'win32', 'x64')).toEqual({ kind: 'invalid' })
   })
 })
