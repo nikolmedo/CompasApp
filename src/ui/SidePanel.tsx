@@ -30,6 +30,7 @@ function Coach() {
   const tip = useStore((s) => s.tip)
   const lang = useStore((s) => s.lang)
   const done = useStore((s) => Object.keys(s.lessonsDone).length)
+  const allDone = useStore((s) => LESSONS.every((lesson) => s.lessonsDone[lesson.id]))
   const [title, body] = TIPS[tip.id][lang]
   return (
     <div className="coach">
@@ -42,11 +43,14 @@ function Coach() {
           </button>
         )}
       </article>
-      <button type="button" className="lesson-progress" onClick={() => set({ view: 'learn' })}>
-        <span>{t('lessonsTitle')}</span>
-        <span className="pips">{LESSONS.map((lesson, i) => <i key={lesson.id} className={i < done ? 'done' : ''} />)}</span>
-        <span className="mono">{done}/{LESSONS.length}</span>
-      </button>
+      {/* Once every lesson is done the shortcut has nothing left to offer; Learn still lists them. */}
+      {!allDone && (
+        <button type="button" className="lesson-progress" onClick={() => set({ view: 'learn' })}>
+          <span>{t('lessonsTitle')}</span>
+          <span className="pips">{LESSONS.map((lesson, i) => <i key={lesson.id} className={i < done ? 'done' : ''} />)}</span>
+          <span className="mono">{done}/{LESSONS.length}</span>
+        </button>
+      )}
       <p className="hint">{t('keyboardHint')}</p>
     </div>
   )
