@@ -1,9 +1,14 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
-import { PAD_COLORS, PAD_NAMES } from '../audio/sounds'
-import { KNOB_LABELS, SHIFT_PADS, useT } from '../i18n/strings'
+import { KNOB_LABELS, SHIFT_PADS, STRINGS, useT } from '../i18n/strings'
 import { CHORD_TYPES, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type ScaleId } from '../core/theory'
-import { audio, keyDown, keyUp, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal } from '../state/performer'
-import { KNOBS, set, useStore } from '../state/store'
+import { padNameOf } from '../audio/sounds'
+import { audio, grooveTrackName, keyDown, keyUp, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar } from '../state/performer'
+import { padPlayOf, stepBarOf } from '../state/padLook'
+import { armedTrack, drumTrack, grooveSynthIndex, KNOBS, knobValue, loopBeats, set, useStore } from '../state/store'
+import { useDeviceOwnsKey, useDeviceOwnsKeys } from './hardware'
+import { Info } from './Info'
+import { usePadColors, usePadNames } from './pads'
+import { CHORD_ROLE_COLORS, cssColor } from '../core/display'
 
 const LOW = 48
 const HIGH = 72
@@ -114,11 +119,18 @@ function Pads({ targetPads = [] }: { targetPads?: number[] }) {
   const shift = useStore((s) => s.shift)
   const active = useStore((s) => s.activePads)
   const lang = useStore((s) => s.lang)
-  const samples = useStore((s) => s.sampleNames)
+  const colors = usePadColors()
+  const names = usePadNames()
   const chordOn = useStore((s) => s.chordOn)
   const scaleOn = useStore((s) => s.scaleOn)
+  const play = useStore(padPlayOf)
+  // Lessons always use drum pads, and in Groove the pads are steps.
+  const fixedPads = useStore((s) => s.view === 'learn' || s.view === 'groove')
+  const t = useT()
   // While SHIFT is held the hardware lights the pad of each mode that is on.
   const flags: Record<number, boolean> = { 4: chordOn, 6: scaleOn }
+  const stepPads = play === 'steps' || play === 'groove'
+  const page = useStore((s) => s.groovePage)
 
   const shiftFunction = (slot: number) => {
     const state = useStore.getState()
@@ -138,36 +150,95 @@ function Pads({ targetPads = [] }: { targetPads?: number[] }) {
 
   // Same arrangement as the hardware: pads 5-8 on the top row, 1-4 below.
   return (
-    <div className={`pads${shift ? ' shifted' : ''}`}>
-      {[4, 5, 6, 7, 0, 1, 2, 3].map((slot) => {
-        const index = bank * 8 + slot
-        return (
-          <button
-            key={slot}
-            type="button"
-            className={`pad${active.includes(index) ? ' lit' : ''}${shift && flags[slot] ? ' on' : ''}${targetPads.includes(index) ? ' target' : ''}`}
-            data-pad={index}
-            style={{ '--pad': PAD_COLORS[slot] } as React.CSSProperties}
-            onPointerDown={(event) => {
-              event.preventDefault()
-              if (shift) return shiftFunction(slot)
-              event.currentTarget.setPointerCapture(event.pointerId)
-              padDown(index, velocityFromBox(event.currentTarget, event.clientY))
-            }}
-            onPointerUp={() => padUp(index)}
-            onPointerCancel={() => padUp(index)}
-          >
-            <b>{slot + 1}</b>
-            <span>{shift ? SHIFT_PADS[lang][slot] : (samples[index] ?? PAD_NAMES[index])}</span>
-          </button>
-        )
-      })}
+    <div className="pad-area">
+      {!fixedPads && (
+        <div className="segmented pad-play" role="group" aria-label={t('padModeLabel')}>
+          <button type="button" aria-pressed={play === 'drums'} onClick={() => set({ padPlay: 'drums' })}>{t('padModeDrums')}</button>
+          <button type="button" aria-pressed={play === 'chords'} title={t('padModeChordsHint')} onClick={() => set({ padPlay: 'chords' })}>{t('padModeChords')}</button>
+          <button type="button" aria-pressed={play === 'steps'} title={t('padModeStepsHint')} onClick={() => set({ padPlay: 'steps' })}>{t('padModeSteps')}</button>
+        </div>
+      )}
+      <div className={`pads${shift ? ' shifted' : ''}${stepPads ? ' steps' : ''}`}>
+        {[4, 5, 6, 7, 0, 1, 2, 3].map((slot) => {
+          const index = bank * 8 + slot
+          return (
+            <button
+              key={slot}
+              type="button"
+              className={`pad${active.includes(index) && !stepPads ? ' lit' : ''}${stepPads && names[index] ? ' step-on' : ''}${shift && flags[slot] ? ' on' : ''}${targetPads.includes(index) ? ' target' : ''}`}
+              data-pad={index}
+              style={{ '--pad': colors[index] } as React.CSSProperties}
+              onPointerDown={(event) => {
+                event.preventDefault()
+                if (shift) return shiftFunction(slot)
+                event.currentTarget.setPointerCapture(event.pointerId)
+                padDown(index, velocityFromBox(event.currentTarget, event.clientY))
+              }}
+              onPointerUp={() => padUp(index)}
+              onPointerCancel={() => padUp(index)}
+            >
+              <b>{slot + 1}</b>
+              <span>{shift ? SHIFT_PADS[lang][slot] : names[index]}</span>
+            </button>
+          )
+        })}
+      </div>
+      {play === 'steps' && <StepControls />}
+      {play === 'groove' && (
+        <div className="pad-legend">
+          {t('grooveSteps')} {page * 16 + 1}-{page * 16 + 16}
+          <Info text={t('groovePadsInfo')} label={t('grooveSteps')} />
+        </div>
+      )}
+      {play === 'chords' && (
+        <p className="pad-legend">
+          <i style={{ background: cssColor(CHORD_ROLE_COLORS.tonic) }} />{t('chordTonic')}
+          <i style={{ background: cssColor(CHORD_ROLE_COLORS.subdominant) }} />{t('chordSubdominant')}
+          <i style={{ background: cssColor(CHORD_ROLE_COLORS.dominant) }} />{t('chordDominant')}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Step edit: which drum sound the steps show, and which bar of the loop. */
+function StepControls() {
+  const t = useT()
+  const kit = useStore((s) => drumTrack(s).sound)
+  const samples = useStore((s) => s.sampleNames)
+  const stepPad = useStore((s) => s.stepPad)
+  const bar = useStore(stepBarOf)
+  const bars = useStore((s) => loopBeats(s) / 4)
+  const bank = useStore((s) => s.bank)
+  return (
+    <div className="step-controls">
+      <select aria-label={t('stepSound')} value={stepPad} onChange={(e) => set({ stepPad: Number(e.target.value) })}>
+        {Array.from({ length: 16 }, (_, pad) => <option key={pad} value={pad}>{padNameOf(kit, pad, samples)}</option>)}
+      </select>
+      <button type="button" aria-label={t('stepBarPrev')} onClick={() => stepToBar(-1)}>‹</button>
+      <span className="mono">{t('stepBar').replace('{bar}', String(bar + 1)).replace('{bars}', String(bars))}</span>
+      <button type="button" aria-label={t('stepBarNext')} onClick={() => stepToBar(1)}>›</button>
+      <small>{t(bank ? 'stepBankB' : 'stepBankA')}</small>
+    </div>
+  )
+}
+
+/** Which layer the knobs are turning, since each layer keeps its own. */
+function KnobsTarget() {
+  const t = useT()
+  const target = useStore((s) =>
+    s.view === 'groove' ? grooveTrackName(s, grooveSynthIndex(s)) : `${STRINGS[s.lang].layer} ${s.tracks.filter((track) => track.kind === 'keys').indexOf(armedTrack(s)) + 1}`,
+  )
+  return (
+    <div className="knobs-target">
+      {t('knobsFor')} <b>{target}</b>
+      <Info text={t('knobsInfo')} label={t('knobsFor')} />
     </div>
   )
 }
 
 function Knob({ index }: { index: number }) {
-  const value = useStore((s) => s.knobs[index])
+  const value = useStore((s) => knobValue(s, index))
   const lang = useStore((s) => s.lang)
   const drag = useRef<{ y: number; value: number } | null>(null)
   const label = KNOB_LABELS[KNOBS[index]][lang]
@@ -264,6 +335,8 @@ function Display() {
   const chordType = useStore((s) => s.chordType)
   const inversion = useStore((s) => s.inversion)
   const nonScale = useStore((s) => s.nonScale)
+  const locked = useDeviceOwnsKeys()
+  const keyLocked = useDeviceOwnsKey()
   return (
     <div className="display-block">
       <div className="lcd" aria-live="polite">
@@ -280,19 +353,19 @@ function Display() {
       <div className="selectors">
         <label>
           {t('keyLabel')}
-          <select value={key} onChange={(e) => set({ key: Number(e.target.value) })}>
+          <select disabled={keyLocked} value={key} onChange={(e) => set({ key: Number(e.target.value) })}>
             {NOTE_NAMES.map((name, i) => <option key={name} value={i}>{name}</option>)}
           </select>
         </label>
         <label>
           {t('scaleLabel')}
-          <select id="scale-select" value={scale} onChange={(e) => set({ scale: e.target.value as ScaleId })}>
+          <select id="scale-select" disabled={keyLocked} value={scale} onChange={(e) => set({ scale: e.target.value as ScaleId })}>
             {SCALE_IDS.map((id) => <option key={id}>{id}</option>)}
           </select>
         </label>
         <label>
           {t('chordLabel')}
-          <select id="chord-type" value={chordType} onChange={(e) => set({ chordType: e.target.value as ChordType })}>
+          <select id="chord-type" disabled={locked} value={chordType} onChange={(e) => set({ chordType: e.target.value as ChordType })}>
             {CHORD_TYPES.map((type) => <option key={type}>{type}</option>)}
           </select>
         </label>
@@ -300,19 +373,20 @@ function Display() {
           <>
             <label>
               {t('inversion')}
-              <select value={inversion} onChange={(e) => set({ inversion: Number(e.target.value) })}>
+              <select disabled={locked} value={inversion} onChange={(e) => set({ inversion: Number(e.target.value) })}>
                 {['None', '1st', '2nd', '3rd'].map((name, i) => <option key={name} value={i}>{name}</option>)}
               </select>
             </label>
             <label>
               {t('nonScale')}
-              <select value={nonScale} onChange={(e) => set({ nonScale: e.target.value as 'Trans' | 'Igno' })}>
+              <select disabled={locked} value={nonScale} onChange={(e) => set({ nonScale: e.target.value as 'Trans' | 'Igno' })}>
                 <option>Trans</option>
                 <option>Igno</option>
               </select>
             </label>
           </>
         )}
+        {locked && <Info label={t('whyDisabled')} text={t(keyLocked ? 'keySettingsOnDevice' : 'keySettingsChordPads')} />}
       </div>
     </div>
   )
@@ -366,7 +440,7 @@ function Buttons() {
           <button type="button" className="hw-button" onClick={() => setOctave(octave + 1)}>{t('octave')} +</button>
         </>
       )}
-      {connected && <p className="buttons-note">{t('buttonsReadOnly')}</p>}
+      {connected && <Info label={t('whyDisabled')} text={t('buttonsReadOnly')} />}
     </div>
   )
 }
@@ -387,6 +461,7 @@ export function Controller({ targetPitchClasses, targetPads }: ControllerProps =
         <Display />
         <Pads targetPads={targetPads} />
         <div className="knobs">
+          <KnobsTarget />
           {KNOBS.map((id, index) => <Knob key={id} index={index} />)}
         </div>
       </div>

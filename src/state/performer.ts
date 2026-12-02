@@ -1,20 +1,24 @@
 import { Engine, encodeWav } from '../audio/engine'
-import { INSTRUMENTS, instrumentById, kitById, KITS, PAD_NAMES } from '../audio/sounds'
+import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs } from '../audio/sounds'
+import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
-  ASSIST_GRID, GRIDS, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, tidyNotes, toMidiFile, validateSong, type LoopNote, type Track,
+  ASSIST_GRID, assistTake, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type TakeHit, type Track,
 } from '../core/loop'
 import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
-import { chordFor, chordName, noteLabel, romanNumeral, snapToScale, type ScaleId } from '../core/theory'
+import { chordFor, chordName, chordPad, noteLabel, romanNumeral, snapToScale, type ScaleId } from '../core/theory'
 import { DISPLAY } from '../core/display'
-import { KNOB_LABELS } from '../i18n/strings'
-import { answerScreenQuery, setDisplayOutput } from './deviceDisplay'
-import { armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, KNOBS, loopBeats, set, updateTrack, type PortInfo, type State } from './store'
+import { KNOB_LABELS, STRINGS } from '../i18n/strings'
+import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
+import { padPlayOf, stepBarOf } from './padLook'
+import {
+  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, set, updateTrack, withSound, type PortInfo, type State,
+} from './store'
 
 export type InputSource = 'ui' | 'midi'
 
@@ -58,17 +62,35 @@ export const cancelAudioGroup = (group: string) => engine?.cancelGroup(group)
 export const outputLatency = () => (ctx ? ctx.baseLatency + (ctx.outputLatency || 0) : 0)
 export const analyser = () => engine?.analyser
 
+const GROOVE_DRUMS = 'groove:drums'
+const grooveChannel = (track: GrooveTrack) => `groove:${track.id}`
+
 const isTrackMuted = (state: Pick<State, 'soloTrackId'>, track: Track) =>
   state.soloTrackId ? track.id !== state.soloTrackId : track.muted
 
 function applyMix(target: Engine, state: State) {
-  const [tone, resonance, attack, release, reverb, delay, keysVolume, padsVolume] = state.knobs
   for (const track of state.tracks) {
-    const isDrums = track.kind === 'drums'
-    const group = isDrums ? padsVolume : keysVolume
-    target.setVolume(track.id, isTrackMuted(state, track) ? 0 : track.volume * group * 1.25)
-    target.setSends(track.id, isDrums ? reverb * 0.35 : reverb * 0.9, isDrums ? 0 : delay * 0.7)
-    if (!isDrums) target.setShape(track.id, { tone, resonance, attack, release })
+    const muted = isTrackMuted(state, track)
+    if (track.kind === 'drums') {
+      // The pads take their reverb from the kit; only their volume has a knob.
+      target.setVolume(track.id, muted ? 0 : track.volume * state.knobs[PADS_VOLUME_KNOB] * 1.25)
+      target.setSends(track.id, kitById(track.sound).reverb * 0.35, 0)
+      continue
+    }
+    const [tone, resonance, attack, release, reverb, delay, volume] = layerKnobs(state, track)
+    target.setVolume(track.id, muted ? 0 : track.volume * volume * 1.25)
+    target.setSends(track.id, reverb * 0.9, delay * 0.7)
+    target.setShape(track.id, { tone, resonance, attack, release })
+  }
+  // The Groove view's tracks have channels of their own, so its knobs never touch the loop's layers.
+  target.setVolume(GROOVE_DRUMS, state.knobs[PADS_VOLUME_KNOB] * 1.1)
+  target.setSends(GROOVE_DRUMS, kitById(state.groove.kit).reverb * 0.35, 0)
+  for (const track of state.groove.tracks) {
+    if (track.kind !== 'synth') continue
+    const [tone, resonance, attack, release, reverb, delay, volume] = track.knobs ?? state.knobs
+    target.setVolume(grooveChannel(track), volume)
+    target.setSends(grooveChannel(track), reverb * 0.9, delay * 0.7)
+    target.setShape(grooveChannel(track), { tone, resonance, attack, release })
   }
   target.setTempo(state.bpm)
 }
@@ -102,11 +124,20 @@ export const dismissToast = () => {
 function flash(kind: 'pad' | 'key', id: number, time: number, seconds: number) {
   const delay = Math.max(0, (time - audioTime()) * 1000)
   setTimeout(() => {
+    if (kind === 'pad') flashPadLight(id)
     for (const element of document.querySelectorAll(`[data-${kind}="${id}"]`)) {
       element.classList.add('lit')
       setTimeout(() => element.classList.remove('lit'), Math.max(70, seconds * 1000))
     }
   }, delay)
+}
+
+/** In step edit the pads are steps, so a white light walks over the step being played, while the loop is in the shown bar. */
+function runStepPlayhead(bar: number, from: number, until: number, length: number) {
+  for (let sixteenth = Math.ceil(Math.max(0, from) * 4 - 1e-9); sixteenth < until * 4; sixteenth++) {
+    const step = sixteenth - Math.floor(sixteenth / (length * 4)) * length * 4 - bar * STEPS_PER_BAR
+    if (step >= 0 && step < STEPS_PER_BAR) flash('pad', step, timeAt(sixteenth / 4), 0.09)
+  }
 }
 
 // ---------- transport ----------
@@ -145,6 +176,15 @@ export const togglePlay = () => (get().playing ? stop() : play())
 /** The red button: from stopped it counts one bar in, while playing it punches in or out. */
 export function toggleRecord() {
   const state = get()
+  if (state.view === 'groove') {
+    // Groove records into its pattern, which keeps its length: no first take, no count-in when already playing.
+    if (state.recording) return set({ recording: false })
+    pushUndo()
+    set({ recording: true })
+    if (!state.playing) play(true)
+    signal('record')
+    return
+  }
   if (state.recording) {
     finishTake()
     set({ recording: false })
@@ -152,8 +192,16 @@ export function toggleRecord() {
   }
   pushUndo()
   takeOffsets = []
-  set({ recording: true })
-  if (!state.playing) play(true)
+  takes.clear()
+  if (state.tracks.every((track) => track.notes.length === 0)) {
+    // The first take sets the loop length, so it starts from bar 1 with a count-in.
+    barsBeforeTake = state.bars
+    set({ recording: true, openTake: true, bars: firstTakeBars(0, []) })
+    play(true)
+  } else {
+    set({ recording: true })
+    if (!state.playing) play(true)
+  }
   signal('record')
 }
 
@@ -185,6 +233,8 @@ export function tapTempo() {
 
 export function setBars(bars: number) {
   const state = get()
+  // During the first take the length is whatever gets played.
+  if (state.openTake) return
   pushUndo()
   set({
     bars,
@@ -203,6 +253,9 @@ interface Snapshot {
   notes: Record<string, LoopNote[]>
   sounds: Record<string, string>
   muted: Record<string, boolean>
+  /** Each layer's knobs: a sound change sets them, so undoing it puts them back. */
+  knobs: Record<string, number[] | undefined>
+  groove: Groove
 }
 const undoStack: Snapshot[] = []
 const redoStack: Snapshot[] = []
@@ -216,6 +269,8 @@ const snapshot = (): Snapshot => {
     notes: Object.fromEntries(state.tracks.map((track) => [track.id, track.notes])),
     sounds: Object.fromEntries(state.tracks.map((track) => [track.id, track.sound])),
     muted: Object.fromEntries(state.tracks.map((track) => [track.id, track.muted])),
+    knobs: Object.fromEntries(state.tracks.map((track) => [track.id, track.knobs])),
+    groove: state.groove,
   }
 }
 function restore(snap: Snapshot) {
@@ -228,7 +283,9 @@ function restore(snap: Snapshot) {
       notes: snap.notes[track.id] ?? track.notes,
       sound: snap.sounds[track.id] ?? track.sound,
       muted: snap.muted[track.id] ?? track.muted,
+      knobs: track.id in snap.knobs ? snap.knobs[track.id] : track.knobs,
     })),
+    groove: snap.groove,
   }))
   if (snap.bpm !== get().bpm) setBpm(snap.bpm)
   refreshMix()
@@ -287,6 +344,26 @@ export function deleteNotes(trackId: string, indices: ReadonlySet<number>) {
   updateTrack(trackId, { notes: removeNotes(track.notes, indices) })
 }
 
+/** Edit mode: copies the selected notes right after themselves. Returns the copies' indices, to select them. */
+export function duplicateSelection(trackId: string, indices: ReadonlySet<number>): Set<number> {
+  const state = get()
+  const track = state.tracks.find((t) => t.id === trackId)
+  if (!track || indices.size === 0) return new Set()
+  pushUndo()
+  const { notes, added } = duplicateNotes(track.notes, indices, loopBeats(state))
+  updateTrack(trackId, { notes })
+  return new Set(added)
+}
+
+/** Edit mode: makes the selected notes longer (factor above 1) or shorter, from the first of them. */
+export function stretchSelection(trackId: string, indices: ReadonlySet<number>, factor: number) {
+  const state = get()
+  const track = state.tracks.find((t) => t.id === trackId)
+  if (!track || indices.size === 0) return
+  pushUndo()
+  updateTrack(trackId, { notes: stretchNotes(track.notes, indices, factor, loopBeats(state)) })
+}
+
 /** Plays one loop note on its own, so a note can be identified by ear while editing. */
 export function previewNote(track: Track, note: LoopNote) {
   const engine = audio()
@@ -315,7 +392,7 @@ export function loadPreset(id: string) {
     presetId: spec.id,
     tracks: [
       { ...drums, sound: spec.kit, muted: false, notes: built.drums },
-      ...layers.map((track, i) => ({ ...track, sound: spec.sounds[i], muted: false, notes: parts[i] ?? [] })),
+      ...layers.map((track, i) => ({ ...withSound(track, spec.sounds[i], get().knobs), muted: false, notes: parts[i] ?? [] })),
     ],
     lcd: { big: spec.name, sub: `${spec.bpm} BPM` },
   })
@@ -366,6 +443,16 @@ interface Pending {
 }
 const pending = new Map<number, Pending>()
 let takeOffsets: number[] = []
+/**
+ * Easy mode's record of the take per track: the notes before it, every hit as played,
+ * and the notes it last wrote. If anything else changed the track since, the pass is skipped.
+ */
+interface Take {
+  base: LoopNote[]
+  hits: TakeHit[]
+  last: LoopNote[]
+}
+const takes = new Map<string, Take>()
 
 function recordable(time: number): number | null {
   const state = get()
@@ -385,17 +472,63 @@ function addNote(trackId: string, rawBeat: number, duration: number, note: numbe
   if (!track) return
   const played: LoopNote = { start: quantizeBeat(rawBeat, grid, length), duration: Math.min(duration, length), note, velocity }
   const notes = state.timingAssist
-    ? placeNote(track.notes, { ...played, start: rawBeat }, grid, length, track.kind === 'drums')
+    ? placeNote(track.notes, { ...played, start: magneticBeat(rawBeat, grid) }, grid, length, track.kind === 'drums')
     : [...track.notes, played]
   const added = notes[notes.length - 1]
   if (added !== track.notes[track.notes.length - 1]) skipUntil.set(added, rawBeat + Math.max(grid, 0.25) + 0.05)
+  if (state.timingAssist) {
+    const take = takes.get(trackId) ?? { base: track.notes, hits: [], last: track.notes }
+    take.hits.push({ start: rawBeat, duration: played.duration, note, velocity })
+    take.last = notes
+    takes.set(trackId, take)
+  } else {
+    takes.delete(trackId)
+  }
   updateTrack(trackId, { notes })
+}
+
+/** With easy mode on, the finished take is fixed as a whole: drift, beat and bar pattern. */
+function assistFinishedTake() {
+  const state = get()
+  if (state.timingAssist) {
+    const length = loopBeats(state)
+    const grid = GRIDS[state.quantize] || ASSIST_GRID
+    for (const [trackId, take] of takes) {
+      const track = state.tracks.find((t) => t.id === trackId)
+      if (!track || track.notes !== take.last) continue
+      updateTrack(trackId, { notes: assistTake(take.base, take.hits, grid, length, track.kind === 'drums') })
+    }
+  }
+  takes.clear()
+}
+
+let barsBeforeTake = 2
+
+/** Ends the first take: the bars it reached become the loop, or nothing changes if it is empty. */
+function closeOpenTake(stopBeat: number) {
+  const starts = get().tracks.flatMap((track) => track.notes.map((n) => n.start))
+  set({ openTake: false, bars: starts.length ? firstTakeBars(stopBeat, starts) : barsBeforeTake })
+}
+
+/** Fits every note into the loop length, for notes recorded while the first take did not wrap. */
+function wrapToLoop() {
+  const length = loopBeats(get())
+  set((state) => ({
+    tracks: state.tracks.map((track) =>
+      track.notes.every((n) => n.start < length && n.duration <= length)
+        ? track
+        : { ...track, notes: track.notes.map((n) => ({ ...n, start: quantizeBeat(n.start, 0, length), duration: Math.min(n.duration, length) })) }),
+  }))
 }
 
 function finishTake() {
   const beat = beatAt(audioTime())
   for (const [note, held] of pending) addNote(held.trackId, held.rawBeat, Math.max(0.1, beat - held.rawBeat), note, held.velocity)
   pending.clear()
+  const wasOpen = get().openTake
+  if (wasOpen) closeOpenTake(beat)
+  assistFinishedTake()
+  if (wasOpen) wrapToLoop()
   if (takeOffsets.length >= 4) {
     set({ lastTakeOffsetMs: takeOffsets.reduce((sum, o) => sum + o, 0) / takeOffsets.length })
   }
@@ -404,7 +537,10 @@ function finishTake() {
 
 // ---------- scheduler ----------
 
-const LOOKAHEAD = 0.12
+// Rides out most render or garbage-collection stalls; longer would make Stop and tempo changes lag.
+const LOOKAHEAD = 0.2
+/** How late a drum hit may still be played: a few tens of ms still feels on the beat. */
+const DRUM_GRACE = 0.06
 interface StepRun {
   origin: number
   index: number
@@ -435,29 +571,82 @@ function tick() {
     const until = beatAt(horizon)
     for (let beat = Math.ceil(from - 1e-9); beat < until; beat++) {
       if (state.metronome || beat < 0) engine.click(timeAt(beat), ((beat % 4) + 4) % 4 === 0)
+      blinkBeat(Math.max(0, (timeAt(beat) - audioTime()) * 1000))
     }
     if (state.countingIn && beatAt(now) >= 0) set({ countingIn: false })
-    const length = loopBeats(state)
-    for (const track of state.tracks) {
-      if (isTrackMuted(state, track)) continue
-      for (const note of notesInWindow(track.notes, Math.max(0, from), until, length)) {
-        if ((skipUntil.get(note.source) ?? -Infinity) > note.at) continue
-        const time = timeAt(note.at)
-        if (track.kind === 'drums') {
-          engine.drum(track.id, track.sound, note.note, note.velocity, time)
-          flash('pad', note.note, time, 0.09)
-        } else {
-          engine.playNote(track.id, track.sound, note.note, note.velocity, time, note.duration * secondsPerBeat())
-          if (track.id === state.armed) flash('key', note.note, time, note.duration * secondsPerBeat())
-        }
-      }
-    }
+    if (state.view === 'groove') scheduleGroove(state, from, until, now)
+    else scheduleLoop(state, from, until, now)
     transport.scheduledBeat = until
   }
 
   runArp(state, horizon)
   runRepeat(state, horizon)
   runClock(state, now, horizon)
+}
+
+/** Plays the loop's notes in [from, until) beats. */
+function scheduleLoop(state: State, from: number, until: number, now: number) {
+  if (state.openTake) growOpenTake(state, beatAt(now))
+  const length = loopBeats(state)
+  const stepEdit = padPlayOf(state) === 'steps'
+  if (stepEdit) runStepPlayhead(stepBarOf(state), from, until, length)
+  for (const track of state.tracks) {
+    if (isTrackMuted(state, track)) continue
+    for (const note of notesInWindow(track.notes, Math.max(0, from), until, length)) {
+      if ((skipUntil.get(note.source) ?? -Infinity) > note.at) continue
+      if (track.kind === 'drums') {
+        // A hit can only be a little late before it lands off the beat; past that it is dropped.
+        const hit = catchUp(timeAt(note.at), DRUM_GRACE, now)
+        if (!hit) continue
+        engine!.drum(track.id, track.sound, note.note, note.velocity, hit.time)
+        if (!stepEdit) flash('pad', note.note, hit.time, 0.09)
+      } else {
+        const left = catchUp(timeAt(note.at), note.duration * secondsPerBeat(), now)
+        if (!left) continue
+        engine!.playNote(track.id, track.sound, note.note, note.velocity, left.time, left.seconds)
+        if (track.id === state.armed) flash('key', note.note, left.time, left.seconds)
+      }
+    }
+  }
+}
+
+/** Plays the Groove pattern's sixteenths in [from, until) beats, and walks a light over the steps the pads show. */
+function scheduleGroove(state: State, from: number, until: number, now: number) {
+  const groove = state.groove
+  const stepSeconds = secondsPerBeat() / 4
+  const first = Math.ceil(Math.max(0, from) * 4 - 1e-9)
+  const last = until * 4
+  for (let step = first; step < last; step++) {
+    const index = step % groove.length
+    if (Math.floor(index / PAGE_STEPS) === state.groovePage) flash('pad', index % PAGE_STEPS, timeAt(step / 4), 0.09)
+  }
+  for (const event of grooveEvents(groove, first, last)) {
+    // A note just recorded live is already sounding.
+    if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
+    const time = timeAt(event.step / 4)
+    if (event.track.kind === 'drums') {
+      const hit = catchUp(time, DRUM_GRACE, now)
+      if (hit) engine!.drum(GROOVE_DRUMS, groove.kit, event.notes[0], event.velocity, hit.time)
+      continue
+    }
+    const left = catchUp(time, event.gate * stepSeconds * 0.9, now)
+    if (!left) continue
+    const shown = event.track === groove.tracks[state.grooveTrack]
+    for (const note of event.notes) {
+      engine!.playNote(grooveChannel(event.track), event.track.sound, note, event.velocity, left.time, left.seconds)
+      if (shown) flash('key', note, left.time, left.seconds)
+    }
+  }
+}
+
+/** The timeline grows with the first take, a bar at a time, and the take ends at the longest loop. */
+function growOpenTake(state: State, beat: number) {
+  if (beat >= MAX_BARS * 4) {
+    toggleRecord()
+    return
+  }
+  const bars = Math.max(firstTakeBars(0, []), Math.floor(beat / 4) + 1)
+  if (bars !== state.bars) set({ bars })
 }
 
 function runArp(state: State, horizon: number) {
@@ -511,9 +700,21 @@ function runRepeat(state: State, horizon: number) {
 let outputs: MIDIOutput[] = []
 const midiTimestamp = (time: number) => performance.now() + (time - audioTime()) * 1000
 
+/** A port that went away while the app was sending is dropped, so the scheduler never stops on it. */
+function sendTo(data: number[], timestamp?: number) {
+  outputs = outputs.filter((output) => {
+    try {
+      output.send(data, timestamp)
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+
 function sendRealtime(status: number) {
   if (!get().clockOut) return
-  for (const output of outputs) output.send([status])
+  sendTo([status])
 }
 
 /** 24 pulses per beat so the MPK's arpeggiator and Note Repeat (Clock: Ext) follow the app's tempo. */
@@ -522,7 +723,7 @@ function runClock(state: State, now: number, horizon: number) {
   const pulse = secondsPerBeat() / 24
   if (transport.clockNext < now) transport.clockNext = now
   while (transport.clockNext < horizon) {
-    for (const output of outputs) output.send([0xf8], midiTimestamp(transport.clockNext))
+    sendTo([0xf8], midiTimestamp(transport.clockNext))
     transport.clockNext += pulse
   }
 }
@@ -582,12 +783,18 @@ export function keyDown(raw: number, velocity: number, source: InputSource, shif
       ? chordFor(note, { type: state.chordType, key: state.key, scale: state.scale, inversion: shifted ? state.inversion || 1 : 0 })
       : [note]
   }
-  notes = notes.filter((n) => n >= 0 && n <= 127)
+  if (state.view === 'groove') return grooveKeyDown(id, notes, velocity)
+  hold(id, note, notes, velocity, processed, armedTrack(state))
+}
+
+/** Sounds and records the notes one key (or chord pad) plays, through the arpeggiator when it is on. */
+function hold(id: string, note: number, played: number[], velocity: number, processed: boolean, track: Track) {
+  const state = get()
+  const notes = played.filter((n) => n >= 0 && n <= 127)
   if (notes.length === 0) return
   remember(recentKeys, note, velocity)
   showOnDisplay(notes, state)
 
-  const track = armedTrack(state)
   const frozen = state.freeze && state.latch && arpHeld.length > 0 && arpKeysDown === 0
   if (processed && state.arpOn && !frozen) {
     if (state.latch && arpKeysDown === 0) arpHeld = []
@@ -605,10 +812,15 @@ export function keyDown(raw: number, velocity: number, source: InputSource, shif
 const arpNotesByKey = new Map<string, number[]>()
 
 export function keyUp(raw: number, source: InputSource) {
-  const id = `${source}:${raw}`
+  release(`${source}:${raw}`)
+}
+
+function release(id: string) {
   const entry = heldKeys.get(id)
   if (!entry) return
   heldKeys.delete(id)
+  stepEntry.delete(id)
+  finishGrooveNote(id)
   for (const note of entry.notes) endNote(entry.trackId, note)
   const arpNotes = arpNotesByKey.get(id)
   if (arpNotes) {
@@ -659,24 +871,80 @@ function soundPad(index: number, velocity: number, time = audioTime()) {
 export function padDown(index: number, velocity: number) {
   const state = get()
   const level = state.fullLevel ? 1 : velocity
+  const play = padPlayOf(state)
+  if (play === 'groove') return groovePadDown(index, level)
+  if (play === 'chords') return chordPadDown(index, level)
+  if (play === 'steps') return stepPadDown(index)
   remember(recentPads, index, level)
   if (state.noteRepeat) heldPads.set(index, level)
   else soundPad(index, level)
-  set((s) => ({ activePads: [...s.activePads.filter((p) => p !== index), index], lcd: { big: PAD_NAMES[index], sub: `Pad ${(index % 8) + 1} · Bank ${index < 8 ? 'A' : 'B'}` } }))
+  // The sound step edit opens on is the last drum pad played.
+  set((s) => ({ stepPad: index, activePads: [...s.activePads.filter((p) => p !== index), index], lcd: { big: padNameOf(drumTrack(s).sound, index, s.sampleNames), sub: `Pad ${(index % 8) + 1} · Bank ${index < 8 ? 'A' : 'B'}` } }))
   emit({ type: 'pad', index, velocity: level })
 }
 
+/** In chord pad mode a pad plays a chord of the key on the armed keys layer, like a key held with Chord on. */
+function chordPadDown(index: number, velocity: number) {
+  const state = get()
+  const id = `pad:${index}`
+  if (heldKeys.has(id)) release(id)
+  const armed = armedTrack(state)
+  const track = armed.kind === 'drums' ? state.tracks[1] : armed
+  const chord = chordPad(index, state.key, state.scale)
+  flash('pad', index, audioTime(), 0.09)
+  hold(id, chord.notes[0], chord.notes, velocity, true, track)
+  set((s) => ({ activePads: [...s.activePads.filter((p) => p !== index), index] }))
+}
+
+/** In step edit a pad is one sixteenth of the shown bar: pressing it adds or removes a hit of the edited sound. */
+function stepPadDown(step: number) {
+  const state = get()
+  const track = drumTrack(state)
+  const bar = stepBarOf(state)
+  const beats = loopBeats(state)
+  pushUndo()
+  const notes = toggleDrumStep(track.notes, state.stepPad, bar, step, beats)
+  updateTrack(track.id, { notes })
+  const on = drumSteps(notes, state.stepPad, bar, beats)[step]
+  if (on) audio().drum(track.id, track.sound, state.stepPad, 0.8, audioTime())
+  const name = padNameOf(track.sound, state.stepPad, state.sampleNames)
+  set((s) => ({ activePads: [...s.activePads.filter((p) => p !== step), step], lcd: { big: on ? name : '—', sub: `Step ${step + 1} · Bar ${bar + 1}` } }))
+}
+
+/** Moves step edit to another bar of the loop, wrapping at either end. */
+export function stepToBar(delta: number) {
+  const state = get()
+  const bars = loopBeats(state) / 4
+  set({ stepBar: (((stepBarOf(state) + delta) % bars) + bars) % bars })
+}
+
 export function padUp(index: number) {
+  if (padPlayOf(get()) === 'groove') groovePadUp(index)
+  release(`pad:${index}`)
   heldPads.delete(index)
   set((s) => ({ activePads: s.activePads.filter((p) => p !== index), padPressure: heldPads.size ? s.padPressure : 0 }))
 }
 
+/** Turns a knob. Every knob but the pad volume acts on the armed layer only. */
 export function setKnob(index: number, value: number) {
   const clamped = Math.min(1, Math.max(0, value))
-  set((state) => ({
-    knobs: state.knobs.map((v, i) => (i === index ? clamped : v)),
-    lcd: { big: `${Math.round(clamped * 100)}%`, sub: KNOB_LABELS[KNOBS[index]][state.lang] },
-  }))
+  const state = get()
+  const label = KNOB_LABELS[KNOBS[index]][state.lang]
+  if (index !== PADS_VOLUME_KNOB && state.view === 'groove') {
+    const synth = grooveSynthIndex(state)
+    const track = state.groove.tracks[synth]
+    if (track) {
+      const knobs = (track.knobs ?? state.knobs.slice(0, PADS_VOLUME_KNOB)).map((v, i) => (i === index ? clamped : v))
+      set({ groove: patchTrack(state.groove, synth, { knobs }), lcd: { big: `${Math.round(clamped * 100)}%`, sub: `${grooveTrackName(state, synth)} · ${label}` } })
+    }
+  } else if (index === PADS_VOLUME_KNOB) {
+    set({ knobs: state.knobs.map((v, i) => (i === index ? clamped : v)), lcd: { big: `${Math.round(clamped * 100)}%`, sub: label } })
+  } else {
+    const track = armedTrack(state)
+    const layer = state.tracks.filter((t) => t.kind === 'keys').indexOf(track) + 1
+    updateTrack(track.id, { knobs: layerKnobs(state, track).map((v, i) => (i === index ? clamped : v)) })
+    set({ lcd: { big: `${Math.round(clamped * 100)}%`, sub: `${STRINGS[state.lang].layer} ${layer} · ${label}` } })
+  }
   refreshMix()
   signal('knob')
 }
@@ -690,9 +958,210 @@ export function setOctave(octave: number) {
   signal('octave')
 }
 
+/** Switches a track's sound; a layer's knobs move to that sound's recommended settings. */
 export function selectSound(trackId: string, sound: string) {
-  updateTrack(trackId, { sound })
+  set((state) => ({ tracks: state.tracks.map((track) => (track.id === trackId ? withSound(track, sound, state.knobs) : track)) }))
+  refreshMix()
   signal('sound')
+}
+
+// ---------- Groove view ----------
+
+/** The last notes put on a synth step: a synth pad released without new notes repeats them. */
+let lastGrooveNotes: number[] = []
+/** Keys held while writing into the picked step: together they make one chord, one undo step. */
+const stepEntry = new Set<string>()
+let stepEntryNotes: number[] = []
+/** Keys recorded live, so their release sets the step's length. */
+const grooveLive = new Map<string, { index: number; step: number; beat: number }>()
+/** `trackId:absoluteStep` of notes recorded live ahead of their step, which already sounded. */
+const grooveSkip = new Set<string>()
+/** A synth step held on a pad, and whether keys wrote into it while held. */
+let padHold: { step: number; entered: boolean } | null = null
+
+export function grooveTrackName(state: State, index: number): string {
+  const track = state.groove.tracks[index]
+  if (!track) return ''
+  if (track.kind === 'drums') return padNameOf(state.groove.kit, track.pad, {})
+  return `${STRINGS[state.lang].grooveSynth} ${state.groove.tracks.filter((t) => t.kind === 'synth').indexOf(track) + 1}`
+}
+
+function previewGrooveStep(track: GrooveTrack, notes: number[], velocity = 0.8) {
+  const engine = audio()
+  if (track.kind === 'drums') engine.drum(GROOVE_DRUMS, get().groove.kit, track.pad, velocity, audioTime())
+  else for (const note of notes) engine.playNote(grooveChannel(track), track.sound, note, velocity, audioTime(), 0.3)
+}
+
+function editGroove(groove: Groove) {
+  pushUndo()
+  set({ groove })
+}
+
+/** Keys in Groove: they play the synth track, fill the picked step, or record onto the nearest step. */
+function grooveKeyDown(id: string, played: number[], velocity: number) {
+  const state = get()
+  const index = grooveSynthIndex(state)
+  const track = state.groove.tracks[index]
+  const notes = played.filter((n) => n >= 0 && n <= 127)
+  if (!track || notes.length === 0) return
+  const channel = grooveChannel(track)
+  for (const note of notes) audio().noteOn(channel, track.sound, note, velocity)
+  heldKeys.set(id, { trackId: channel, notes })
+  set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => !notes.includes(n)), ...notes] }))
+  showOnDisplay(notes, state)
+
+  const step = state.grooveStep
+  if (step !== null && state.groove.tracks[state.grooveTrack]?.kind === 'synth') {
+    if (stepEntry.size === 0) {
+      pushUndo()
+      stepEntryNotes = []
+    }
+    stepEntry.add(id)
+    stepEntryNotes = [...stepEntryNotes, ...notes]
+    lastGrooveNotes = stepEntryNotes
+    if (padHold) padHold.entered = true
+    set({ groove: setStepNotes(state.groove, state.grooveTrack, step, stepEntryNotes, velocity) })
+    return
+  }
+  const chord = grooveLive.size > 0
+  lastGrooveNotes = chord ? [...lastGrooveNotes, ...notes] : notes
+  if (!state.recording || !state.playing || state.countingIn) return
+  const beat = beatAt(audioTime())
+  const absolute = Math.round(beat * 4)
+  const at = absolute % state.groove.length
+  // Keys pressed together land as one chord on the same step.
+  const existing = chord ? track.steps[at]?.notes ?? [] : []
+  set({ groove: setStepNotes(state.groove, index, at, [...existing, ...notes], velocity) })
+  grooveLive.set(id, { index, step: at, beat })
+  grooveSkip.add(`${track.id}:${absolute}`)
+}
+
+/** A key recorded live sets its step's length when it is let go. */
+function finishGrooveNote(id: string) {
+  const live = grooveLive.get(id)
+  if (!live) return
+  grooveLive.delete(id)
+  const groove = get().groove
+  const cell = groove.tracks[live.index]?.steps[live.step]
+  if (!cell) return
+  const gate = Math.min(GROOVE_STEPS, Math.max(1, Math.round((beatAt(audioTime()) - live.beat) * 4)))
+  set({ groove: setStepNotes(groove, live.index, live.step, cell.notes, cell.velocity, gate) })
+}
+
+/** A pad in Groove is a step of the picked track on the shown page. */
+function groovePadDown(pad: number, velocity: number) {
+  const state = get()
+  const index = state.grooveTrack
+  const track = state.groove.tracks[index]
+  const step = state.groovePage * PAGE_STEPS + pad
+  if (!track || step >= state.groove.length) return
+  set((s) => ({ activePads: [...s.activePads.filter((p) => p !== pad), pad] }))
+  if (track.kind === 'drums') return grooveCell(index, step, velocity)
+  padHold = { step, entered: false }
+  const cell = track.steps[step]
+  if (cell) previewGrooveStep(track, cell.notes, cell.velocity)
+  set({ grooveStep: step, lcd: { big: `Step ${step + 1}`, sub: cell ? cell.notes.map(noteLabel).join(' ') : grooveTrackName(state, index) } })
+}
+
+function groovePadUp(pad: number) {
+  const state = get()
+  const hold = padHold
+  if (!hold || hold.step !== state.groovePage * PAGE_STEPS + pad) return
+  padHold = null
+  if (!hold.entered) {
+    // A tap with no keys: clears a filled step, or fills an empty one with the last notes.
+    const track = state.groove.tracks[state.grooveTrack]
+    const filled = Boolean(track?.steps[hold.step])
+    const notes = filled ? [] : lastGrooveNotes.length ? lastGrooveNotes : [60 + state.key]
+    editGroove(setStepNotes(state.groove, state.grooveTrack, hold.step, notes))
+    if (track && !filled) previewGrooveStep(track, notes)
+  }
+  set({ grooveStep: null })
+}
+
+/**
+ * A click on a step of the grid. A drum step turns its hit on or off; a synth step is
+ * picked (or unpicked) for the keys to fill.
+ */
+export function grooveCell(index: number, step: number, velocity = 0.8) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (!track || step >= state.groove.length) return
+  if (track.kind === 'drums') {
+    const groove = toggleHit(state.groove, index, step, velocity)
+    const on = Boolean(groove.tracks[index].steps[step])
+    editGroove(groove)
+    if (on) previewGrooveStep(track, [], velocity)
+    set({ grooveTrack: index, grooveStep: null, lcd: { big: on ? grooveTrackName(state, index) : '—', sub: `Step ${step + 1}` } })
+    return
+  }
+  const picked = state.grooveTrack === index && state.grooveStep === step
+  const cell = track.steps[step]
+  if (!picked && cell) previewGrooveStep(track, cell.notes, cell.velocity)
+  set({ grooveTrack: index, grooveStep: picked ? null : step, groovePage: Math.floor(step / PAGE_STEPS) })
+}
+
+export function clearGrooveStep() {
+  const state = get()
+  if (state.grooveStep === null || !state.groove.tracks[state.grooveTrack]?.steps[state.grooveStep]) return
+  editGroove(clearStep(state.groove, state.grooveTrack, state.grooveStep))
+}
+
+export function clearGrooveTrack(index: number) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (!track || track.steps.every((step) => step === null)) return
+  editGroove(patchTrack(state.groove, index, { steps: track.steps.map(() => null) }))
+}
+
+export function selectGrooveTrack(index: number) {
+  const state = get()
+  if (!state.groove.tracks[index]) return
+  set({ grooveTrack: index, grooveStep: null, lcd: { big: grooveTrackName(state, index), sub: 'Groove' } })
+}
+
+export function setGrooveLength(length: GrooveLength) {
+  const state = get()
+  if (state.groove.length === length) return
+  editGroove({ ...state.groove, length })
+  set({ groovePage: Math.min(state.groovePage, length / PAGE_STEPS - 1) })
+}
+
+export function setGroovePage(delta: number) {
+  const state = get()
+  const pages = state.groove.length / PAGE_STEPS
+  set({ groovePage: (((state.groovePage + delta) % pages) + pages) % pages, grooveStep: null })
+}
+
+export function setGrooveKit(kit: string) {
+  const state = get()
+  if (state.groove.kit === kit) return
+  editGroove({ ...state.groove, kit })
+  refreshMix()
+}
+
+export function setGrooveDrumPad(index: number, pad: number) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (!track || track.kind !== 'drums') return
+  editGroove(patchTrack(state.groove, index, { pad }))
+  previewGrooveStep({ ...track, pad }, [])
+}
+
+/** A synth track's new sound brings its recommended knobs, like a loop layer's. */
+export function selectGrooveSound(index: number, sound: string) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (!track || track.kind !== 'synth') return
+  const volume = (track.knobs ?? state.knobs)[KNOBS.indexOf('keysVolume')]
+  editGroove(patchTrack(state.groove, index, { sound, knobs: [...recommendedKnobs(sound), volume] }))
+  refreshMix()
+}
+
+export function toggleGrooveMute(index: number) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (track) set({ groove: patchTrack(state.groove, index, { muted: !track.muted }) })
 }
 
 // ---------- actions shared by on-screen buttons, shortcuts and learned hardware buttons ----------
@@ -737,6 +1206,7 @@ function refreshTip() {
     lastTakeOffsetMs: state.lastTakeOffsetMs,
     deviceConnected: state.inputs.length > 0,
     lessonsDone: Object.keys(state.lessonsDone).length,
+    lessonsEnabled: state.showLessons,
   })
   if (tip.id !== state.tip.id || tip.action !== state.tip.action) set({ tip })
 }
@@ -753,28 +1223,79 @@ export async function connectMidi() {
   } catch {
     return set({ midiStatus: 'denied' })
   }
-  midiAccess.onstatechange = attachPorts
+  midiAccess.onstatechange = scheduleAttach
   attachPorts()
   set({ midiStatus: 'ready' })
+}
+
+/** Releases every MIDI port so another program can use the MPK; Connect takes them back. */
+export async function disconnectMidi() {
+  const access = midiAccess
+  if (!access) return
+  clearTimeout(attachTimer)
+  releaseDevice()
+  handBackDevice()
+  access.onstatechange = null
+  midiAccess = undefined
+  outputs = []
+  connectedInputs = new Set()
+  const ports: MIDIPort[] = [...access.inputs.values(), ...access.outputs.values()]
+  for (const port of ports) if (port.type === 'input') (port as MIDIInput).onmidimessage = null
+  await Promise.all(ports.map((port) => port.close().catch(() => undefined)))
+  set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false })
+}
+
+/**
+ * Unplugging fires one state change per port; they are handled together once the device has settled,
+ * instead of reopening every port several times while it is still going away.
+ */
+let attachTimer: ReturnType<typeof setTimeout> | undefined
+const scheduleAttach = () => {
+  clearTimeout(attachTimer)
+  attachTimer = setTimeout(attachPorts, 150)
+}
+
+let connectedInputs = new Set<string>()
+
+/**
+ * Forgets everything the device was holding. A key, pad, SHIFT or sustain pedal that was down when the cable came out
+ * never sends its release; a SHIFT left down would keep the pads silent even after plugging back in.
+ */
+function releaseDevice() {
+  for (const id of [...heldKeys.keys()]) if (id.startsWith('midi:')) release(id)
+  for (const index of [...get().activePads]) padUp(index)
+  deviceShift = false
+  lastControl = { key: '', port: '', time: 0 }
+  clockPulses = []
+  set({ shift: false, sustain: false, bend: 0, padPressure: 0 })
+  engine?.setSustain(false)
+  engine?.setBend(0)
 }
 
 function attachPorts() {
   if (!midiAccess) return
   const describe = (port: MIDIPort): PortInfo => ({ id: port.id, name: port.name ?? port.id, role: portRole(port.name ?? '') })
   const inputs = [...midiAccess.inputs.values()].filter((port) => port.state === 'connected')
+  const ids = new Set(inputs.map((input) => input.id))
+  if ([...connectedInputs].some((id) => !ids.has(id))) releaseDevice()
+  connectedInputs = ids
   set({ portBusy: false })
   for (const input of inputs) {
     const role = portRole(input.name ?? '')
     input.onmidimessage = (message) => message.data && handleMidi(message.data, role, input.id)
     // On Windows a port another program holds exclusively (a DAW, usually) fails to open.
-    input.open().catch(() => set({ portBusy: true }))
+    if (input.connection !== 'open') input.open().catch(() => set({ portBusy: true }))
   }
   // Clock goes to the port that carries performance data; the DIN and control ports are left alone.
   outputs = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected' && portRole(port.name ?? '') === 'performance')
-  // The screen is driven through the DAW port: "MIDIOUT2 (MPK mini IV)" on Windows, "... DAW Port" on macOS.
-  const live = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected')
-  setDisplayOutput(midiAccess.sysexEnabled ? live.find((port) => /MIDIOUT2|daw/i.test(port.name ?? '')) : undefined)
+  setDisplayOutput(dawOutput())
   set({ inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
+}
+
+/** The screen and the pad lights are driven through the DAW port: "MIDIOUT2 (MPK mini IV)" on Windows, "... DAW Port" on macOS. */
+function dawOutput(): MIDIOutput | undefined {
+  if (!midiAccess?.sysexEnabled) return undefined
+  return [...midiAccess.outputs.values()].find((port) => port.state === 'connected' && /MIDIOUT2|daw/i.test(port.name ?? ''))
 }
 
 type Role = ReturnType<typeof portRole>
@@ -854,6 +1375,17 @@ let deviceShift = false
 
 function browseSound(delta: number) {
   const state = get()
+  if (state.view === 'groove') {
+    // In Groove the encoder picks the track; with SHIFT it changes the Groove kit.
+    if (deviceShift) {
+      const index = KITS.findIndex((kit) => kit.id === state.groove.kit)
+      const kit = KITS[(index + Math.sign(delta) + KITS.length) % KITS.length]
+      setGrooveKit(kit.id)
+      return set({ lcd: { big: kit.name, sub: 'Groove' } })
+    }
+    const count = state.groove.tracks.length
+    return selectGrooveTrack((state.grooveTrack + Math.sign(delta) + count) % count)
+  }
   if (deviceShift) {
     const drums = drumTrack(state)
     const index = KITS.findIndex((kit) => kit.id === drums.sound)
@@ -921,7 +1453,7 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
       return set({ padPressure: resolved.value / 127 })
     case 'knob':
       // Relative knobs report how fast they turn; a slow turn is fine control, a fast one sweeps.
-      return setKnob(resolved.index, resolved.relative ? state.knobs[resolved.index] + resolved.value * 0.012 : resolved.value / 127)
+      return setKnob(resolved.index, resolved.relative ? knobValue(state, resolved.index) + resolved.value * 0.012 : resolved.value / 127)
     case 'action':
       return runAction((deviceShift && SHIFTED[resolved.id]) || resolved.id)
     case 'shift':

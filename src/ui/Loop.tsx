@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { INSTRUMENTS, KITS, PAD_NAMES, instrumentById, kitById } from '../audio/sounds'
+import { CATEGORIES, INSTRUMENTS, KITS, instrumentById, kitById, padNames } from '../audio/sounds'
 import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import {
-  analyser, audio, audioTime, clearTrack, deleteNotes, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
+  analyser, clearTrack, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
 import { set, updateTrack, useStore } from '../state/store'
 
@@ -49,9 +49,13 @@ export function Transport() {
   const countingIn = useStore((s) => s.countingIn)
   const bpm = useStore((s) => s.bpm)
   const bars = useStore((s) => s.bars)
+  const openTake = useStore((s) => s.openTake)
   const metronome = useStore((s) => s.metronome)
   const quantize = useStore((s) => s.quantize)
   const timingAssist = useStore((s) => s.timingAssist)
+  // Groove has its own pattern length; the loop's bars, quantize and assist do not apply there.
+  const grooveView = useStore((s) => s.view === 'groove')
+  const span = useStore((s) => (s.view === 'groove' ? s.groove.length / 16 : s.bars))
   const canUndo = useStore((s) => s.canUndo)
   const canRedo = useStore((s) => s.canRedo)
   const readout = useRef<HTMLSpanElement>(null)
@@ -67,7 +71,7 @@ export function Transport() {
     let frame = 0
     const draw = () => {
       const beat = positionBeats()
-      const wrapped = ((beat % (bars * 4)) + bars * 4) % (bars * 4)
+      const wrapped = ((beat % (span * 4)) + span * 4) % (span * 4)
       if (readout.current) {
         readout.current.textContent = beat < 0 ? `-${Math.ceil(-beat)}` : `${Math.floor(wrapped / 4) + 1}.${Math.floor(wrapped % 4) + 1}`
       }
@@ -75,7 +79,7 @@ export function Transport() {
     }
     frame = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(frame)
-  }, [playing, bars])
+  }, [playing, span])
 
   const commitBpm = () => {
     const parsed = Number(bpmDraft)
@@ -128,10 +132,10 @@ export function Transport() {
         </button>
       </div>
 
-      <div className="group">
+      {!grooveView && <div className="group">
         <label>
-          <select value={bars} onChange={(e) => setBars(Number(e.target.value))} aria-label={t('bars')}>
-            {[1, 2, 4, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+          <select value={bars} disabled={openTake} title={openTake ? t('firstTakeHint') : undefined} onChange={(e) => setBars(Number(e.target.value))} aria-label={t('bars')}>
+            {[...new Set([1, 2, 4, 8, bars])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
           {t('bars')}
         </label>
@@ -150,46 +154,39 @@ export function Transport() {
         >
           {t('timingAssist')}
         </button>
-      </div>
+      </div>}
 
       <LevelMeter />
     </div>
   )
 }
 
-function audition(track: Track, sound: string) {
-  const engine = audio()
-  if (track.kind === 'drums') {
-    const now = audioTime()
-    ;[0, 2, 1, 2].forEach((pad, i) => engine.drum(track.id, sound, pad, 0.9, now + i * 0.18))
-  } else {
-    const now = audioTime()
-    ;[60, 64, 67].forEach((note, i) => engine.playNote(track.id, sound, note, 0.8, now + i * 0.16, 0.5))
-  }
-}
-
 function SoundPicker({ track }: { track: Track }) {
   const t = useT()
-  const anchor = `--sound-${track.id}`
   const id = `picker-${track.id}`
   const current = track.kind === 'drums' ? kitById(track.sound).name : instrumentById(track.sound).name
-  const choose = (sound: string) => {
-    selectSound(track.id, sound)
-    audition(track, sound)
-  }
+  // Choosing is silent: the next note played is the preview.
+  const choose = (sound: string) => selectSound(track.id, sound)
   const groups =
     track.kind === 'drums'
       ? [{ title: t('kits'), items: KITS.map((kit) => ({ id: kit.id, name: kit.name })) }]
-      : (['keys', 'guitar', 'bass', 'synth', 'pad'] as const).map((category) => ({
+      : CATEGORIES.map((category) => ({
           title: t(category),
           items: INSTRUMENTS.filter((instrument) => instrument.category === category),
         }))
   return (
     <>
-      <button type="button" className="sound" popoverTarget={id} style={{ anchorName: anchor } as React.CSSProperties} title={t('chooseSound')}>
+      <button type="button" className="sound" popoverTarget={id} title={t('chooseSound')}>
         {current}
       </button>
-      <div id={id} popover="auto" className="picker" style={{ positionAnchor: anchor } as React.CSSProperties}>
+      <div
+        id={id}
+        popover="auto"
+        className={`picker${track.kind === 'drums' ? ' kits' : ''}`}
+        onToggle={(event) => {
+          if (event.newState === 'open') event.currentTarget.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
+        }}
+      >
         {groups.map((group) => (
           <div key={group.title}>
             <h4>{group.title}</h4>
@@ -359,7 +356,7 @@ function Lane({ track, beats, editing, selection, onSelect }: LaneProps) {
             type="button"
             className={`note${selected.has(i) ? ' selected' : ''}`}
             style={noteStyle(track, note, start, beats, low, span)}
-            aria-label={`${track.kind === 'drums' ? PAD_NAMES[note.note] : noteLabel(note.note)} @ ${(start + 1).toFixed(2)}`}
+            aria-label={`${track.kind === 'drums' ? padNames(kitById(track.sound))[note.note] : noteLabel(note.note)} @ ${(start + 1).toFixed(2)}`}
             aria-pressed={selected.has(i)}
             onPointerDown={grabNote(i)}
           />
@@ -398,10 +395,20 @@ export function Tracks() {
     setSelection(null)
   }
 
+  // A duplicate selects its copies, so they can be dragged into place right away.
+  const keepSelection = useRef<Selection | null>(null)
+  const duplicate = () => {
+    if (!selection) return
+    keepSelection.current = { trackId: selection.trackId, indices: duplicateSelection(selection.trackId, selection.indices) }
+  }
+
   // Indices point into the recorded notes. Moving keeps them valid; adding or removing notes
-  // (a new take, undo, delete) does not, so the selection is dropped then.
+  // (a new take, undo, delete) does not, so the selection is dropped then, except after a duplicate.
   const noteCounts = tracks.map((track) => track.notes.length).join(',')
-  useEffect(() => setSelection(null), [noteCounts, editing])
+  useEffect(() => {
+    setSelection(keepSelection.current)
+    keepSelection.current = null
+  }, [noteCounts, editing])
 
   useEffect(() => {
     if (!editing) return
@@ -410,6 +417,9 @@ export function Tracks() {
       if ((event.key === 'Delete' || event.key === 'Backspace') && selection) {
         event.preventDefault()
         deleteNotes(selection.trackId, selection.indices)
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd' && selection) {
+        event.preventDefault()
+        duplicate()
       } else if (event.key === 'Escape') {
         if (selection) setSelection(null)
         else set({ editing: false })
@@ -441,6 +451,17 @@ export function Tracks() {
         {!editing && <span className="grow" />}
         {editing && <p className="hint">{t('editHint')}</p>}
         {editing && count > 0 && <span className="mono">{count} {t('selectedCount')}</span>}
+        {editing && <button type="button" disabled={count === 0} onClick={duplicate} title={t('duplicateHint')}>{t('duplicateSelection')}</button>}
+        {editing && (
+          <button type="button" disabled={count === 0} onClick={() => selection && stretchSelection(selection.trackId, selection.indices, 2)} title={t('stretchHint')}>
+            {t('stretchSelection')}
+          </button>
+        )}
+        {editing && (
+          <button type="button" disabled={count === 0} onClick={() => selection && stretchSelection(selection.trackId, selection.indices, 0.5)} title={t('stretchHint')}>
+            {t('shrinkSelection')}
+          </button>
+        )}
         {editing && <button type="button" disabled={count === 0} onClick={removeSelection} title="Delete">{t('deleteSelection')}</button>}
         <button type="button" className={editing ? 'on' : ''} aria-pressed={editing} disabled={!editing && !hasNotes} onClick={() => set({ editing: !editing })}>
           {editing ? t('editDone') : t('edit')}

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { INSTRUMENTS, KITS } from '../audio/sounds'
+import { CATEGORIES, INSTRUMENTS, kitById, KITS, recommendedKnobs, PAD_NAMES, padColorsOf, padKinds, padNameOf, padNames } from '../audio/sounds'
 import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
-import { chordFor, chordName, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
+import { chordFor, chordName, chordPad, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
-import { notesInRange, notesInWindow, placeNote, quantizeBeat, removeNotes, resizeNotes, shiftNotes, snapDelta, tidyNotes, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
-import { akaiSysex, colorBytes, displayRows, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText } from './display'
+import { assistTake, catchUp, drumSteps, firstTakeBars, magneticBeat, MAX_BARS, notesInRange, notesInWindow, placeNote, steadyTiming, quantizeBeat, duplicateNotes, removeNotes, resizeNotes, shiftNotes, snapDelta, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
+import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssColor, PAD_KIND_COLORS, PAD_LIGHT_HIT, padColorMessage, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText, transportLeds } from './display'
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, RELEASES_PAGE, type UpdateState } from './update'
+import { clearStep, grooveEvents, newGroove, pageSteps, patchTrack, setStepNotes, toggleHit, validateGroove, type Groove } from './groove'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
@@ -37,6 +38,42 @@ describe('theory', () => {
     expect(chordFor(62, { ...base, type: 'Dom7' })).toEqual([62, 66, 69, 72])
     expect(chordFor(60, { ...base, type: '1-3-5', inversion: 1 })).toEqual([64, 67, 72])
     expect(chordFor(60, { ...base, type: 'Maj7', inversion: 3 })).toEqual([71, 72, 76, 79])
+  })
+})
+
+describe('chord pads', () => {
+  it('plays the triads of the key on bank A, the tonic again an octave up on pad 8', () => {
+    const pads = Array.from({ length: 8 }, (_, pad) => chordPad(pad, 0, 'Maj'))
+    expect(pads.map((pad) => pad.name)).toEqual(['C', 'Dm', 'Em', 'F', 'G', 'Am', 'Bdim', 'C'])
+    expect(pads.map((pad) => pad.numeral)).toEqual(['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°', 'I'])
+    expect(pads[0].notes).toEqual([48, 52, 55])
+    expect(pads[7].notes).toEqual([60, 64, 67])
+  })
+
+  it('plays the same chords with a seventh on bank B', () => {
+    expect(chordPad(8, 0, 'Maj')).toMatchObject({ name: 'Cmaj7', notes: [48, 52, 55, 59] })
+    expect(chordPad(12, 0, 'Maj')).toMatchObject({ name: 'G7', numeral: 'V' })
+  })
+
+  it('follows the key and scale', () => {
+    expect(chordPad(0, 9, 'Aeol')).toMatchObject({ name: 'Am', notes: [57, 60, 64] })
+    expect(chordPad(4, 9, 'Aeol').name).toBe('Em')
+  })
+
+  it('marks each chord as home, away or tension by its root', () => {
+    const functions = (scale: 'Maj' | 'Aeol') => Array.from({ length: 8 }, (_, pad) => chordPad(pad, 0, scale).role)
+    expect(functions('Maj')).toEqual(['tonic', 'subdominant', 'tonic', 'subdominant', 'dominant', 'tonic', 'dominant', 'tonic'])
+    expect(functions('Aeol')).toEqual(['tonic', 'subdominant', 'tonic', 'subdominant', 'dominant', 'tonic', 'dominant', 'tonic'])
+  })
+
+  it('still gives eight playable chords in scales without seven notes', () => {
+    for (const scale of SCALE_IDS) {
+      for (let pad = 0; pad < 16; pad++) {
+        const chord = chordPad(pad, 2, scale)
+        expect(chord.notes.length).toBeGreaterThanOrEqual(3)
+        expect(chord.notes.every((note) => note >= 0 && note <= 127)).toBe(true)
+      }
+    }
   })
 })
 
@@ -127,6 +164,22 @@ describe('midi mapping', () => {
     expect(relativeDelta(3)).toBe(3)
     expect(resolve(parseMidi([0xb0, 64, 127])!, 'performance', m)).toEqual({ target: 'sustain', on: true })
     expect(resolve(parseMidi([0xb0, 1, 50])!, 'performance', m)).toEqual({ target: 'mod', value: 50 })
+  })
+
+  it('ignores knob copies on the DIN port, where a relative turn would count twice', () => {
+    const m = DEFAULT_MAPPING
+    expect(resolve(parseMidi([0xb0, 25, 3])!, 'din', m)).toBeNull()
+    expect(resolve(parseMidi([0xb0, 25, 3])!, 'performance', m)).toMatchObject({ target: 'knob', index: 1 })
+  })
+
+  it('takes pad pressure and program changes only from the pad channel', () => {
+    const m = DEFAULT_MAPPING
+    expect(resolve(parseMidi([0xa9, 36, 80])!, 'performance', m)).toEqual({ target: 'padPressure', index: 0, value: 80 })
+    expect(resolve(parseMidi([0xa0, 36, 80])!, 'performance', m)).toBeNull()
+    expect(resolve(parseMidi([0xd9, 70])!, 'performance', m)).toEqual({ target: 'padPressure', index: null, value: 70 })
+    expect(resolve(parseMidi([0xd0, 70])!, 'performance', m)).toBeNull()
+    expect(resolve(parseMidi([0xc9, 5])!, 'performance', m)).toEqual({ target: 'program', program: 5 })
+    expect(resolve(parseMidi([0xc0, 5])!, 'performance', m)).toBeNull()
   })
 
   it('reads the DAW-mode controls Akai documents in its own scripts', () => {
@@ -283,6 +336,35 @@ describe('loop', () => {
     expect(notesInWindow(notes, 4, 4, 4)).toEqual([])
   })
 
+  it('sets the loop length from the first take: at least 2 bars, and every bar played is kept', () => {
+    expect(firstTakeBars(3, [0, 1, 2])).toBe(2)
+    expect(firstTakeBars(6, [0, 1, 2])).toBe(2)
+    expect(firstTakeBars(20.5, [0, 8, 19])).toBe(5)
+    // Stopping just after a new bar starts does not add that bar.
+    expect(firstTakeBars(16.4, [0, 12, 15.75])).toBe(4)
+    expect(firstTakeBars(13.5, [0, 4])).toBe(4)
+    // A note on the downbeat right after the last bar is the loop starting again.
+    expect(firstTakeBars(12.3, [0, 12])).toBe(3)
+    expect(firstTakeBars(12.3, [0, 12.25])).toBe(4)
+    expect(firstTakeBars(200, [])).toBe(MAX_BARS)
+  })
+
+  it('accepts any whole number of bars up to the maximum in a song file', () => {
+    const tracks = [{ id: 'drums', kind: 'drums', sound: '808', notes: [] }, { id: 'keys1', kind: 'keys', sound: 'epiano', notes: [] }]
+    const song = (bars: number) => validateSong({ format: 'compas-song', bars, tracks })?.bars
+    expect(song(5)).toBe(5)
+    expect(song(MAX_BARS)).toBe(MAX_BARS)
+    expect(song(0)).toBeUndefined()
+    expect(song(MAX_BARS + 1)).toBeUndefined()
+  })
+
+  it('plays what is left of a note the scheduler reached late, and drops one that already ended', () => {
+    expect(catchUp(10.5, 1, 10)).toEqual({ time: 10.5, seconds: 1 })
+    expect(catchUp(9.6, 1, 10)).toEqual({ time: 10, seconds: expect.closeTo(0.6) })
+    expect(catchUp(9, 1, 10)).toBeNull()
+    expect(catchUp(9.98, 0.01, 10)).toBeNull()
+  })
+
   it('moves selected notes onto the grid, wrapping around the loop, and leaves the rest alone', () => {
     const notes = [note(0.1), note(1), note(7.9)]
     expect(snapDelta(0.1, 0.3, 0.25, 8)).toBeCloseTo(0.4)
@@ -338,7 +420,8 @@ describe('loop', () => {
       knobs: [0.5, -1, 2, 0.5, 0.2, 0, 0.8, 0.8],
       tracks: [
         { id: 'drums', kind: 'drums', sound: '808', volume: 1.5, muted: false, notes: [{ start: 18, duration: 0.25, note: 20, velocity: 2 }] },
-        { id: 'keys1', kind: 'keys', sound: 'epiano', volume: 0.8, muted: true, notes: [{ start: 1, duration: 0.5, note: 60, velocity: 0.7 }] },
+        { id: 'keys1', kind: 'keys', sound: 'epiano', volume: 0.8, muted: true, knobs: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 1.4], notes: [{ start: 1, duration: 0.5, note: 60, velocity: 0.7 }] },
+        { id: 'keys2', kind: 'keys', sound: 'pluck', volume: 0.8, muted: false, knobs: [0.5, 'x'], notes: [] },
       ],
     })!
     expect(valid).not.toBeNull()
@@ -349,6 +432,147 @@ describe('loop', () => {
     expect(valid.knobs).toEqual([0.5, 0, 1, 0.5, 0.2, 0, 0.8, 0.8])
     expect(valid.tracks[0].volume).toBe(1)
     expect(valid.tracks[0].notes[0]).toMatchObject({ start: 2, note: 15, velocity: 1 })
+    // Each layer keeps its own knobs; a malformed set falls back to the shared ones.
+    expect(valid.tracks[1].knobs).toEqual([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 1])
+    expect(valid.tracks[2].knobs).toBeUndefined()
+  })
+})
+
+describe('editing a selection', () => {
+  const note = (start: number, duration: number, pitch = 60): LoopNote => ({ start, duration, note: pitch, velocity: 0.8 })
+
+  it('duplicates the selected notes right after them, on the next beat, half bar or bar', () => {
+    const notes = [note(0, 0.5), note(0.5, 0.5), note(2, 1, 64)]
+    const twoBeats = duplicateNotes(notes, new Set([0, 1]), 8)
+    expect(twoBeats.added).toEqual([3, 4])
+    expect(twoBeats.notes.slice(3).map((n) => n.start)).toEqual([1, 1.5])
+    expect(twoBeats.notes.slice(0, 3)).toEqual(notes)
+
+    // Notes spanning 3 beats are copied a whole bar later, where the pattern would repeat.
+    const bar = duplicateNotes(notes, new Set([0, 1, 2]), 8)
+    expect(bar.notes.slice(3).map((n) => n.start)).toEqual([4, 4.5, 6])
+    expect(bar.notes[5]).toMatchObject({ duration: 1, note: 64 })
+  })
+
+  it('wraps duplicated notes that pass the loop end, like a move does', () => {
+    const { notes } = duplicateNotes([note(4, 0.5), note(7, 1)], new Set([0, 1]), 8)
+    expect(notes.slice(2).map((n) => n.start)).toEqual([0, 3])
+  })
+
+  it('stretches or shrinks the selected notes from their first start, leaving the rest alone', () => {
+    const notes = [note(1, 0.5), note(2, 1), note(3, 0.25)]
+    const longer = stretchNotes(notes, new Set([0, 1]), 2, 8)
+    expect(longer.map((n) => [n.start, n.duration])).toEqual([[1, 1], [3, 2], [3, 0.25]])
+    const shorter = stretchNotes(notes, new Set([0, 1]), 0.5, 8)
+    expect(shorter.map((n) => [n.start, n.duration])).toEqual([[1, 0.25], [1.5, 0.5], [3, 0.25]])
+  })
+
+  it('keeps stretched notes inside the loop', () => {
+    const stretched = stretchNotes([note(4, 2), note(6, 2)], new Set([0, 1]), 2, 8)
+    expect(stretched.map((n) => [n.start, n.duration])).toEqual([[4, 4], [0, 4]])
+  })
+})
+
+describe('groove sequencer', () => {
+  const fresh = () => newGroove(['epiano', 'subbass', 'pluck'])
+
+  it('starts with 4 drum tracks on kick, snare, closed hat and clap, then 3 synth tracks, all empty', () => {
+    const groove = fresh()
+    expect(groove.length).toBe(16)
+    expect(groove.tracks.map((track) => track.kind)).toEqual(['drums', 'drums', 'drums', 'drums', 'synth', 'synth', 'synth'])
+    expect(groove.tracks.slice(0, 4).map((track) => track.pad)).toEqual([0, 1, 2, 4])
+    expect(groove.tracks.slice(4).map((track) => track.sound)).toEqual(['epiano', 'subbass', 'pluck'])
+    for (const track of groove.tracks) {
+      expect(track.steps).toHaveLength(32)
+      expect(track.steps.every((step) => step === null)).toBe(true)
+    }
+  })
+
+  it('toggles drum hits without touching the original', () => {
+    const groove = fresh()
+    const once = toggleHit(groove, 0, 4, 0.9)
+    expect(once.tracks[0].steps[4]).toEqual({ notes: [], velocity: 0.9, gate: 1 })
+    expect(groove.tracks[0].steps[4]).toBeNull()
+    expect(toggleHit(once, 0, 4).tracks[0].steps[4]).toBeNull()
+  })
+
+  it('stores a note or a chord on a synth step, and clears it with no notes', () => {
+    const chord = setStepNotes(fresh(), 4, 0, [64, 60, 67, 60], 0.7)
+    expect(chord.tracks[4].steps[0]).toEqual({ notes: [60, 64, 67], velocity: 0.7, gate: 1 })
+    expect(setStepNotes(chord, 4, 0, []).tracks[4].steps[0]).toBeNull()
+    expect(clearStep(chord, 4, 0).tracks[4].steps[0]).toBeNull()
+  })
+
+  it('reads one page of 16 steps of a track for the pads', () => {
+    const groove = toggleHit(toggleHit({ ...fresh(), length: 32 }, 1, 3), 1, 20)
+    expect(pageSteps(groove, 1, 0).flatMap((on, i) => (on ? [i] : []))).toEqual([3])
+    expect(pageSteps(groove, 1, 1).flatMap((on, i) => (on ? [i] : []))).toEqual([4])
+  })
+
+  it('lists the events of a window of sixteenths, repeating the pattern and skipping muted tracks', () => {
+    let groove = toggleHit(fresh(), 0, 0)
+    groove = setStepNotes(groove, 4, 2, [60], 0.6, 2)
+    groove = toggleHit(groove, 1, 15)
+    const events = grooveEvents(groove, 14, 19)
+    expect(events.map((event) => [event.step, event.track.id, event.notes])).toEqual([
+      [15, groove.tracks[1].id, [1]],
+      [16, groove.tracks[0].id, [0]],
+      [18, groove.tracks[4].id, [60]],
+    ])
+    expect(events[2]).toMatchObject({ velocity: 0.6, gate: 2 })
+    // Steps past the chosen length never play.
+    expect(grooveEvents(toggleHit(groove, 2, 20), 0, 32).some((event) => event.track === groove.tracks[2])).toBe(false)
+    const muted = patchTrack(groove, 0, { muted: true })
+    expect(grooveEvents(muted, 0, 16).some((event) => event.track.id === groove.tracks[0].id)).toBe(false)
+  })
+
+  it('validates a saved groove and drops what does not fit', () => {
+    expect(validateGroove(null)).toBeNull()
+    expect(validateGroove({ length: 16, kit: '808', tracks: [] })).toBeNull()
+    const saved = setStepNotes(toggleHit(fresh(), 0, 1), 4, 3, [60, 64]) as Groove
+    expect(validateGroove(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
+    const broken = JSON.parse(JSON.stringify(saved))
+    broken.length = 24
+    broken.tracks[0].pad = 40
+    broken.tracks[4].steps[3] = { notes: [60, 500, 'x'], velocity: 3, gate: -1 }
+    broken.tracks[5].steps = 'nope'
+    const fixed = validateGroove(broken)!
+    expect(fixed.length).toBe(16)
+    expect(fixed.tracks[0].pad).toBe(15)
+    expect(fixed.tracks[4].steps[3]).toEqual({ notes: [60, 127], velocity: 1, gate: 1 })
+    expect(fixed.tracks[5].steps.every((step) => step === null)).toBe(true)
+  })
+})
+
+describe('step edit', () => {
+  const hit = (start: number, note: number): LoopNote => ({ start, duration: 0.25, note, velocity: 0.9 })
+  const kicks = [hit(0, 0), hit(1, 0), hit(4.5, 0), hit(0.5, 1)]
+
+  it('reads the 16 sixteenths of one bar for one pad', () => {
+    const bar0 = drumSteps(kicks, 0, 0, 8)
+    expect(bar0).toHaveLength(16)
+    expect(bar0.flatMap((on, step) => (on ? [step] : []))).toEqual([0, 4])
+    expect(drumSteps(kicks, 0, 1, 8).flatMap((on, step) => (on ? [step] : []))).toEqual([2])
+    expect(drumSteps(kicks, 1, 0, 8).flatMap((on, step) => (on ? [step] : []))).toEqual([2])
+  })
+
+  it('counts a hit played a little off the grid for its nearest step, wrapping at the loop end', () => {
+    expect(drumSteps([hit(0.95, 0)], 0, 0, 8)[4]).toBe(true)
+    expect(drumSteps([hit(7.95, 0)], 0, 0, 8)[0]).toBe(true)
+    expect(drumSteps([hit(7.95, 0)], 0, 1, 8).some(Boolean)).toBe(false)
+  })
+
+  it('adds a hit on an empty step, exactly on the grid, and keeps the notes in time order', () => {
+    const notes = toggleDrumStep(kicks, 0, 1, 3, 8)
+    expect(notes).toHaveLength(5)
+    expect(notes).toContainEqual({ start: 4.75, duration: 0.25, note: 0, velocity: 0.8 })
+    expect(notes.map((note) => note.start)).toEqual([...notes.map((note) => note.start)].sort((a, b) => a - b))
+  })
+
+  it('removes every hit of that pad on a filled step and leaves other pads alone', () => {
+    const notes = toggleDrumStep([...kicks, hit(0.02, 0)], 0, 0, 0, 8)
+    expect(notes.filter((note) => note.note === 0).map((note) => note.start)).toEqual([1, 4.5])
+    expect(notes).toContainEqual(hit(0.5, 1))
   })
 })
 
@@ -357,6 +581,42 @@ describe('timing assist', () => {
 
   it('puts a late note on the grid and rounds its length to whole steps', () => {
     expect(placeNote([], played(1.09, 0.6), 0.25, 8)).toEqual([played(1, 0.5)])
+  })
+
+  it('pulls a hit that is a bit off onto the beat, but keeps a sixteenth you land on', () => {
+    expect(magneticBeat(1.16, 0.25)).toBe(1)
+    expect(magneticBeat(1.25, 0.25)).toBe(1.25)
+    expect(magneticBeat(1.22, 0.25)).toBe(1.25)
+    expect(magneticBeat(1.4, 0.25)).toBe(1.5)
+    expect(magneticBeat(0.3, 1 / 3)).toBeCloseTo(1 / 3)
+    expect(magneticBeat(15.9, 0.25)).toBe(16)
+  })
+
+  it('takes out a drift: the loop.compas.json drums ran a sixteenth late, then on time, then early', () => {
+    // Saved as 0.25, 1.25 … 10.25, 11, 12, 13, 13.75, 14.75, 15.75: a steady pulse played late, then early.
+    const raw = [0.2, 1.2, 2.2, 3.2, 4.2, 5.2, 6.2, 7.2, 8.2, 9.2, 10.2, 11, 12, 13.02, 13.8, 14.8, 15.8]
+    expect(steadyTiming(raw).map((b) => magneticBeat(b, 0.25))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+  })
+
+  it('leaves runs of sixteenths and on-time playing alone', () => {
+    const run = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2.27, 2.5, 2.75, 3]
+    expect(steadyTiming(run)).toEqual(run)
+    const onTime = [0, 1.02, 1.5, 2, 3, 3.5]
+    expect(steadyTiming(onTime)).toEqual(onTime)
+  })
+
+  it('fixes a whole take: drift out, hits on the beat, an outlier back into the bar pattern', () => {
+    const hit = (start: number, note = 0) => ({ start, duration: 0.25, note, velocity: 1 })
+    const drifting = [0.2, 1.2, 2.2, 3.2, 4.2, 5.2, 6.2, 7.2].map((b) => hit(b))
+    expect(assistTake([], drifting, 0.25, 8, true).map((n) => n.start).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    // The kick sits on beat 1 of bars 1-3; in bar 4 it came out on the "a" of the beat before.
+    const base = [0, 4, 8].map((start) => played(start, 0.25, 0, 1))
+    expect(assistTake(base, [hit(11.75)], 0.25, 16, true).map((n) => n.start).sort((a, b) => a - b)).toEqual([0, 4, 8, 12])
+    // A run of sixteenths (the MPK arpeggiator) played a little late stays on its sixteenths.
+    const run = [0.35, 0.6, 0.85, 1.1, 1.35, 1.6].map((b, i) => hit(b, 60 + i))
+    expect(assistTake([], run, 0.25, 8).map((n) => n.start)).toEqual([0.25, 0.5, 0.75, 1, 1.25, 1.5])
+    // Without a pattern to follow, the same hit stays where it was played.
+    expect(assistTake([], [hit(11.75)], 0.25, 16, true).map((n) => n.start)).toEqual([11.75])
   })
 
   it('uses a 1/16 grid when Quantize is off', () => {
@@ -466,11 +726,17 @@ describe('coach', () => {
     lastTakeOffsetMs: null,
     deviceConnected: false,
     lessonsDone: 0,
+    lessonsEnabled: true,
   }
   const keys = (notes: number[], velocity = 0.7) => notes.map((note, i) => ({ note, velocity: velocity + (i % 5) * 0.08, time: i * 100 }))
   const withNotes = (ctx: CoachContext, id: string, notes: number[]): CoachContext => ({
     ...ctx,
     tracks: ctx.tracks.map((t) => (t.id === id ? { ...t, notes: notes.map((n, i) => ({ start: i, duration: 1, note: n, velocity: 0.8 })) } : t)),
+  })
+
+  it('never points to the lessons when they are turned off in Setup', () => {
+    expect(suggest({ ...base, lessonsEnabled: false })).toEqual({ id: 'startFree' })
+    expect(suggest({ ...base, lessonsDone: 3 })).toEqual({ id: 'startHere' })
   })
 
   it('walks a beginner from nothing to a full loop', () => {
@@ -520,6 +786,69 @@ describe('controller screen', () => {
     expect(screenText('x'.repeat(40))).toHaveLength(18)
   })
 
+  it('colours a pad with RGB in two 7-bit bytes per channel, the frame Akai MPK Play sends', () => {
+    // From Akai's MPK Play web tool (mpk4.wasm, setPadColor): F0 47 00 5D 70 00 0D <pad> <rgb> <rgb> F7.
+    // Seen working on a device when sent on the DAW port (MIDIOUT2).
+    expect(padColorMessage(0, 0xff8000)).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x70, 0x00, 13, 0, 1, 127, 1, 0, 0, 0, 1, 127, 1, 0, 0, 0, 0xf7])
+    expect(padColorMessage(15, 0x000000, 0x0000ff)).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x70, 0x00, 13, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 127, 0xf7])
+  })
+
+  it('switches a button light with Note On and Note Off on channel 7, the messages Akai MPK Play sends', () => {
+    // From Akai's MPK Play web tool (mpk4.wasm, setButtonLED): on = 96 <button> 7F, off = 86 <button> 00.
+    expect(buttonLedMessage(BUTTON_LED.play, true)).toEqual([0x96, 9, 127])
+    expect(buttonLedMessage(BUTTON_LED.record, false)).toEqual([0x86, 11, 0])
+    expect(BUTTON_LED).toMatchObject({ undo: 6, play: 9, record: 11, tapTempo: 13 })
+  })
+
+  it('lights the transport buttons from the app state', () => {
+    const idle = { playing: false, recording: false, countingIn: false, canUndo: false }
+    expect(transportLeds(idle)).toEqual({ play: false, record: false, undo: false })
+    expect(transportLeds({ ...idle, playing: true, recording: true, canUndo: true })).toEqual({ play: true, record: true, undo: true })
+    // During the count-in RECORD is left to blink on the beat, so the steady state keeps it off.
+    expect(transportLeds({ ...idle, playing: true, recording: true, countingIn: true }).record).toBe(false)
+  })
+
+  it('colours each pad by the kind of sound it plays in the selected kit', () => {
+    const room = padColorsOf('room', {})
+    expect(room).toHaveLength(16)
+    const byName = Object.fromEntries(PAD_NAMES.map((name, pad) => [name, room[pad]]))
+    expect(byName['Kick']).toBe(PAD_KIND_COLORS.kick)
+    expect(byName['Kick 2']).toBe(PAD_KIND_COLORS.kick)
+    expect(byName['Snare']).toBe(PAD_KIND_COLORS.snare)
+    expect(byName['Closed Hat']).toBe(PAD_KIND_COLORS.hat)
+    expect(byName['Crash']).toBe(PAD_KIND_COLORS.cymbal)
+    expect(byName['Low Tom']).toBe(byName['High Tom'])
+    // Kits that depart from the shared layout say so: Latin has congas and a cowbell where others have toms and a ride.
+    expect(padColorsOf('latin', {})[5]).toBe(PAD_KIND_COLORS.perc)
+    expect(padColorsOf('latin', {})[10]).toBe(PAD_KIND_COLORS.bell)
+    expect(padColorsOf('fx', {})[2]).toBe(PAD_KIND_COLORS.fx)
+    // A pad with the player's own sample takes the sample colour, whatever the kit.
+    expect(padColorsOf('room', { 3: 'vox.wav' })[3]).toBe(PAD_KIND_COLORS.sample)
+  })
+
+  it('names each pad after what it plays in the selected kit', () => {
+    expect(padNames(kitById('room'))).toEqual([...PAD_NAMES])
+    expect(padNames(kitById('latin'))[5]).toBe('Low Conga')
+    expect(padNames(kitById('latin'))[13]).toBe('Cowbell')
+    expect(padNames(kitById('fx'))[3]).toBe('Riser')
+    expect(padNameOf('fx', 3, {})).toBe('Riser')
+    expect(padNameOf('fx', 3, { 3: 'vox.wav' })).toBe('vox.wav')
+  })
+
+  it('gives every kit 16 pad kinds and names and every kind a distinct visible colour', () => {
+    for (const kit of KITS) {
+      expect(padKinds(kit)).toHaveLength(16)
+      expect(padNames(kit)).toHaveLength(16)
+      expect(new Set(padNames(kit)).size).toBe(16)
+    }
+    const colors = Object.values(PAD_KIND_COLORS)
+    expect(new Set(colors).size).toBe(colors.length)
+    expect(colors).not.toContain(PAD_LIGHT_HIT)
+    expect(colors).not.toContain(0x000000)
+    expect(cssColor(0x00d0ff)).toBe('#00d0ff')
+    for (const color of colors) expect(padColorMessage(0, color).slice(1, -1).every((byte) => byte < 0x80)).toBe(true)
+  })
+
   it('draws a row as text then format, every byte below 0x80 between the frame bytes', () => {
     const [text, format] = rowMessages(1, { text: 'Cmaj7', foreground: 0xffffff, background: 0x000000 })
     expect(text).toEqual([0xf0, 0x47, 0x00, 0x5d, 0x10, 0x00, 8, 2, 1, 67, 109, 97, 106, 55, 0, 0xf7])
@@ -535,6 +864,64 @@ describe('controller screen', () => {
     expect(displayRows({ ...base, playing: true, headline: 'Am' }).map((row) => row.text)).toEqual(['PLAY', 'Am', '96 BPM  C Maj'])
     expect(displayRows({ ...base, playing: true, recording: true })[0]).toMatchObject({ text: 'REC', background: 0xe2382a })
     expect(displayRows({ ...base, playing: true, recording: true, countingIn: true })[0].text).toBe('COUNT IN')
+  })
+})
+
+describe('sound library', () => {
+  it('has unique ids, 16 pads per kit and at least one sound in every picker group', () => {
+    expect(new Set(INSTRUMENTS.map((instrument) => instrument.id)).size).toBe(INSTRUMENTS.length)
+    expect(new Set(KITS.map((kit) => kit.id)).size).toBe(KITS.length)
+    for (const kit of KITS) expect(kit.pads, kit.id).toHaveLength(16)
+    for (const category of CATEGORIES) expect(INSTRUMENTS.some((instrument) => instrument.category === category), category).toBe(true)
+    expect(INSTRUMENTS.length).toBe(51)
+    expect(KITS.length).toBe(16)
+  })
+
+  it('gives every sound its own recommended brightness, resonance, attack, tail, reverb and delay', () => {
+    for (const instrument of INSTRUMENTS) {
+      const knobs = recommendedKnobs(instrument.id)
+      expect(knobs, instrument.id).toHaveLength(6)
+      for (const value of knobs) expect(value >= 0 && value <= 1, instrument.id).toBe(true)
+    }
+    // Basses stay dry and centred; pads and choirs sit in a room.
+    expect(recommendedKnobs('subbass')[4]).toBeLessThan(0.05)
+    expect(recommendedKnobs('pad')[4]).toBeGreaterThan(0.4)
+    expect(recommendedKnobs('choiraah')[4]).toBeGreaterThan(recommendedKnobs('fingerbass')[4])
+    // An unknown id falls back to the first instrument, as instrumentById does.
+    expect(recommendedKnobs('missing')).toEqual(recommendedKnobs(INSTRUMENTS[0].id))
+  })
+
+  it('gives every kit its own reverb and keeps kit effects in a playable range', () => {
+    for (const id of ['house', 'crushed', 'industrial', 'brush', 'cinematic', 'chip', 'glitch']) expect(KITS.map((kit) => kit.id), id).toContain(id)
+    for (const kit of KITS) {
+      expect(kit.reverb >= 0 && kit.reverb <= 1, kit.id).toBe(true)
+      if (kit.drive !== undefined) expect(kit.drive > 0 && kit.drive <= 1, kit.id).toBe(true)
+      if (kit.crush !== undefined) expect(Number.isInteger(kit.crush) && kit.crush >= 2 && kit.crush <= 8, kit.id).toBe(true)
+      if (kit.lowpass !== undefined) expect(kit.lowpass >= 500 && kit.lowpass <= 20000, kit.id).toBe(true)
+      expect(padNames(kit), kit.id).toHaveLength(16)
+      expect(padKinds(kit), kit.id).toHaveLength(16)
+    }
+    for (const key of ['drive', 'crush', 'lowpass'] as const) expect(KITS.some((kit) => kit[key] !== undefined), key).toBe(true)
+  })
+
+  it('has patches built on the tremolo, phaser, auto-wah and bitcrusher effects, each in a playable range', () => {
+    const ids = INSTRUMENTS.map((instrument) => instrument.id)
+    for (const id of ['tremoloep', 'rockorgan', 'lofikeys', 'harpsichord', 'fatbass', 'reesebass', 'polysynth', 'wahsynth', 'chiplead', 'phaserpad', 'sweeppad', 'glasspad', 'wahguitar']) {
+      expect(ids, id).toContain(id)
+    }
+    const using = (key: 'tremolo' | 'phaser' | 'wah' | 'crush') => INSTRUMENTS.filter((instrument) => instrument[key] !== undefined)
+    for (const key of ['tremolo', 'phaser', 'wah', 'crush'] as const) expect(using(key).length, key).toBeGreaterThan(0)
+    for (const { id, tremolo, phaser, wah, crush } of INSTRUMENTS) {
+      for (const lfo of [tremolo, phaser]) {
+        if (!lfo) continue
+        expect(lfo[0], id).toBeGreaterThan(0)
+        expect(lfo[0], id).toBeLessThanOrEqual(12)
+        expect(lfo[1], id).toBeGreaterThan(0)
+        expect(lfo[1], id).toBeLessThanOrEqual(1)
+      }
+      if (wah) expect(wah[1] > 0 && wah[1] <= 4, id).toBe(true)
+      if (crush !== undefined) expect(Number.isInteger(crush) && crush >= 2 && crush <= 8, id).toBe(true)
+    }
   })
 })
 

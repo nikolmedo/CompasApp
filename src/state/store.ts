@@ -1,14 +1,16 @@
 import { create } from 'zustand'
+import { recommendedKnobs } from '../audio/sounds'
 import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
-import type { GridId, Track } from '../core/loop'
+import { newGroove, validateGroove, type Groove } from '../core/groove'
+import { MAX_BARS, type GridId, type Track } from '../core/loop'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
 
 export type Lang = 'es' | 'en'
 export type Mode = 'beginner' | 'pro'
-export type View = 'play' | 'learn' | 'setup'
+export type View = 'play' | 'groove' | 'learn' | 'setup'
 export type Panel = 'coach' | 'arp' | 'song'
 
 export const KNOBS = ['tone', 'resonance', 'attack', 'release', 'reverb', 'delay', 'keysVolume', 'padsVolume'] as const
@@ -23,11 +25,24 @@ export interface PortInfo {
   role: PortRole
 }
 
+export type PadPlay = 'drums' | 'chords' | 'steps'
+
 export interface State {
   lang: Lang
   mode: Mode
   view: View
   panel: Panel
+  /** The Groove view's pattern: its own data, apart from the loop. */
+  groove: Groove
+  /** The Groove track the pads, knobs and keys work on. */
+  grooveTrack: number
+  /** Which 16 steps of a 32-step pattern the pads show. */
+  groovePage: number
+  /** The synth step the keys write into, picked on screen or held on a pad. */
+  grooveStep: number | null
+  /** Optional tabs, both on unless turned off in Setup. */
+  showGroove: boolean
+  showLessons: boolean
 
   key: number
   scale: ScaleId
@@ -57,6 +72,11 @@ export interface State {
 
   bpm: number
   bars: number
+  /**
+   * The first take of an empty project is running: the loop does not wrap yet and `bars`
+   * grows with it. When the take ends, the bars it reached become the loop length.
+   */
+  openTake: boolean
   playing: boolean
   recording: boolean
   /** The loop lanes are enlarged and notes can be moved or deleted. */
@@ -80,7 +100,8 @@ export interface State {
   /** Brief status banner (e.g. after clearing a track) with optional one-click Undo. */
   toast: { id: number; key: 'trackCleared' | 'loopCleared' | 'freshStarted'; undo: boolean } | null
 
-  midiStatus: 'idle' | 'unsupported' | 'denied' | 'ready'
+  /** 'released': the player let go of the MPK with Disconnect. */
+  midiStatus: 'idle' | 'unsupported' | 'denied' | 'ready' | 'released'
   inputs: PortInfo[]
   outputs: PortInfo[]
   portBusy: boolean
@@ -90,6 +111,13 @@ export interface State {
   clockOut: boolean
   /** Show transport, tempo and what is being played on the controller's own screen. */
   deviceDisplay: boolean
+  /** Light each MPK pad with the colour of its drum sound, flashing when it plays. */
+  padLights: boolean
+  /** What the pads do: play drums, play the chords of the key, or edit the drum steps of one bar (lessons always get drums). */
+  padPlay: PadPlay
+  /** In step edit: the drum pad whose hits the steps show, and the bar (0-based) they show. */
+  stepPad: number
+  stepBar: number
   /** Note names and root marks on the on-screen keys (always hidden in Pro mode). */
   keyMarks: boolean
   learn: LearnTarget | null
@@ -113,11 +141,27 @@ export interface State {
 
 export type { UpdateState }
 
+/**
+ * A track switched to another sound. A layer takes that sound's recommended knobs and keeps
+ * its own volume knob; the pads only change kit (a kit carries its own reverb).
+ */
+export function withSound(track: Track, sound: string, shared: readonly number[] = DEFAULT_KNOBS): Track {
+  if (track.kind === 'drums') return { ...track, sound }
+  const volume = (track.knobs ?? shared)[KNOBS.indexOf('keysVolume')]
+  return { ...track, sound, knobs: [...recommendedKnobs(sound), volume] }
+}
+
+/** A new Groove pattern: the synth tracks start on the loop's default sounds, with their recommended knobs. */
+export function defaultGroove(): Groove {
+  const groove = newGroove(['epiano', 'subbass', 'pluck'])
+  return { ...groove, tracks: groove.tracks.map((track) => (track.kind === 'synth' ? { ...track, knobs: [...recommendedKnobs(track.sound), DEFAULT_KNOBS[6]] } : track)) }
+}
+
 export const defaultTracks = (): Track[] => [
   { id: 'drums', kind: 'drums', sound: '808', volume: 0.9, muted: false, notes: [] },
-  { id: 'keys1', kind: 'keys', sound: 'epiano', volume: 0.8, muted: false, notes: [] },
-  { id: 'keys2', kind: 'keys', sound: 'subbass', volume: 0.8, muted: false, notes: [] },
-  { id: 'keys3', kind: 'keys', sound: 'pluck', volume: 0.7, muted: false, notes: [] },
+  withSound({ id: 'keys1', kind: 'keys', sound: '', volume: 0.8, muted: false, notes: [] }, 'epiano'),
+  withSound({ id: 'keys2', kind: 'keys', sound: '', volume: 0.8, muted: false, notes: [] }, 'subbass'),
+  withSound({ id: 'keys3', kind: 'keys', sound: '', volume: 0.7, muted: false, notes: [] }, 'pluck'),
 ]
 
 const initial: State = {
@@ -125,6 +169,12 @@ const initial: State = {
   mode: 'beginner',
   view: 'play',
   panel: 'coach',
+  groove: defaultGroove(),
+  grooveTrack: 0,
+  groovePage: 0,
+  grooveStep: null,
+  showGroove: true,
+  showLessons: true,
   key: 0,
   scale: 'Maj',
   nonScale: 'Trans',
@@ -150,6 +200,7 @@ const initial: State = {
   sustain: false,
   bpm: 96,
   bars: 2,
+  openTake: false,
   playing: false,
   recording: false,
   editing: false,
@@ -174,6 +225,10 @@ const initial: State = {
   processMidi: false,
   clockOut: false,
   deviceDisplay: true,
+  padLights: true,
+  padPlay: 'drums',
+  stepPad: 0,
+  stepBar: 0,
   keyMarks: true,
   learn: null,
   monitor: [],
@@ -193,16 +248,32 @@ const initial: State = {
 /** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
-  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'keyMarks', 'lessonsDone',
-  'checkUpdates', 'dismissedUpdate',
+  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
+  'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'groovePage', 'showGroove', 'showLessons',
+  // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
+  // Scale and Chord as a toggle, so a saved value could start out of step with the device.
+  'panel', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
 ] as const satisfies readonly (keyof State)[]
 
+/**
+ * Everything persisted lives under this one key in the app's local storage, which Electron keeps in the
+ * user data folder: it survives restarts and updates. Never rename it (that would lose every saved setting);
+ * new fields just get their default when an older save lacks them.
+ */
 const STORAGE_KEY = 'compas.v1'
 
 function load(): Partial<State> {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<State>
     if (saved.mapping?.version !== MAPPING_VERSION) delete saved.mapping
+    if (saved.groove !== undefined) {
+      const groove = validateGroove(saved.groove)
+      if (groove) saved.groove = groove
+      else delete saved.groove
+    }
+    if (typeof saved.grooveTrack !== 'number' || !(saved.groove ?? initial.groove).tracks[saved.grooveTrack]) delete saved.grooveTrack
+    if (typeof saved.groovePage !== 'number' || saved.groovePage < 0 || saved.groovePage >= (saved.groove ?? initial.groove).length / 16) delete saved.groovePage
+    if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {
     return {}
@@ -227,9 +298,44 @@ useStore.subscribe((state, previous) => {
   }, 400)
 })
 
-export const loopBeats = (state: Pick<State, 'bars'>) => state.bars * 4
+export const loopBeats = (state: Pick<State, 'bars' | 'openTake'>) => (state.openTake ? MAX_BARS : state.bars) * 4
 export const armedTrack = (state: State) => state.tracks.find((track) => track.id === state.armed) ?? state.tracks[1]
 export const drumTrack = (state: State) => state.tracks[0]
+
+/** The tabs the header shows: Groove and Learn can be turned off in Setup. */
+export const visibleViews = (state: Pick<State, 'showGroove' | 'showLessons'>): View[] =>
+  (['play', 'groove', 'learn', 'setup'] as const).filter((view) => (view === 'groove' ? state.showGroove : view === 'learn' ? state.showLessons : true))
+
+/** Turns an optional tab on or off; leaving the tab that disappears goes back to Play. */
+export function setTabShown(tab: 'groove' | 'learn', shown: boolean) {
+  set((state) => ({
+    ...(tab === 'groove' ? { showGroove: shown } : { showLessons: shown }),
+    view: !shown && state.view === tab ? 'play' : state.view,
+  }))
+}
+
+/** Index of the pad volume knob, the only knob shared by the whole loop. */
+export const PADS_VOLUME_KNOB = KNOBS.indexOf('padsVolume')
+
+/** A layer's knobs: its own once one was turned on it, the loop's shared values before that. */
+export const layerKnobs = (state: Pick<State, 'knobs'>, track: Track): number[] => track.knobs ?? state.knobs.slice(0, PADS_VOLUME_KNOB)
+
+/** What a knob shows: the armed layer's value, or the shared pad volume. */
+/** The Groove track the knobs and keys play: the selected one when it is a synth, else the first synth. */
+export function grooveSynthIndex(state: Pick<State, 'groove' | 'grooveTrack'>): number {
+  const tracks = state.groove.tracks
+  return tracks[state.grooveTrack]?.kind === 'synth' ? state.grooveTrack : tracks.findIndex((track) => track.kind === 'synth')
+}
+
+/** What a knob shows: the armed layer's value (in Groove, the synth track's), or the shared pad volume. */
+export function knobValue(state: State, index: number): number {
+  if (index === PADS_VOLUME_KNOB) return state.knobs[index]
+  if (state.view === 'groove') {
+    const track = state.groove.tracks[grooveSynthIndex(state)]
+    return (track?.knobs ?? state.knobs)[index]
+  }
+  return layerKnobs(state, armedTrack(state))[index]
+}
 
 export function updateTrack(id: string, patch: Partial<Track>) {
   set((state) => ({ tracks: state.tracks.map((track) => (track.id === id ? { ...track, ...patch } : track)) }))

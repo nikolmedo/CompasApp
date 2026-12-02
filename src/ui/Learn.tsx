@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { PAD_COLORS, PAD_NAMES } from '../audio/sounds'
 import { NOTE_NAMES, SOLFEGE } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { lessonById, LESSONS, type StepCheck } from '../lessons/lessons'
@@ -8,6 +7,7 @@ import {
 } from '../lessons/runner'
 import { audioTime } from '../state/performer'
 import { useStore } from '../state/store'
+import { usePadColors, usePadNames } from './pads'
 import { Controller } from './Controller'
 import { Tracks } from './Loop'
 
@@ -46,6 +46,8 @@ function GrooveGrid({ check }: { check: Extract<StepCheck, { kind: 'groove' }> }
   const start = useLesson((s) => s.grooveStart)
   const phase = useLesson((s) => s.phase)
   const head = useRef<HTMLDivElement>(null)
+  const colors = usePadColors()
+  const names = usePadNames()
   const running = phase === 'countIn' || phase === 'playing'
 
   useEffect(() => {
@@ -68,8 +70,8 @@ function GrooveGrid({ check }: { check: Extract<StepCheck, { kind: 'groove' }> }
     <div className="groove">
       <div className="count">{[1, 2, 3, 4].map((n) => <span key={n}>{n}</span>)}</div>
       {check.parts.map((part) => (
-        <div key={part.pad} className="groove-row" style={{ '--pad': PAD_COLORS[part.pad % 8] } as React.CSSProperties}>
-          <b>{PAD_NAMES[part.pad]}</b>
+        <div key={part.pad} className="groove-row" style={{ '--pad': colors[part.pad] } as React.CSSProperties}>
+          <b>{names[part.pad]}</b>
           <div className="groove-lane">
             {part.beats.map((beat) => <i key={beat} style={{ left: `${beat * 25}%` }} />)}
           </div>
