@@ -37,7 +37,13 @@ Compas removes the wall. There is one screen. The red button records. What you p
 
 One row for the pads and three layers for the keys, each with its own instrument. Count-in, metronome, tap tempo, quantize, undo and redo. The loop is saved when you close the app.
 
-**Easy mode** is for when you are still learning to play in time. Turn it on next to Quantize and every note you record lands on the grid (1/16 when Quantize is off), lasts a whole number of steps, stretches to meet the next note when it stopped just short, and is cut where the same note plays again. A double hit on one step keeps the louder one. With Easy mode on, *Snap what is recorded* tidies lengths too.
+The first recording in an empty loop sets its length. The timeline grows while you play, and when you stop recording every bar you reached is kept, at least 2 and at most 16. Stopping within the first beat of a new bar does not count that bar. After that the length only changes when you pick another one.
+
+**Easy mode** is for when you are still learning to play in time. Turn it on next to Quantize and every note you record lands on the grid (1/16 when Quantize is off; beats and eighths pull from further away, so a hit a bit off the beat goes to the beat), lasts a whole number of steps, stretches to meet the next note when it stopped just short, and is cut where the same note plays again. A double hit on one step keeps the louder one. When the take ends, Easy mode looks at it as a whole: a stretch where you rushed or dragged by up to a sixteenth is moved back in time, and a hit one step away from where the same sound sits in two or more other bars goes back to the pattern. Undo takes back the whole take. With Easy mode on, *Snap what is recorded* tidies lengths too.
+
+**Chord pads.** Switch the pads from *Drums* to *Chords* (the toggle above them) and they play the chords of the key on the armed keys layer: bank A the triads in order (I, ii, iii, IV, V, vi, vii° and I an octave up), bank B the same with a seventh. Each pad shows its chord and numeral and lights like a traffic light, on screen and on the MPK: green for home, yellow for away, red for tension. Lessons always keep drum pads.
+
+**Step edit on the pads.** The same toggle has *Steps*: each pad becomes a sixteenth of one bar (bank A steps 1-8, bank B 9-16) and pressing it adds or removes a hit of the chosen drum sound, one undo step each. Pick the sound under the pads (it starts on the last pad you played) and move between bars with ‹ ›. Filled steps light in the sound's colour, empty ones go dark, and while the loop plays a white light walks over the steps, on screen and on the MPK.
 
 Not sure where to begin? **Starter loops** fills all four layers with a beat, chords, a bass line and a melody in one of 17 styles, each with its own tempo, key and sounds. Mute a layer and play it yourself, or open edit mode and change it.
 
@@ -55,9 +61,20 @@ Ten short lessons, from finding C to recording a full loop. Each step checks rea
 
 ### Edit mode for the takes that were almost right
 
-Drag a hit or a note to move it in time. It snaps to the quantize grid and wraps around the loop. Drag over empty space to select several, press Delete to remove them. Every change is one undo step.
+Drag a hit or a note to move it in time. It snaps to the quantize grid and wraps around the loop. Drag over empty space to select several, press Delete to remove them. **Duplicate** (Ctrl+D) copies the selection right after itself, a beat, half a bar or whole bars later, and selects the copy so you can drag it on. **Stretch ×2** and **Shrink ÷2** change how long the selection lasts, from its first note. Every change is one undo step.
 
 ![Edit mode with two notes selected in the melody layer](docs/screenshots/edit.png)
+
+### Groove: a step sequencer of its own
+
+The **Groove** tab is a groovebox-style sequencer with its own pattern, apart from the loop. Four drum tracks (each one pad of the kit you pick) and three synth tracks, 16 or 32 steps.
+
+- Click a step to turn a hit on. On a synth track, pick a step and play a key or a chord to put it there.
+- On the MPK the 16 pads are the steps of the picked track, lit in its colour, with a white light following the playhead. A drum pad turns its hit on or off; hold a synth pad and play keys to fill it.
+- With **Record** on, what you play on the keys lands on the nearest step, as long as you held it.
+- The knobs shape the picked synth track, the encoder picks the track (SHIFT + encoder changes the kit), and Play, Record and Undo work as in the loop.
+
+![Groove with a pattern on all seven tracks, the first synth track picked](docs/screenshots/groove.png)
 
 ### Pro mode when you are ready
 
@@ -72,7 +89,7 @@ In DAW mode the controller and the app stay in sync in both directions.
 | On the MPK | In Compas |
 | --- | --- |
 | Keys, pads (both banks), pitch and mod wheels, sustain pedal | Played with velocity, bend, vibrato and sustain |
-| 8 knobs | Tone, resonance, attack, release, reverb, delay, keys volume, pads volume |
+| 8 knobs | Tone, resonance, attack, release, reverb, delay and volume of the armed layer; each layer keeps its own. Picking a sound sets the first six to that sound's recommended values. Pads volume is shared by the whole loop |
 | RECORD, OVERDUB, PLAY, UNDO | The same actions. With SHIFT: Quantize, Redo |
 | TAP TEMPO, and SHIFT + TAP | Sets the tempo, toggles the metronome |
 | LOOP | Steps the loop length: 1, 2, 4, 8 bars |
@@ -80,6 +97,8 @@ In DAW mode the controller and the app stay in sync in both directions.
 | − / + | Tempo down or up |
 | OCT − / OCT +, BANK A/B, SHIFT + PAD 2, 3, 4, 5 and 7 | Octave, bank, pad mode, Chord and Scale are mirrored on screen |
 | The screen | Shows transport state, what you are playing, tempo and key |
+| The pad lights | Each pad takes the colour of its kind of sound in the chosen kit (kick red, snare orange, hi-hat yellow, your own samples grey), the same as on screen, and flashes white when it plays. Turn it off in Setup |
+| The button lights | PLAY lit while the loop runs, RECORD while recording (blinking during the count-in), UNDO when there is something to undo, TAP TEMPO blinking the beat |
 
 The whole on-screen controller also works with a mouse and the computer keyboard, so you can use Compas with no hardware at all.
 
@@ -96,7 +115,7 @@ npm run app
 
 With an MPK mini IV:
 
-1. Close any DAW first. On Windows an open DAW locks the MIDI ports.
+1. Close any DAW first. On Windows an open DAW locks the MIDI ports. To hand the MPK to another program without closing Compas, press **Disconnect** in Setup.
 2. Plug the MPK in and press **PLUGIN/DAW** until it lights red (DAW mode).
 3. Open Compas. The device name appears in the top right corner.
 
@@ -139,7 +158,8 @@ Installed apps see a new release once its installer for their platform is attach
 
 ## Good to know
 
-- **Sounds are synthesized.** 22 instruments (keys, overdriven and clean guitars, electric, upright, slap and 808 basses, synths, pads) and six drum kits are generated in the app, which is why it is small and works offline. They are good for practice and sketching, not a replacement for sampled instruments. You can load your own audio files onto the pads.
+- **Sounds are synthesized.** 51 instruments (keys, organs and a harpsichord, overdriven, clean, chorus and wah guitars, electric, upright, slap, 808 and Reese basses, synths, pads, flute, sax, clarinet, trumpet, choirs and FX such as risers and zaps), some with their own tremolo, phaser, auto-wah or bitcrusher, and 16 drum kits (among them house, brushes, cinematic, 8-bit and two FX kits, some with their own drive, bitcrusher or low-pass) are generated in the app, which is why it is small and works offline. They are good for practice and sketching, not a replacement for sampled instruments. You can load your own audio files onto the pads.
+- **Everything is saved.** Settings, lessons completed, your loop and your Groove pattern are kept on your computer, across restarts and updates. Groove and Learn can be turned off in Setup, under Tabs; turning one off keeps what it holds.
 - **Scale, Chord and Arp run on the controller.** With the MPK connected, the notes arrive already processed. The app versions apply to on-screen playing, or to the MPK if you turn that on in Setup.
 - **ARP, LATCH and NOTE REPEAT are not mirrored.** The controller does not report those buttons to the computer. They work on the device as usual.
 - **Chord and Scale are mirrored as toggles.** The controller sends the same message for on and off, so if the two ever disagree, press the on-screen button once.

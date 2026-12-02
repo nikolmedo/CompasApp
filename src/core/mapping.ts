@@ -170,7 +170,8 @@ export function resolve(event: MidiEvent, role: PortRole, mapping: Mapping): Res
         if (event.controller === DAW.minus) return event.value === 127 ? { target: 'step', direction: -1 } : null
         if (event.controller === DAW.plus) return event.value === 127 ? { target: 'step', direction: 1 } : null
       }
-      const knob = mapping.knobCCs.indexOf(event.controller)
+      // The DIN port repeats some messages; a relative knob read there too would turn twice.
+      const knob = role === 'din' ? -1 : mapping.knobCCs.indexOf(event.controller)
       if (knob >= 0) {
         const relative = mapping.knobMode === 'Rel'
         return { target: 'knob', index: knob, value: relative ? relativeDelta(event.value) : event.value, relative }
@@ -183,12 +184,13 @@ export function resolve(event: MidiEvent, role: PortRole, mapping: Mapping): Res
     case 'pc': {
       const action = findAction(mapping, 'pc', event.channel, event.program, role)
       if (action) return { target: 'action', id: action }
-      return role === 'performance' ? { target: 'program', program: event.program } : null
+      // Only pads in Prog Chng mode send program changes, always on the pad channel.
+      return role === 'performance' && event.channel === mapping.padChannel ? { target: 'program', program: event.program } : null
     }
     case 'pitchbend':
       return role === 'performance' ? { target: 'pitchbend', value: event.value / 8192 } : null
     case 'pressure': {
-      if (role !== 'performance') return null
+      if (role !== 'performance' || event.channel !== mapping.padChannel) return null
       const index = event.note === null ? null : mapping.padNotes.indexOf(event.note)
       if (index === -1) return null
       return { target: 'padPressure', index, value: event.value }

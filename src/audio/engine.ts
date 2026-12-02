@@ -1,5 +1,5 @@
 import { midiToFreq } from '../core/theory'
-import { instrumentById, kitById, type DrumSpec, type InstrumentSpec } from './sounds'
+import { instrumentById, kitById, type DrumSpec, type InstrumentSpec, type KitSpec } from './sounds'
 
 /** Per-channel sound shaping driven by the knobs. All values are 0-1 with 0.5 neutral where it applies. */
 export interface ChannelShape {
@@ -19,8 +19,8 @@ interface Channel {
 }
 
 interface Voice {
-  /** Every oscillator to stop on release, including LFO and FM modulator. */
-  oscs: OscillatorNode[]
+  /** Every source to stop on release, including LFOs, the FM modulator and breath noise. */
+  oscs: AudioScheduledSourceNode[]
   /** The audible oscillators, in the order of `spec.oscs`. */
   carriers: OscillatorNode[]
   amp: GainNode
@@ -35,6 +35,19 @@ const METAL_RATIOS = [2, 3, 4.16, 5.43, 6.79, 8.21]
 
 const driveCurves = new Map<number, Float32Array<ArrayBuffer>>()
 /** Soft-clipping curve for an overdrive amount of 0-1, built once per amount. */
+const crushCurves = new Map<number, Float32Array<ArrayBuffer>>()
+/** A staircase transfer curve: the voice only takes 2^bits levels, the grit of early samplers and game consoles. */
+function crushCurve(bits: number): Float32Array<ArrayBuffer> {
+  let curve = crushCurves.get(bits)
+  if (!curve) {
+    const steps = 2 ** (bits - 1)
+    curve = new Float32Array(4096)
+    for (let i = 0; i < curve.length; i++) curve[i] = Math.round(((i / (curve.length - 1)) * 2 - 1) * steps) / steps
+    crushCurves.set(bits, curve)
+  }
+  return curve
+}
+
 function driveCurve(amount: number): Float32Array<ArrayBuffer> {
   let curve = driveCurves.get(amount)
   if (!curve) {
@@ -243,10 +256,115 @@ export class Engine {
       low.connect(high)
       out = high
     }
+    const oscs: AudioScheduledSourceNode[] = []
+    const lfo = (hz: number, depth: number) => {
+      const source = ctx.createOscillator()
+      source.frequency.value = hz
+      const amount = ctx.createGain()
+      amount.gain.value = depth
+      source.connect(amount)
+      source.start(time)
+      oscs.push(source)
+      return amount
+    }
+    if (spec.crush) {
+      // The staircase is spread over the full -1..1 range, so the voice is raised into it and
+      // brought back down after; otherwise quiet tails would round to silence.
+      const push = ctx.createGain()
+      push.gain.value = 3
+      const crusher = ctx.createWaveShaper()
+      crusher.curve = crushCurve(spec.crush)
+      const trim = ctx.createGain()
+      trim.gain.value = 1 / 3
+      out.connect(push)
+      push.connect(crusher)
+      crusher.connect(trim)
+      out = trim
+    }
+    if (spec.wah) {
+      // Sweeps the tone filter by octaves, on top of its envelope.
+      lfo(spec.wah[0], spec.wah[1] * 1200).connect(filter.detune)
+    }
+    if (spec.phaser) {
+      // Four all-pass stages mixed with the dry sound cut notches that move with the LFO.
+      const [hz, depth] = spec.phaser
+      const sum = ctx.createGain()
+      sum.gain.value = 0.7
+      out.connect(sum)
+      const sweep = lfo(hz, 700 * depth)
+      let stage: AudioNode = out
+      for (let i = 0; i < 4; i++) {
+        const pass = ctx.createBiquadFilter()
+        pass.type = 'allpass'
+        pass.frequency.value = 900
+        pass.Q.value = 0.7
+        sweep.connect(pass.frequency)
+        stage.connect(pass)
+        stage = pass
+      }
+      stage.connect(sum)
+      out = sum
+    }
+    if (spec.tremolo) {
+      const [hz, depth] = spec.tremolo
+      const wobble = ctx.createGain()
+      wobble.gain.value = 1 - depth / 2
+      lfo(hz, depth / 2).connect(wobble.gain)
+      out.connect(wobble)
+      out = wobble
+    }
     out.connect(channel.input)
 
-    const oscs: OscillatorNode[] = []
     const carriers: OscillatorNode[] = []
+    // Voices go through parallel band-passes, one per formant, before the tone filter.
+    let input: AudioNode = filter
+    if (spec.formants) {
+      input = ctx.createGain()
+      for (const [hz, q, gain] of spec.formants) {
+        const band = ctx.createBiquadFilter()
+        band.type = 'bandpass'
+        band.frequency.value = hz
+        band.Q.value = q
+        const level = ctx.createGain()
+        level.gain.value = gain
+        input.connect(band)
+        band.connect(level)
+        level.connect(filter)
+      }
+    }
+    if (spec.breath) {
+      const [hz, q, gain] = spec.breath
+      const air = ctx.createBufferSource()
+      air.buffer = this.noise
+      air.loop = true
+      const band = ctx.createBiquadFilter()
+      band.type = 'bandpass'
+      band.frequency.value = hz
+      band.Q.value = q
+      const level = ctx.createGain()
+      level.gain.value = gain
+      air.connect(band)
+      band.connect(level)
+      level.connect(filter)
+      air.start(time, Math.random() * 0.5)
+      oscs.push(air)
+    }
+    // Chorus: a slow LFO bends alternate oscillators in opposite directions, so the copies
+    // drift against each other the way a chorus pedal's delayed copy does.
+    let chorusUp: GainNode | undefined
+    let chorusDown: GainNode | undefined
+    if (spec.chorus) {
+      const lfo = ctx.createOscillator()
+      lfo.frequency.value = 0.7
+      chorusUp = ctx.createGain()
+      chorusUp.gain.value = spec.chorus
+      chorusDown = ctx.createGain()
+      chorusDown.gain.value = -spec.chorus
+      lfo.connect(chorusUp)
+      lfo.connect(chorusDown)
+      lfo.start(time)
+      oscs.push(lfo)
+    }
     let lfoGain: GainNode | undefined
     if (spec.vibrato || this.vibratoDepth > 0) {
       const lfo = ctx.createOscillator()
@@ -269,10 +387,12 @@ export class Engine {
       }
       osc.detune.value = part.detune + this.bendCents
       lfoGain?.connect(osc.detune)
+      const chorus = carriers.length % 2 ? chorusDown : chorusUp
+      chorus?.connect(osc.detune)
       const gain = ctx.createGain()
       gain.gain.value = part.gain
       osc.connect(gain)
-      gain.connect(filter)
+      gain.connect(input)
       if (spec.fm && part === spec.oscs[0]) {
         const modulator = ctx.createOscillator()
         modulator.frequency.value = frequency * spec.fm.ratio
@@ -294,8 +414,12 @@ export class Engine {
   private releaseVoice(voice: Voice, time: number) {
     if (voice.released) return
     voice.released = true
-    voice.amp.gain.cancelScheduledValues(time)
-    voice.amp.gain.setTargetAtTime(0, time, voice.releaseTime / 4)
+    // Hold the level the attack reached: cancelling the ramp outright would drop a note
+    // released mid-attack (slow pads, a high Attack knob) back to silence.
+    const gain = voice.amp.gain
+    if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(time)
+    else gain.cancelScheduledValues(time)
+    gain.setTargetAtTime(0, time, voice.releaseTime / 4)
     for (const osc of voice.oscs) osc.stop(time + voice.releaseTime * 1.5 + 0.1)
   }
 
@@ -358,10 +482,49 @@ export class Engine {
     this.sustained.clear()
   }
 
+  private kitBuses = new Map<string, AudioNode>()
+
+  /** Where a kit's synthesized pads go: straight to the channel, or through the kit's drive, crush and low-pass. */
+  private kitBus(channelId: string, kit: KitSpec): AudioNode {
+    const input = this.channel(channelId).input
+    if (!kit.drive && !kit.crush && !kit.lowpass) return input
+    const key = `${channelId}:${kit.id}`
+    let bus = this.kitBuses.get(key)
+    if (bus) return bus
+    const { ctx } = this
+    bus = ctx.createGain()
+    let out: AudioNode = bus
+    const shape = (curve: Float32Array<ArrayBuffer>, push: number, trim: number) => {
+      const up = ctx.createGain()
+      up.gain.value = push
+      const shaper = ctx.createWaveShaper()
+      shaper.curve = curve
+      const down = ctx.createGain()
+      down.gain.value = trim
+      out.connect(up)
+      up.connect(shaper)
+      shaper.connect(down)
+      out = down
+    }
+    if (kit.drive) shape(driveCurve(kit.drive), 1.6, 1 / (1 + kit.drive))
+    if (kit.crush) shape(crushCurve(kit.crush), 1.5, 1 / 1.5)
+    if (kit.lowpass) {
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.value = kit.lowpass
+      out.connect(filter)
+      out = filter
+    }
+    out.connect(input)
+    this.kitBuses.set(key, bus)
+    return bus
+  }
+
   drum(channelId: string, kitId: string, padIndex: number, velocity: number, time = this.ctx.currentTime, group?: string) {
-    const out = this.channel(channelId).input
     const sample = this.samples.get(padIndex)
     if (sample) {
+      // The player's own audio files play as recorded, without the kit's effects.
+      const out = this.channel(channelId).input
       const source = this.ctx.createBufferSource()
       source.buffer = sample
       const gain = this.ctx.createGain()
@@ -372,8 +535,10 @@ export class Engine {
       source.start(time)
       return
     }
-    const spec: DrumSpec | undefined = kitById(kitId).pads[padIndex]
+    const kit = kitById(kitId)
+    const spec: DrumSpec | undefined = kit.pads[padIndex]
     if (!spec) return
+    const out = this.kitBus(channelId, kit)
     const level = 0.3 + 0.7 * velocity
     if (spec.tone) {
       const [from, to, decay, gain, type = 'sine'] = spec.tone

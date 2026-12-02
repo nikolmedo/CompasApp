@@ -1,7 +1,7 @@
 import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
-import { connectMidi } from '../state/performer'
-import { set, useStore, type Lang, type LearnTarget } from '../state/store'
+import { connectMidi, disconnectMidi } from '../state/performer'
+import { set, setTabShown, useStore, type Lang, type LearnTarget } from '../state/store'
 import { checkForUpdates, installUpdate } from '../state/updates'
 
 const sameTarget = (a: LearnTarget | null, b: LearnTarget) =>
@@ -18,12 +18,15 @@ function Device() {
       <div className="row">
         <span className={`dot${inputs.length ? ' on' : ''}`} />
         <strong className="grow">{inputs.length ? t('connected') : t('noDevice')}</strong>
-        <button type="button" onClick={() => void connectMidi()}>{t('connect')}</button>
+        {status === 'ready'
+          ? <button type="button" title={t('disconnectHint')} onClick={() => void disconnectMidi()}>{t('disconnect')}</button>
+          : <button type="button" onClick={() => void connectMidi()}>{t('connect')}</button>}
       </div>
       {status === 'unsupported' && <p className="error">{t('unsupported')}</p>}
       {status === 'denied' && <p className="error">{t('denied')}</p>}
       {busy && <p className="error" role="alert">{t('busy')}</p>}
       {status === 'ready' && inputs.length === 0 && <p className="hint">{t('noDeviceHint')}</p>}
+      {status === 'released' && <p className="hint">{t('disconnectedHint')}</p>}
       {inputs.length > 0 && (
         <>
           <h3>{t('ports')}</h3>
@@ -36,6 +39,7 @@ function Device() {
     </section>
   )
 }
+
 
 function Mapping() {
   const t = useT()
@@ -95,11 +99,23 @@ function Options() {
   const lang = useStore((s) => s.lang)
   const deviceDisplay = useStore((s) => s.deviceDisplay)
   const keyMarks = useStore((s) => s.keyMarks)
+  const padLights = useStore((s) => s.padLights)
+  const showGroove = useStore((s) => s.showGroove)
+  const showLessons = useStore((s) => s.showLessons)
   return (
     <section>
       <h2>{t('options')}</h2>
+      <p className="hint">{t('savedSettings')}</p>
+      <h3>{t('tabs')}</h3>
+      <label className="check"><input type="checkbox" checked={showGroove} onChange={(e) => setTabShown('groove', e.target.checked)} />{t('showGroove')}</label>
+      <p className="hint">{t('showGrooveHint')}</p>
+      <label className="check"><input type="checkbox" checked={showLessons} onChange={(e) => setTabShown('learn', e.target.checked)} />{t('showLessons')}</label>
+      <p className="hint">{t('showLessonsHint')}</p>
+      <h3>MPK</h3>
       <label className="check"><input type="checkbox" checked={deviceDisplay} onChange={(e) => set({ deviceDisplay: e.target.checked })} />{t('deviceDisplay')}</label>
       <p className="hint">{t('deviceDisplayHint')}</p>
+      <label className="check"><input type="checkbox" checked={padLights} onChange={(e) => set({ padLights: e.target.checked })} />{t('padLights')}</label>
+      <p className="hint">{t('padLightsHint')}</p>
       <label className="check"><input type="checkbox" checked={keyMarks} onChange={(e) => set({ keyMarks: e.target.checked })} />{t('keyMarks')}</label>
       <p className="hint">{t('keyMarksHint')}</p>
       <label className="check"><input type="checkbox" checked={clockOut} onChange={(e) => set({ clockOut: e.target.checked })} />{t('clockOut')}</label>

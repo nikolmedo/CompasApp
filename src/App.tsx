@@ -2,9 +2,11 @@ import { useEffect } from 'react'
 import { useT } from './i18n/strings'
 import { useLesson } from './lessons/runner'
 import { connectMidi, dismissToast, keyDown, keyUp, padDown, padUp, redo, releaseAllUiInputs, setOctave, togglePlay, toggleRecord, undo } from './state/performer'
-import { set, useStore, type View } from './state/store'
+import { useShallow } from 'zustand/react/shallow'
+import { set, useStore, visibleViews } from './state/store'
 import { installUpdate, startUpdateChecks } from './state/updates'
 import { Controller } from './ui/Controller'
+import { Groove } from './ui/Groove'
 import { Learn } from './ui/Learn'
 import { Tracks, Transport } from './ui/Loop'
 import { Setup } from './ui/Setup'
@@ -78,7 +80,7 @@ function Header() {
   const mode = useStore((s) => s.mode)
   const lang = useStore((s) => s.lang)
   const device = useStore((s) => s.inputs[0]?.name)
-  const views: View[] = ['play', 'learn', 'setup']
+  const views = useStore(useShallow(visibleViews))
   return (
     <header className="app-header">
       <span className="brand">Compas</span>
@@ -177,6 +179,7 @@ export function App() {
             <SidePanel />
           </div>
         )}
+        {view === 'groove' && <Groove />}
         {view === 'learn' && <Learn />}
         {view === 'setup' && <Setup />}
       </main>

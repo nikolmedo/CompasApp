@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react'
-import { PAD_NAMES } from '../audio/sounds'
 import { ARP_MODES, DIVISIONS, type ArpMode, type ArpSettings, type Division, type StepState } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { TIPS, useT } from '../i18n/strings'
@@ -8,6 +7,9 @@ import {
   clearAll, clearPadSample, exportMidi, exportWav, loadPadSample, openSong, quantizeAll, saveSong, setArp, signal, startFresh,
 } from '../state/performer'
 import { set, useStore, type Panel } from '../state/store'
+import { useDeviceOwnsKeys } from './hardware'
+import { Info } from './Info'
+import { usePadNames } from './pads'
 
 function runTipAction(action: NonNullable<Tip['action']>) {
   const state = useStore.getState()
@@ -27,10 +29,13 @@ function runTipAction(action: NonNullable<Tip['action']>) {
 
 function Coach() {
   const t = useT()
-  const tip = useStore((s) => s.tip)
+  const stored = useStore((s) => s.tip)
   const lang = useStore((s) => s.lang)
   const done = useStore((s) => Object.keys(s.lessonsDone).length)
   const allDone = useStore((s) => LESSONS.every((lesson) => s.lessonsDone[lesson.id]))
+  const showLessons = useStore((s) => s.showLessons)
+  // The coach refreshes once audio starts; until then the stored first tip must not point to hidden lessons.
+  const tip: Tip = !showLessons && stored.action === 'openLessons' ? { id: 'startFree' } : stored
   const [title, body] = TIPS[tip.id][lang]
   return (
     <div className="coach">
@@ -44,7 +49,7 @@ function Coach() {
         )}
       </article>
       {/* Once every lesson is done the shortcut has nothing left to offer; Learn still lists them. */}
-      {!allDone && (
+      {showLessons && !allDone && (
         <button type="button" className="lesson-progress" onClick={() => set({ view: 'learn' })}>
           <span>{t('lessonsTitle')}</span>
           <span className="pips">{LESSONS.map((lesson, i) => <i key={lesson.id} className={i < done ? 'done' : ''} />)}</span>
@@ -64,6 +69,7 @@ function ArpPanel() {
   const pro = useStore((s) => s.mode === 'pro')
   const freeze = useStore((s) => s.freeze)
   const repeatDivision = useStore((s) => s.repeatDivision)
+  const locked = useDeviceOwnsKeys()
   const change = (patch: Partial<ArpSettings>) => set({ arp: { ...arp, ...patch } })
   const number = (label: string, key: 'octaves' | 'swing' | 'gate' | 'mutatePercent' | 'randomPercent' | 'accentAmount', min: number, max: number) => (
     <label className="row">
@@ -76,7 +82,9 @@ function ArpPanel() {
     change({ steps: arp.steps.map((step, i) => (i === index ? { ...step, ...patch } : step)) })
 
   return (
-    <div className="form">
+    <>
+    {locked && <p className="locked-note">{t('arpLocked')} <Info label={t('whyDisabled')} text={t('arpOnDevice')} /></p>}
+    <fieldset className="form plain" disabled={locked}>
       <label className="row">
         <span>{t('mode')}</span>
         <select value={arp.mode} onChange={(e) => change({ mode: e.target.value as ArpMode })}>
@@ -134,7 +142,8 @@ function ArpPanel() {
           )}
         </>
       )}
-    </div>
+    </fieldset>
+    </>
   )
 }
 
@@ -142,6 +151,7 @@ function Samples() {
   const t = useT()
   const bank = useStore((s) => s.bank)
   const names = useStore((s) => s.sampleNames)
+  const padNames = usePadNames()
   const input = useRef<HTMLInputElement>(null)
   const target = useRef(0)
   const [failed, setFailed] = useState(false)
@@ -163,7 +173,7 @@ function Samples() {
         return (
           <div key={index} className="row">
             <span className="mono">{slot + 1}</span>
-            <span className="grow">{names[index] ?? PAD_NAMES[index]}</span>
+            <span className="grow">{padNames[index]}</span>
             {names[index]
               ? <button type="button" onClick={() => clearPadSample(index)}>{t('remove')}</button>
               : <button type="button" onClick={() => { target.current = index; input.current?.click() }}>{t('load')}</button>}

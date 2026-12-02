@@ -125,3 +125,34 @@ export function romanNumeral(notes: number[], key: number, scale: ScaleId): stri
   const numeral = minor || diminished ? ROMAN[degree].toLowerCase() : ROMAN[degree]
   return diminished ? `${numeral}°` : numeral
 }
+
+export type ChordRole = 'tonic' | 'subdominant' | 'dominant'
+
+export interface ChordPad {
+  notes: number[]
+  name: string
+  numeral: string
+  /** Home (tonic), away (subdominant) or tension (dominant), from the root's distance to the key. */
+  role: ChordRole
+}
+
+const ROLE_BY_INTERVAL: ChordRole[] = [
+  'tonic', 'dominant', 'subdominant', 'tonic', 'tonic', 'subdominant', 'dominant', 'dominant', 'tonic', 'tonic', 'dominant', 'dominant',
+]
+/** Lowest chord root: the octave below middle C, so the chords sit under a melody. */
+const CHORD_PAD_BASE = 48
+
+/**
+ * The chord a pad plays in chord pad mode: the scale's degrees in order on pads 1-7, the tonic an octave up on pad 8;
+ * triads on bank A (0-7), the same chords with a seventh on bank B (8-15). Stacking thirds needs seven notes,
+ * so other scales take the major or natural minor scale that shares their third.
+ */
+export function chordPad(index: number, key: number, scale: ScaleId): ChordPad {
+  const steps: readonly number[] = SCALES[scale]
+  const parent: ScaleId = steps.length === 7 ? scale : steps.includes(4) ? 'Maj' : 'Aeol'
+  const degrees = SCALES[parent]
+  const slot = index % 8
+  const root = CHORD_PAD_BASE + key + degrees[slot % 7] + (slot === 7 ? 12 : 0)
+  const notes = chordFor(root, { type: index < 8 ? '1-3-5' : '+7', key, scale: parent, inversion: 0 })
+  return { notes, name: chordName(notes), numeral: romanNumeral(notes, key, parent), role: ROLE_BY_INTERVAL[pitchClass(root - key)] }
+}

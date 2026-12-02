@@ -38,6 +38,7 @@ src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   coach.ts               Lesson scoring and the next-step suggestion rules
   update.ts              Update state: latest-release check per platform, background updater events
   presets.ts             Starter loops by genre, described as drum grids, chord symbols and figures
+  groove.ts              The Groove view's step patterns: tracks, steps, events per window, validation
   core.test.ts           Tests for everything above
 src/audio/
   engine.ts              Synth voices, drums, FX. Works on any BaseAudioContext
@@ -45,12 +46,13 @@ src/audio/
 src/state/
   store.ts               Zustand store: all app state, persistence
   performer.ts           Transport, scheduler, recording, undo, MIDI input, export
-  deviceDisplay.ts       Keeps the MPK screen in step with the store
+  deviceDisplay.ts       Keeps the MPK screen and pad lights in step with the store
+  padLook.ts             What each pad does and how it looks: drums, chord pads or step edit (`padPlay`)
 src/lessons/
   lessons.ts             Lesson content (data, English + Spanish)
   runner.ts              Runs a lesson step and decides pass or fail
 src/i18n/strings.ts      Every UI string, in `es` and `en`
-src/ui/                  React views: Controller, Loop, SidePanel, Learn, Setup
+src/ui/                  React views: Controller, Loop, Groove, SidePanel, Learn, Setup
 ```
 
 ### How a note travels
@@ -68,6 +70,7 @@ src/ui/                  React views: Controller, Loop, SidePanel, Learn, Setup
 - **State lives in the store.** Non-serializable things (audio nodes, MIDI ports, timers, undo stacks) live in module scope inside `performer.ts`.
 - **Hot paths skip React.** Scheduled notes light pads and keys by toggling a class on `[data-pad]` / `[data-key]` elements (`flash` in `performer.ts`). The playhead is moved in a `requestAnimationFrame` loop.
 - **Every edit to recorded notes is one undo step.** Call `pushUndo()` before changing `tracks[].notes`.
+- **Groove is separate data.** The Groove view has its own pattern (`state.groove`) and engine channels (`groove:drums`, `groove:<track>`). In that view Play, Record, the pads, keys, knobs and encoder work on the pattern; never let it write to `tracks`.
 - **One engine, two modes.** Guided and Pro share all logic. Pro only shows more controls. Do not fork behaviour by mode.
 
 ## MPK mini IV protocol
@@ -93,7 +96,7 @@ The User Guide does not publish these. They come from Akai's control scripts for
 | TAP TEMPO | 82 | |
 | Pads | notes 36 to 51, channel 10 | Performance port. Bank A is 36 to 43 |
 
-The same control message can arrive on more than one control port. `isEcho` in `performer.ts` drops the copy.
+The same control message can arrive on more than one control port. `isEcho` in `performer.ts` drops the copy. The DIN port repeats some messages too (at least sustain), so `resolve` ignores knobs there. Pad pressure and program changes are only taken from the pad channel.
 
 **SysEx.** Frame: `F0 47 00 5D <id> <lenHi> <lenLo> <payload> F7`.
 
@@ -107,6 +110,9 @@ The same control message can arrive on more than one control port. `isEcho` in `
 | App to device | `1C` | owner + 16-byte id | Take the screen (`02`) or give it back (`00`) |
 | App to device | `10` | font, line, ASCII, `00` | Text for a row |
 | App to device | `14` | font, line, justify, fg, bg | Row colours, each as 5-6-5 (`r*31`, `g*63`, `b*31`) |
+| App to device | `70` | pad, two RGB colours | Pad light. Each channel 0-255 as two 7-bit bytes. From Akai's MPK Play web tool. Works on the DAW port (`MIDIOUT2`), checked on a device; ports 3 and 4 did nothing. The second colour is untested. `deviceDisplay.ts` paints `padColorsOf` and flashes `PAD_LIGHT_HIT` |
+
+**Button lights** are not SysEx: Note On on channel 7 (`96 <button> 7F`) lights a button and Note Off (`86 <button> 00`) turns it off, with Akai MPK Play's button ids (UNDO 6, PLAY 9, RECORD 11, TAP TEMPO 13). Read from that tool and checked on a device on the DAW port (`MIDIOUT2`).
 
 **Not sent by the device:** ARP, LATCH, NOTE REPEAT and Full Level. Do not try to mirror them. Pads that always report velocity 127 can mean Full Level is on or simply that the pads saturate on a normal hit; the two look identical from the computer, so the app does not guess which. If you need a new report, capture it with the MIDI monitor in Setup and add the real bytes to a test.
 
@@ -114,11 +120,12 @@ The same control message can arrive on more than one control port. `isEcho` in `
 
 | Task | Where | Remember |
 | --- | --- | --- |
-| Add an instrument or kit | `src/audio/sounds.ts` | Data only. A kit needs 16 pads. `drive` + `cabinet` make a guitar amp, `pitchDrop` a plucked or 808 attack, `metal` a cymbal |
+| Add an instrument or kit | `src/audio/sounds.ts` | Data only. An instrument needs its row in `SOUND_SETTINGS` (recommended knobs; a test checks it). A kit needs a `reverb`, may take kit-wide `drive`, `crush` and `lowpass`, and needs 16 pads, in the `PAD_NAMES` layout or with its own `kinds` and `names` (they set the pad colours and labels). `drive` + `cabinet` make a guitar amp, `pitchDrop` a plucked or 808 attack, `metal` a cymbal. `tremolo`, `phaser`, `wah` and `crush` add that effect to the patch. Patches are original: never copy presets or samples from other products |
 | Add a starter loop | `PRESETS` in `src/core/presets.ts` | Drum strings are 16 or 32 steps. The second sound must be a bass. Original genre idioms only, no transcriptions of songs |
 | Add a lesson | `src/lessons/lessons.ts` | Text in `es` and `en`. Use an existing `StepCheck` kind when possible |
 | Add a UI string | `src/i18n/strings.ts` | Add to both `es` and `en`. The type forces it |
-| Add a persisted setting | `src/state/store.ts` | Add to `State`, `initial` and `PERSISTED` |
+| Add a persisted setting | `src/state/store.ts` | Add to `State`, `initial` and `PERSISTED`. Everything lives under the `compas.v1` local storage key, which Electron keeps in the user data folder across updates: never rename it, and validate in `load()` anything that may no longer fit. Do not persist what the MPK reports as a toggle (Scale, Chord) or the octave |
+| Refresh the README screenshots | Electron, 1347x845 at 2x | Clean profile, English, against `npm run dev`. Set each scene through the store modules and capture with `webContents.capturePage()` |
 | Change mapping defaults | `src/core/mapping.ts` | Bump `MAPPING_VERSION` so saved mappings are replaced |
 | Add a coach tip | `src/core/coach.ts` + `TIPS` in `strings.ts` | `suggest` is ordered by priority. Add a test |
 | Handle a new device message | `resolve` or `readDeviceReport` in `mapping.ts`, then `handleMidi` / `handleSysex` | Test with the captured bytes |
@@ -133,7 +140,8 @@ The same control message can arrive on more than one control port. `isEcho` in `
 ## Gotchas
 
 - **Vite dev and module identity.** After hot reload, importing a module by URL from the console can give a second copy with its own state. Restart the dev server before driving the app from DevTools.
-- **Windows MIDI is exclusive.** An open DAW locks the ports and `input.open()` rejects. The app shows this as `portBusy`.
+- **Windows MIDI is exclusive.** An open DAW locks the ports and `input.open()` rejects. The app shows this as `portBusy`. Setup's Disconnect (`disconnectMidi`) closes every port so another program can take them.
+- **Unplugging mid-press.** The device never sends the release of a key, pad, SHIFT or sustain held when the cable comes out. `releaseDevice` clears them when an input disappears; a stuck SHIFT used to keep the pads silent even after reconnecting.
 - **SysEx needs permission.** `electron/main.cjs` must allow `midi` and `midiSysex` in both the request and the check handler.
 - **SysEx bytes must be below `0x80`.** `screenText` folds text to ASCII and truncates. Keep it that way.
 - **`dist/` is the Vite bundle, `release/` is the installer.** Do not point electron-builder back at `dist`.

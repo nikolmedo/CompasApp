@@ -25,7 +25,10 @@ function createWindow() {
     backgroundColor: '#141518',
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.cjs') },
+    // The loop scheduler runs on a renderer timer: throttling it while the window is hidden drops notes.
+    webPreferences: {
+      contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, preload: path.join(__dirname, 'preload.cjs'),
+    },
   })
   // External links open in the system browser; the window never navigates away.
   win.webContents.setWindowOpenHandler(({ url }) => {

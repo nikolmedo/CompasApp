@@ -112,10 +112,13 @@ export interface CoachContext {
   lastTakeOffsetMs: number | null
   deviceConnected: boolean
   lessonsDone: number
+  /** Lessons can be turned off in Setup; then no tip points to them. */
+  lessonsEnabled: boolean
 }
 
 export type TipId =
   | 'startHere'
+  | 'startFree'
   | 'tryScale'
   | 'addDrums'
   | 'addBass'
@@ -148,6 +151,7 @@ export function suggest(ctx: CoachContext): Tip {
   const played = ctx.recentKeys.length + ctx.recentPads.length
 
   if (played === 0 && !hasDrums && melodic.length === 0) {
+    if (!ctx.lessonsEnabled) return { id: 'startFree' }
     return { id: 'startHere', action: ctx.lessonsDone === 0 ? 'openLessons' : undefined }
   }
 

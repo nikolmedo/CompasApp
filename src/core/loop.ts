@@ -20,7 +20,15 @@ export interface Track {
   volume: number
   muted: boolean
   notes: LoopNote[]
+  /**
+   * This layer's knobs, in `KNOBS` order without the last one (pad volume, shared by the whole loop).
+   * Absent until a knob is turned on this layer; until then it uses the loop's shared values.
+   */
+  knobs?: number[]
 }
+
+/** How many knobs each layer keeps for itself: all but the pad volume. */
+export const LAYER_KNOB_COUNT = 7
 
 export const GRIDS = { off: 0, '1/4': 1, '1/8': 0.5, '1/8T': 1 / 3, '1/16': 0.25, '1/16T': 1 / 6, '1/32': 0.125 } as const
 export type GridId = keyof typeof GRIDS
@@ -83,6 +91,117 @@ export function placeNote(notes: LoopNote[], played: LoopNote, grid: number, loo
 }
 
 /** Runs every note of a track through `placeNote` again, in time order: the assist applied after the fact. */
+const onStep = (pos: number, step: number) => Math.abs(pos / step - Math.round(pos / step)) < 1e-6
+/** How strongly a grid position pulls a hit: the beat most, then the eighth, then smaller steps. */
+const pull = (pos: number) => (onStep(pos, 1) ? 2 : onStep(pos, 0.5) ? 1.5 : 1)
+
+/**
+ * Easy mode's grid. Beats and eighths pull from further away than smaller steps, so a hit
+ * that is a bit off lands on the beat, while a sixteenth you land right on stays one.
+ * Returns an absolute (unwrapped) beat on the grid.
+ */
+export function magneticBeat(beat: number, grid: number): number {
+  const step = grid > 0 ? grid : ASSIST_GRID
+  let best = beat
+  let bestScore = Infinity
+  for (let k = Math.floor((beat - 1) / step); k <= Math.ceil((beat + 1) / step); k++) {
+    const pos = k * step
+    const score = Math.abs(beat - pos) / pull(pos)
+    if (score < bestScore - 1e-9) {
+      best = pos
+      bestScore = score
+    }
+  }
+  return best
+}
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * Takes the drift out of a take: a player who is still learning drifts ahead of or behind
+ * the click for a while, so a whole stretch lands a sixteenth off. Each hit is moved by the
+ * typical offset of the hits around it (half a bar either side) from the nearest eighth.
+ * Only spaced-out hits are measured: in a run of sixteenths an offset of a sixteenth is
+ * the rhythm, not drift. `beats` are raw absolute beats of one track, in any order.
+ */
+/** A hit with no other hit closer than about an eighth (notes of one chord count as one). */
+const spacedOut = (beats: number[], b: number) => beats.every((o) => Math.abs(o - b) < 0.05 || Math.abs(o - b) >= 0.45)
+
+export function steadyTiming(beats: number[]): number[] {
+  const sparse = beats.filter((b) => spacedOut(beats, b))
+  return beats.map((b) => {
+    const around = sparse.filter((o) => Math.abs(o - b) <= 2.5)
+    if (around.length < 3) return b
+    const drift = median(around.map((o) => o - Math.round(o * 2) / 2))
+    return Math.abs(drift) < 0.06 ? b : b - drift
+  })
+}
+
+const BAR_BEATS = 4
+
+/**
+ * Moves a hit one grid step when the other bars agree it belongs there: the same sound
+ * sits at that spot of the bar in two or more other bars and nowhere at the spot it was played.
+ * `context` is every note of the track, this take included, as loop positions.
+ */
+function followPattern(pos: number, note: number, context: { pos: number; note: number }[], step: number, loopBeats: number): number {
+  const bars = Math.floor(loopBeats / BAR_BEATS)
+  if (bars < 3) return pos
+  const barsWith = (at: number) => {
+    const bar = Math.floor(at / BAR_BEATS)
+    const offset = at - bar * BAR_BEATS
+    const found = new Set<number>()
+    for (const c of context) {
+      const cBar = Math.floor(c.pos / BAR_BEATS)
+      if (c.note === note && cBar !== bar && Math.abs(c.pos - cBar * BAR_BEATS - offset) < 1e-6) found.add(cBar)
+    }
+    return found.size
+  }
+  if (barsWith(pos) > 0) return pos
+  let best = pos
+  let votes = 1
+  for (const delta of [-step, step]) {
+    const moved = quantizeBeat(pos + delta, step, loopBeats)
+    const count = barsWith(moved)
+    if (count > votes) {
+      best = moved
+      votes = count
+    }
+  }
+  return best
+}
+
+/** One hit of a take as it was played, before easy mode touches it. `start` is a raw absolute beat. */
+export interface TakeHit {
+  start: number
+  duration: number
+  note: number
+  velocity: number
+}
+
+/**
+ * Easy mode's pass over a finished take of one track: drift out, hits pulled onto the beat,
+ * outliers back into the bar pattern, then placed one by one as during the take (lengths,
+ * gaps, overlaps and double hits). `base` is the track as it was before the take.
+ */
+export function assistTake(base: LoopNote[], hits: TakeHit[], grid: number, loopBeats: number, drums = false): LoopNote[] {
+  const step = grid > 0 ? grid : ASSIST_GRID
+  const raw = hits.map((h) => h.start)
+  const steady = steadyTiming(raw)
+  // The beat's pull is for single hits; inside a fast run it would drag notes onto each other.
+  const snap = (b: number, i: number) => (spacedOut(raw, raw[i]) ? magneticBeat(b, step) : b)
+  const placed = hits.map((h, i) => ({ pos: quantizeBeat(snap(steady[i], i), step, loopBeats), note: h.note }))
+  const context = [...base.map((n) => ({ pos: n.start, note: n.note })), ...placed]
+  return hits.reduce((notes, h, i) => {
+    const start = followPattern(placed[i].pos, h.note, context, step, loopBeats)
+    return placeNote(notes, { ...h, start }, step, loopBeats, drums)
+  }, base)
+}
+
 export function tidyNotes(notes: LoopNote[], grid: number, loopBeats: number, drums = false): LoopNote[] {
   return [...notes].sort((a, b) => a.start - b.start).reduce<LoopNote[]>((out, n) => placeNote(out, n, grid, loopBeats, drums), [])
 }
@@ -98,6 +217,39 @@ export function snapDelta(start: number, rawDelta: number, grid: number, loopBea
 /** Moves the selected notes (by index) in time, wrapping around the loop. Other notes are untouched. */
 export function shiftNotes(notes: LoopNote[], selected: ReadonlySet<number>, delta: number, loopBeats: number): LoopNote[] {
   return notes.map((note, index) => (selected.has(index) ? { ...note, start: quantizeBeat(note.start + delta, 0, loopBeats) } : note))
+}
+
+/**
+ * How far a copy goes: one beat, half a bar or whole bars, whichever first holds the
+ * selection, so a duplicated figure lands where it would naturally repeat.
+ */
+function copyOffset(span: number): number {
+  if (span <= 1 + 1e-9) return 1
+  if (span <= 2 + 1e-9) return 2
+  return Math.ceil(span / BAR_BEATS - 1e-9) * BAR_BEATS
+}
+
+/** Copies the selected notes right after themselves. The copies are appended; `added` holds their indices. */
+export function duplicateNotes(notes: LoopNote[], selected: ReadonlySet<number>, loopBeats: number): { notes: LoopNote[]; added: number[] } {
+  const chosen = notes.filter((_, index) => selected.has(index))
+  if (chosen.length === 0) return { notes, added: [] }
+  const from = Math.min(...chosen.map((note) => note.start))
+  const to = Math.max(...chosen.map((note) => note.start + note.duration))
+  const offset = copyOffset(to - from)
+  const copies = chosen.map((note) => ({ ...note, start: quantizeBeat(note.start + offset, 0, loopBeats) }))
+  return { notes: [...notes, ...copies], added: copies.map((_, i) => notes.length + i) }
+}
+
+/** Scales the selected notes in time from the first of them: 2 makes them twice as long and slow, 0.5 half. */
+export function stretchNotes(notes: LoopNote[], selected: ReadonlySet<number>, factor: number, loopBeats: number): LoopNote[] {
+  const starts = notes.filter((_, index) => selected.has(index)).map((note) => note.start)
+  if (starts.length === 0) return notes
+  const anchor = Math.min(...starts)
+  return notes.map((note, index) =>
+    selected.has(index)
+      ? { ...note, start: quantizeBeat(anchor + (note.start - anchor) * factor, 0, loopBeats), duration: Math.min(loopBeats, Math.max(0.05, note.duration * factor)) }
+      : note,
+  )
 }
 
 export function removeNotes(notes: LoopNote[], selected: ReadonlySet<number>): LoopNote[] {
@@ -133,6 +285,21 @@ export function notesInWindow(notes: LoopNote[], from: number, to: number, loopB
     }
   }
   return out.sort((a, b) => a.at - b.at)
+}
+
+/** Shorter than this, a note is only a click: not worth sounding. */
+const MIN_NOTE_SECONDS = 0.03
+
+/**
+ * What is left of a note whose start the scheduler reached too late (a stalled or
+ * throttled timer). Web Audio would run its whole envelope in the past and the note
+ * would come out silent, so it starts now and keeps its original end instead.
+ * Null when nothing audible is left. Times are in seconds on the audio clock.
+ */
+export function catchUp(time: number, seconds: number, now: number): { time: number; seconds: number } | null {
+  if (time >= now) return { time, seconds }
+  const left = time + seconds - now
+  return left < MIN_NOTE_SECONDS ? null : { time: now, seconds: left }
 }
 
 /** Fits notes into a new loop length: shortening drops what no longer fits, doubling repeats the content. */
@@ -203,7 +370,22 @@ export interface ValidatedSong {
   quantize?: GridId
 }
 
-const VALID_BARS = [1, 2, 4, 8]
+/** Longest loop, in bars. A first take that runs longer is cut here. */
+export const MAX_BARS = 16
+/** A loop set by the first take is never shorter than this: the length a new loop always had. */
+const MIN_FIRST_TAKE_BARS = 2
+
+/**
+ * The loop length the first take of an empty project sets: every bar the player reached
+ * is kept, at least 2. Stopping within the first beat of a new bar does not count that bar,
+ * and a note on the downbeat right after the last bar is the loop starting over.
+ * `stopBeat` is where recording stopped; `starts` are the recorded note starts, unwrapped.
+ */
+export function firstTakeBars(stopBeat: number, starts: number[]): number {
+  const played = Math.ceil((stopBeat - 1) / BAR_BEATS)
+  const reached = Math.max(0, ...starts.map((start) => Math.ceil(start / BAR_BEATS - 1e-9)))
+  return Math.min(MAX_BARS, Math.max(MIN_FIRST_TAKE_BARS, played, reached))
+}
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
@@ -213,7 +395,7 @@ export function validateSong(raw: unknown): ValidatedSong | null {
   const song = raw as Record<string, unknown>
   if (song.format !== 'compas-song' || !Array.isArray(song.tracks)) return null
 
-  const bars = finite(song.bars) && VALID_BARS.includes(Math.round(song.bars)) ? Math.round(song.bars) : undefined
+  const bars = finite(song.bars) && Math.round(song.bars) >= 1 && Math.round(song.bars) <= MAX_BARS ? Math.round(song.bars) : undefined
   const length = (bars ?? 2) * 4
 
   const tracks: Track[] = []
@@ -235,14 +417,16 @@ export function validateSong(raw: unknown): ValidatedSong | null {
         velocity: clamp(note.velocity, 0.01, 1),
       })
     }
-    tracks.push({
+    const track: Track = {
       id: t.id,
       kind: t.kind,
       sound: t.sound,
       volume: finite(t.volume) ? clamp(t.volume, 0, 1) : 0.8,
       muted: Boolean(t.muted),
       notes,
-    })
+    }
+    if (Array.isArray(t.knobs) && t.knobs.length === LAYER_KNOB_COUNT && t.knobs.every(finite)) track.knobs = t.knobs.map((v) => clamp(v, 0, 1))
+    tracks.push(track)
   }
   if (!tracks.some((t) => t.kind === 'drums') || !tracks.some((t) => t.kind === 'keys')) return null
 
@@ -259,4 +443,34 @@ export function validateSong(raw: unknown): ValidatedSong | null {
   }
   if (typeof song.quantize === 'string' && song.quantize in GRIDS) result.quantize = song.quantize as GridId
   return result
+}
+
+/** Step edit works on sixteenths: 16 steps to a 4-beat bar. */
+export const STEPS_PER_BAR = 16
+const STEP_BEATS = 4 / STEPS_PER_BAR
+
+/** The step a beat falls nearest to, counted from the loop start and wrapped at its end. */
+const stepOf = (start: number, loopBeats: number) => {
+  const total = Math.round(loopBeats / STEP_BEATS)
+  return ((Math.round(start / STEP_BEATS) % total) + total) % total
+}
+
+/** Which of the 16 steps of one bar hold a hit of one drum pad. A hit played off the grid counts for its nearest step. */
+export function drumSteps(notes: LoopNote[], pad: number, bar: number, loopBeats: number): boolean[] {
+  const steps = Array<boolean>(STEPS_PER_BAR).fill(false)
+  for (const note of notes) {
+    if (note.note !== pad) continue
+    const step = stepOf(note.start, loopBeats) - bar * STEPS_PER_BAR
+    if (step >= 0 && step < STEPS_PER_BAR) steps[step] = true
+  }
+  return steps
+}
+
+/** Empties a filled step (every hit of that pad on it) or puts one hit on an empty step, exactly on the grid. */
+export function toggleDrumStep(notes: LoopNote[], pad: number, bar: number, step: number, loopBeats: number, velocity = 0.8): LoopNote[] {
+  const target = bar * STEPS_PER_BAR + step
+  const onStep = (note: LoopNote) => note.note === pad && stepOf(note.start, loopBeats) === target
+  if (notes.some(onStep)) return notes.filter((note) => !onStep(note))
+  const added: LoopNote = { start: target * STEP_BEATS, duration: STEP_BEATS, note: pad, velocity }
+  return [...notes, added].sort((a, b) => a.start - b.start)
 }
