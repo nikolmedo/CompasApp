@@ -41,8 +41,14 @@ function findModules(folder, fsImpl = fs) {
 
 /** The most frames one render may ask for: the helper, main and the renderer all keep to it. */
 const MAX_RENDER_FRAMES = 4096
-/** Longer than any reply the helper sends (the largest is an audio block); a longer length means a broken stream. */
-const MAX_FRAME_BYTES = 1024 * 1024
+/**
+ * The longest plugin state, in base64 characters (about 3 MB of state), that main passes between the helper and the
+ * renderer. The renderer keeps states in local storage and in song files; a plugin that stores samples in its state
+ * would fill them, so a larger state is not kept and that plugin opens with its default sound.
+ */
+const MAX_STATE_CHARS = 4 * 1024 * 1024
+/** Longer than any reply the helper sends (the largest is a state event); a longer length means a broken stream. */
+const MAX_FRAME_BYTES = MAX_STATE_CHARS + 64 * 1024
 
 /** Splits the helper's stdout into frames: uint32 length, one type byte, payload. */
 class FrameReader {
@@ -272,6 +278,12 @@ class CrashGuard {
 
 const finite = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
 
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+
+/** A plugin state as the helper writes it and main forwards it: non-empty base64, within the size limit. */
+const isState = (value) =>
+  typeof value === 'string' && value.length > 0 && value.length <= MAX_STATE_CHARS && value.length % 4 === 0 && BASE64.test(value)
+
 /** Turns a message from the renderer's audio stream into one helper command for its own instance, or nothing. */
 function commandFor(inst, message) {
   if (!message || typeof message !== 'object') return null
@@ -297,4 +309,4 @@ function commandFor(inst, message) {
   }
 }
 
-module.exports = { MAX_RENDER_FRAMES, commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess, CrashGuard }
+module.exports = { MAX_RENDER_FRAMES, MAX_STATE_CHARS, isState, commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess, CrashGuard }

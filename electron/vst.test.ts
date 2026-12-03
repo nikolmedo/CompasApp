@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import vst from './vst.cjs'
 
-const { commandFor, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, MAX_RENDER_FRAMES } = vst
+const { commandFor, isState, MAX_STATE_CHARS, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, MAX_RENDER_FRAMES } = vst
 
 /** A fake file system: paths ending in / are folders, others are files with a size and modification time. */
 function fakeFs(tree: Record<string, { size: number; mtimeMs: number } | 'dir'>) {
@@ -218,5 +219,38 @@ describe('CrashGuard', () => {
     guard.crashed([PIANO])
     guard.clear()
     expect(guard.blocked(PIANO)).toBe(false)
+  })
+})
+
+describe('isState', () => {
+  it('accepts base64 up to the size limit, which is what the helper sends and takes', () => {
+    expect(isState('')).toBe(false)
+    expect(isState('AAAA')).toBe(true)
+    expect(isState('AAAAAA==')).toBe(true)
+    expect(isState('A'.repeat(MAX_STATE_CHARS))).toBe(true)
+    expect(isState('A'.repeat(MAX_STATE_CHARS + 4))).toBe(false)
+  })
+
+  it('refuses anything that could break the helper command line or is not base64', () => {
+    for (const bad of ['AAA', 'AA=A', 'AAAA\nquit', 'AAAA AAAA', 'AA-_', 42, null, undefined, ['AAAA']]) expect(isState(bad), String(bad)).toBe(false)
+  })
+
+  // A larger state from the helper would exceed the frame limit, and the app kills a helper that sends one.
+  it('matches the helper’s own limit', () => {
+    const source = readFileSync(new URL('../native/host/main.cpp', import.meta.url), 'utf8')
+    const limit = /constexpr size_t kMaxStateChars = ([\d *]+);/.exec(source)?.[1]
+    expect(limit && limit.split('*').reduce((product, factor) => product * Number(factor), 1)).toBe(MAX_STATE_CHARS)
+  })
+})
+
+describe('FrameReader with a plugin state', () => {
+  it('reads a state event larger than an audio block', () => {
+    const body = Buffer.from(JSON.stringify({ event: 'state', inst: 1, state: 'A'.repeat(MAX_STATE_CHARS) }))
+    const head = Buffer.alloc(5)
+    head.writeUInt32LE(body.length + 1, 0)
+    head[4] = 1
+    const frames = new FrameReader().push(Buffer.concat([head, body]))
+    expect(frames).toHaveLength(1)
+    expect(JSON.parse(frames[0].body.toString('utf8')).state).toHaveLength(MAX_STATE_CHARS)
   })
 })

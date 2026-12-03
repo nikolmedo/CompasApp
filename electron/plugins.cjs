@@ -4,11 +4,15 @@ const { app, dialog, ipcMain, MessageChannelMain, BrowserWindow } = require('ele
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { commandFor, CrashGuard, defaultFolders, finite, MAX_RENDER_FRAMES, scanFolders, scanModule, HostProcess } = require('./vst.cjs')
+const { commandFor, CrashGuard, defaultFolders, finite, isState, MAX_RENDER_FRAMES, scanFolders, scanModule, HostProcess } = require('./vst.cjs')
 
 const CLASS_ID = /^[0-9A-F]{32}$/
 const LOAD_TIMEOUT_MS = 30_000
 const MAX_INSTANCES = 32
+/** How long a plugin may take to restore a state, or to hand its state over, before the app goes on without it. */
+const STATE_TIMEOUT_MS = 10_000
+/** After a plugin reports a change, wait this long for the edits to settle before reading its state. */
+const STATE_SETTLE_MS = 1000
 
 function helperPath() {
   const exe = process.platform === 'win32' ? 'compas-vst-host.exe' : 'compas-vst-host'
@@ -81,7 +85,7 @@ function rescan({ retry = false } = {}) {
 
 let host = null
 let nextInst = 1
-/** inst -> { id, port, sender, waiting } */
+/** inst -> { id, port, sender, waiting, restoring, stateWaiters, stateTimer } */
 const instances = new Map()
 
 function broadcast(payload) {
@@ -93,7 +97,48 @@ function dropInstance(inst) {
   if (!entry) return
   instances.delete(inst)
   entry.waiting?.({ error: 'closed' })
+  entry.restoring?.(false)
+  settleState(entry, null)
+  clearTimeout(entry.stateTimer)
   entry.port?.close()
+}
+
+/** Answers everyone waiting for an instance's state. */
+function settleState(entry, state) {
+  for (const resolve of entry.stateWaiters.splice(0)) resolve(state)
+}
+
+/** Reads an instance's state from the helper; null when it has none to give in time. */
+function readState(inst) {
+  const entry = instances.get(inst)
+  if (!entry || !host?.alive) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      const index = entry.stateWaiters.indexOf(done)
+      if (index >= 0) entry.stateWaiters.splice(index, 1)
+      resolve(null)
+    }, STATE_TIMEOUT_MS)
+    const done = (state) => {
+      clearTimeout(timer)
+      resolve(state)
+    }
+    entry.stateWaiters.push(done)
+    if (entry.stateWaiters.length === 1) host.send(`getstate ${inst}`)
+  })
+}
+
+/**
+ * The plugin changed its sound (an edit in its window, a new preset): once the edits settle, read the state and hand
+ * it to the page that owns the instance, which keeps it with the layer.
+ */
+function pushStateSoon(inst) {
+  const entry = instances.get(inst)
+  if (!entry || entry.waiting) return
+  clearTimeout(entry.stateTimer)
+  entry.stateTimer = setTimeout(async () => {
+    const state = await readState(inst)
+    if (state && instances.get(inst) === entry && !entry.sender.isDestroyed()) entry.sender.send('plugins:event', { type: 'state', inst, state })
+  }, STATE_SETTLE_MS)
 }
 
 function getHost() {
@@ -110,6 +155,15 @@ function getHost() {
       } else if (event.event === 'error' && entry.waiting) {
         entry.waiting({ error: String(event.message ?? 'error') })
         entry.waiting = null
+      } else if (event.event === 'error' && event.message === 'state too large') {
+        settleState(entry, null)
+      } else if (event.event === 'restored') {
+        entry.restoring?.(event.ok === true)
+        entry.restoring = null
+      } else if (event.event === 'state') {
+        settleState(entry, isState(event.state) ? event.state : null)
+      } else if (event.event === 'changed' || event.event === 'editorClosed') {
+        pushStateSoon(event.inst)
       }
     },
     onAudio: ({ inst, frame, left, right }) => {
@@ -129,10 +183,11 @@ function getHost() {
   return host
 }
 
-async function open(event, id, sampleRate, maxBlock) {
+async function open(event, id, sampleRate, maxBlock, state) {
   if (typeof id !== 'string' || !CLASS_ID.test(id) || !finite(sampleRate, 8000, 384000) || !finite(maxBlock, 64, MAX_RENDER_FRAMES)) {
     return { error: 'bad request' }
   }
+  if (state != null && !isState(state)) return { error: 'bad request' }
   if (instances.size >= MAX_INSTANCES) return { error: 'too many plugins' }
   const plugin = plugins.find((item) => item.id === id)
   if (!plugin) return { error: 'not installed' }
@@ -140,7 +195,7 @@ async function open(event, id, sampleRate, maxBlock) {
   const helper = getHost()
   if (!helper) return { error: 'host unavailable' }
   const inst = nextInst++
-  const entry = { id, port: null, sender: event.sender, waiting: null }
+  const entry = { id, port: null, sender: event.sender, waiting: null, restoring: null, stateWaiters: [], stateTimer: null }
   instances.set(inst, entry)
   let timer = null
   const reply = await new Promise((resolve) => {
@@ -161,6 +216,18 @@ async function open(event, id, sampleRate, maxBlock) {
     helper.send(`unload ${inst}`)
     instances.delete(inst)
     return { error: reply.error ?? 'closed' }
+  }
+  // The layer's own sound, restored before its first note. A plugin that refuses it plays its default sound.
+  if (state) {
+    let restoreTimer = null
+    await new Promise((resolve) => {
+      entry.restoring = resolve
+      helper.send(`setstate ${inst} ${state}`)
+      restoreTimer = setTimeout(() => resolve(false), STATE_TIMEOUT_MS)
+    })
+    clearTimeout(restoreTimer)
+    entry.restoring = null
+    if (instances.get(inst) !== entry) return { error: 'closed' }
   }
   const { port1, port2 } = new MessageChannelMain()
   entry.port = port1
@@ -210,7 +277,10 @@ function registerPlugins(fromApp) {
     writeSettings(settings)
     return rescan()
   })
-  ipcMain.handle('plugins:open', (event, id, sampleRate, maxBlock) => (fromApp(event) ? open(event, id, sampleRate, maxBlock) : { error: 'forbidden' }))
+  ipcMain.handle('plugins:open', (event, id, sampleRate, maxBlock, state) =>
+    fromApp(event) ? open(event, id, sampleRate, maxBlock, state) : { error: 'forbidden' },
+  )
+  ipcMain.handle('plugins:state', (event, inst) => (fromApp(event) && ownInstance(event, inst) ? readState(inst) : null))
   ipcMain.handle('plugins:close', (event, inst) => {
     if (fromApp(event) && ownInstance(event, inst)) close(inst)
   })

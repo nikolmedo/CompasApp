@@ -1,6 +1,6 @@
 import { Engine, encodeWav } from '../audio/engine'
 import { banksFor, loadBanks } from '../audio/samples'
-import { soundChoices } from '../core/plugins'
+import { isPluginSound, soundChoices, validPluginStates } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
@@ -18,7 +18,7 @@ import { DISPLAY } from '../core/display'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { padPlayOf, stepBarOf } from './padLook'
-import { attachPlugins } from './plugins'
+import { attachPlugins, capturePluginStates, reopenPlugins } from './plugins'
 import {
   armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, set, updateTrack, useStore, withSound,
   type PortInfo, type State, type View,
@@ -1421,31 +1421,41 @@ function handleSysex(data: Uint8Array) {
 /** The controller's own SHIFT button, tracked so transport buttons do their second function. */
 let deviceShift = false
 
+/** The kits the encoder steps through with SHIFT: the app's own, then the plugins, as the library setting shows them. */
+const kitChoices = (state: State) => soundChoices(state.library, KITS.map((kit) => kit.id), state.plugins)
+
+const kitName = (kit: string, state: State) => (isPluginSound(kit) ? soundName(kit, state.plugins) : kitById(kit).name)
+
+/** The choice `delta` steps away from `current`, wrapping; from a sound not in the list, the first or the last. */
+function nextChoice(choices: readonly string[], current: string, delta: number): string | null {
+  if (!choices.length) return null
+  const index = choices.indexOf(current)
+  return index < 0 ? choices[delta > 0 ? 0 : choices.length - 1] : choices[(index + Math.sign(delta) + choices.length) % choices.length]
+}
+
 function browseSound(delta: number) {
   const state = get()
   if (state.view === 'groove') {
     // In Groove the encoder picks the track; with SHIFT it changes the Groove kit.
     if (deviceShift) {
-      const index = KITS.findIndex((kit) => kit.id === state.groove.kit)
-      const kit = KITS[(index + Math.sign(delta) + KITS.length) % KITS.length]
-      setGrooveKit(kit.id)
-      return set({ lcd: { big: kit.name, sub: 'Groove' } })
+      const kit = nextChoice(kitChoices(state), state.groove.kit, delta)
+      if (!kit) return
+      setGrooveKit(kit)
+      return set({ lcd: { big: kitName(kit, state), sub: 'Groove' } })
     }
     const count = state.groove.tracks.length
     return selectGrooveTrack((state.grooveTrack + Math.sign(delta) + count) % count)
   }
   if (deviceShift) {
     const drums = drumTrack(state)
-    const index = KITS.findIndex((kit) => kit.id === drums.sound)
-    const kit = KITS[(index + Math.sign(delta) + KITS.length) % KITS.length]
-    selectSound(drums.id, kit.id)
-    return set({ lcd: { big: kitById(kit.id).name, sub: 'Pads' } })
+    const kit = nextChoice(kitChoices(state), drums.sound, delta)
+    if (!kit) return
+    selectSound(drums.id, kit)
+    return set({ lcd: { big: kitName(kit, state), sub: 'Pads' } })
   }
   const track = armedTrack(state)
-  const choices = soundChoices(state.library, INSTRUMENTS.map((instrument) => instrument.id), state.plugins)
-  if (!choices.length) return
-  const index = choices.indexOf(track.sound)
-  const sound = index < 0 ? choices[delta > 0 ? 0 : choices.length - 1] : choices[(index + Math.sign(delta) + choices.length) % choices.length]
+  const sound = nextChoice(soundChoices(state.library, INSTRUMENTS.map((instrument) => instrument.id), state.plugins), track.sound, delta)
+  if (!sound) return
   selectSound(track.id, sound)
   set({ lcd: { big: soundName(sound, state.plugins), sub: '' } })
 }
@@ -1572,24 +1582,35 @@ function download(blob: Blob, name: string) {
 
 const SONG_KEYS = ['bpm', 'bars', 'tracks', 'armed', 'key', 'scale', 'knobs', 'quantize'] as const
 
-/** A song file holds the loop and the Groove pattern. */
-export function saveSong() {
+/** A song file holds the loop, the Groove pattern and each layer's plugin state, read fresh from the plugins. */
+export async function saveSong() {
+  await capturePluginStates()
   const state = get()
-  const song = { format: 'compas-song', version: 1, ...Object.fromEntries(SONG_KEYS.map((key) => [key, state[key]])), groove: state.groove }
+  const song = {
+    format: 'compas-song',
+    version: 1,
+    ...Object.fromEntries(SONG_KEYS.map((key) => [key, state[key]])),
+    groove: state.groove,
+    pluginStates: state.pluginStates,
+  }
   download(new Blob([JSON.stringify(song)], { type: 'application/json' }), 'loop.compas.json')
 }
 
 /** Files saved before the pattern was written have none: they leave the current pattern as it is. */
 export async function openSong(file: File): Promise<boolean> {
   try {
-    const validated = validateSong(JSON.parse(await file.text()))
+    const raw: unknown = JSON.parse(await file.text())
+    const validated = validateSong(raw)
     if (!validated) return false
+    // A song without states (saved before they were, or with no plugin) opens every plugin on its default sound.
+    const pluginStates = validPluginStates((raw as { pluginStates?: unknown }).pluginStates)
     stop()
     pushUndo()
     const { bpm, groove, ...rest } = validated
     const state = get()
     const pattern = groove ? { groove, ...grooveCursor(groove, state.grooveTrack, state.groovePage), grooveStep: null } : {}
-    set({ ...rest, ...pattern, soloTrackId: null, presetId: null, editing: false })
+    set({ ...rest, ...pattern, pluginStates, soloTrackId: null, presetId: null, editing: false })
+    reopenPlugins()
     if (bpm !== undefined) setBpm(bpm)
     refreshMix()
     return true

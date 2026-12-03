@@ -12,8 +12,13 @@
 //   tempo <bpm>
 //   render <inst> <frame> <frames>
 //   editor <inst>
+//   getstate <inst>                                      replies {"event":"state","inst":n,"state":"<base64>"}
+//   setstate <inst> <base64>                             replies {"event":"restored","inst":n,"ok":true|false}
 //   unload <inst>
 //   quit
+// A state is base64 of: uint32 LE length + the component's state, then uint32 LE length + the controller's state
+// (each as the plugin's own getState writes it). The helper emits {"event":"changed","inst":n} when the plugin reports
+// an edit or a new preset, once until the next getstate, so the app knows when to ask.
 // `frame` is the sample position on the app's audio clock. Notes and controllers wait until the render that
 // covers their frame, so anything sent ahead of time lands on its exact sample.
 //
@@ -30,6 +35,7 @@
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
@@ -93,6 +99,83 @@ std::string jsonString (const std::string& text)
 		}
 	}
 	return out + "\"";
+}
+
+/**
+ * A plugin state larger than this is not handed out (a sampler that stores its samples in its state). Keep in step
+ * with MAX_STATE_CHARS in electron/vst.cjs: a longer state line would exceed the app's frame limit, and the app kills
+ * a helper that sends an oversized frame. The two parts and their two 4-byte lengths must fit in that many base64
+ * characters.
+ */
+constexpr size_t kMaxStateChars = 4 * 1024 * 1024;
+constexpr size_t kMaxStateBytes = kMaxStateChars / 4 * 3 - 8;
+
+const char* kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string toBase64 (const std::vector<char>& bytes)
+{
+	std::string out;
+	out.reserve ((bytes.size () + 2) / 3 * 4);
+	size_t i = 0;
+	for (; i + 2 < bytes.size (); i += 3)
+	{
+		uint32_t n = (uint8_t (bytes[i]) << 16) | (uint8_t (bytes[i + 1]) << 8) | uint8_t (bytes[i + 2]);
+		for (int shift = 18; shift >= 0; shift -= 6)
+			out += kBase64[(n >> shift) & 63];
+	}
+	if (i < bytes.size ())
+	{
+		uint32_t n = uint8_t (bytes[i]) << 16;
+		if (i + 1 < bytes.size ())
+			n |= uint8_t (bytes[i + 1]) << 8;
+		out += kBase64[(n >> 18) & 63];
+		out += kBase64[(n >> 12) & 63];
+		out += i + 1 < bytes.size () ? kBase64[(n >> 6) & 63] : '=';
+		out += '=';
+	}
+	return out;
+}
+
+/** Decodes standard base64; false on any character outside it or a broken length. */
+bool fromBase64 (const std::string& text, std::vector<char>& out)
+{
+	if (text.size () % 4 != 0)
+		return false;
+	out.clear ();
+	out.reserve (text.size () / 4 * 3);
+	uint32_t n = 0;
+	int bits = 0;
+	size_t padding = 0;
+	for (size_t i = 0; i < text.size (); ++i)
+	{
+		char c = text[i];
+		if (c == '=')
+		{
+			if (i + 2 < text.size ())
+				return false;
+			++padding;
+			continue;
+		}
+		if (padding)
+			return false;
+		const char* at = std::strchr (kBase64, c);
+		if (!c || !at)
+			return false;
+		n = (n << 6) | static_cast<uint32_t> (at - kBase64);
+		bits += 6;
+		if (bits >= 8)
+		{
+			bits -= 8;
+			out.push_back (static_cast<char> ((n >> bits) & 0xFF));
+		}
+	}
+	return true;
+}
+
+void putSize (std::vector<char>& out, size_t size)
+{
+	for (int i = 0; i < 4; ++i)
+		out.push_back (static_cast<char> ((size >> (8 * i)) & 0xFF));
 }
 
 // ---- Output -------------------------------------------------------------------------------------------
@@ -187,19 +270,43 @@ struct Pending
 	ParamValue value = 0;
 };
 
-/** Receives parameter edits made in the plugin's own editor, to hand them to its processor at the next render. */
-class EditHandler : public IComponentHandler
+/**
+ * Receives parameter edits made in the plugin's own editor, to hand them to its processor at the next render, and
+ * tells the app once that the plugin's state changed (an edit, a new preset) so it can ask for the new state.
+ */
+class EditHandler : public IComponentHandler, public IComponentHandler2
 {
 public:
+	uint32 inst = 0;
+
 	tresult PLUGIN_API beginEdit (ParamID) override { return kResultOk; }
 	tresult PLUGIN_API performEdit (ParamID id, ParamValue value) override
 	{
-		std::lock_guard<std::mutex> lock (mutex);
-		edits.emplace_back (id, value);
+		{
+			std::lock_guard<std::mutex> lock (mutex);
+			edits.emplace_back (id, value);
+		}
+		markChanged ();
 		return kResultOk;
 	}
 	tresult PLUGIN_API endEdit (ParamID) override { return kResultOk; }
-	tresult PLUGIN_API restartComponent (int32) override { return kResultOk; }
+	tresult PLUGIN_API restartComponent (int32) override
+	{
+		markChanged ();
+		return kResultOk;
+	}
+	tresult PLUGIN_API setDirty (TBool state) override
+	{
+		if (state)
+			markChanged ();
+		return kResultOk;
+	}
+	tresult PLUGIN_API requestOpenEditor (FIDString) override { return kResultFalse; }
+	tresult PLUGIN_API startGroupEdit () override { return kResultOk; }
+	tresult PLUGIN_API finishGroupEdit () override { return kResultOk; }
+
+	/** Called before a state is read: the next change is news again. */
+	void readingState () { changed = false; }
 
 	std::vector<std::pair<ParamID, ParamValue>> take ()
 	{
@@ -216,6 +323,11 @@ public:
 			*obj = static_cast<IComponentHandler*> (this);
 			return kResultOk;
 		}
+		if (FUnknownPrivate::iidEqual (iid, IComponentHandler2::iid))
+		{
+			*obj = static_cast<IComponentHandler2*> (this);
+			return kResultOk;
+		}
 		*obj = nullptr;
 		return kNoInterface;
 	}
@@ -224,8 +336,15 @@ public:
 	uint32 PLUGIN_API release () override { return 1000; }
 
 private:
+	void markChanged ()
+	{
+		if (!changed.exchange (true))
+			emit ("{\"event\":\"changed\",\"inst\":" + std::to_string (inst) + "}");
+	}
+
 	std::mutex mutex;
 	std::vector<std::pair<ParamID, ParamValue>> edits;
+	std::atomic<bool> changed {false};
 };
 
 struct Instance
@@ -322,6 +441,24 @@ void preferStereo (Instance& inst)
 	inst.processor->setBusArrangements (in.data (), inputs, out.data (), outputs);
 }
 
+/**
+ * Loaded modules by path, so instances of one plugin share its module. Each module runs its exit code when released,
+ * and one instance closing must never run it under another still playing. Main thread only.
+ */
+std::map<std::string, std::weak_ptr<VST3::Hosting::Module>> modules;
+
+VST3::Hosting::Module::Ptr moduleFor (const std::string& path, std::string& error)
+{
+	if (auto shared = modules[path].lock ())
+		return shared;
+	auto module = VST3::Hosting::Module::create (path, error);
+	if (module)
+		modules[path] = module;
+	else
+		modules.erase (path);
+	return module;
+}
+
 /** Ids being loaded on the main thread, and those of them already unloaded by the app. Guarded by instancesMutex. */
 std::set<uint32> loading;
 std::set<uint32> cancelled;
@@ -334,10 +471,11 @@ void loadOnMain (uint32 id, double sampleRate, int32 maxBlock, VST3::UID uid, co
 {
 	auto inst = std::make_shared<Instance> ();
 	inst->id = id;
+	inst->handler.inst = id;
 	inst->maxBlock = maxBlock;
 	std::string error;
 	[&] {
-		inst->module = VST3::Hosting::Module::create (path, error);
+		inst->module = moduleFor (path, error);
 		if (!inst->module)
 			return;
 		auto factory = inst->module->getFactory ();
@@ -431,6 +569,8 @@ void loadOnMain (uint32 id, double sampleRate, int32 maxBlock, VST3::UID uid, co
 		emit ("{\"event\":\"unloaded\",\"inst\":" + std::to_string (id) + "}");
 		return;
 	}
+	// A plugin may report changes while it activates; those are not edits, and the flag must not stay latched by them.
+	inst->handler.readingState ();
 	// A controller alone does not mean a window: plugins without a custom GUI return no view.
 	bool hasEditor = false;
 	if (inst->controller)
@@ -546,6 +686,93 @@ void openEditor (uint32 id)
 	});
 }
 
+/** Reads an instance's state on the main thread, as VST3 asks, and replies with it. */
+void getState (uint32 id)
+{
+	auto inst = find (id);
+	if (!inst)
+		return;
+	ui::post ([inst] {
+		inst->handler.readingState ();
+		MemoryStream component, controller;
+		if (inst->component->getState (&component) != kResultOk)
+			component.setSize (0);
+		if (inst->controller && inst->controller->getState (&controller) != kResultOk)
+			controller.setSize (0);
+		size_t total = static_cast<size_t> (component.getSize ()) + static_cast<size_t> (controller.getSize ());
+		if (total > kMaxStateBytes)
+		{
+			emitError (inst->id, "state too large");
+			return;
+		}
+		std::vector<char> bytes;
+		bytes.reserve (total + 8);
+		putSize (bytes, static_cast<size_t> (component.getSize ()));
+		bytes.insert (bytes.end (), component.getData (), component.getData () + component.getSize ());
+		putSize (bytes, static_cast<size_t> (controller.getSize ()));
+		bytes.insert (bytes.end (), controller.getData (), controller.getData () + controller.getSize ());
+		emit ("{\"event\":\"state\",\"inst\":" + std::to_string (inst->id) + ",\"state\":\"" + toBase64 (bytes) + "\"}");
+	});
+}
+
+/** Splits a state into the component's and the controller's parts; false when the lengths do not add up. */
+bool splitState (const std::vector<char>& bytes, std::vector<char>& component, std::vector<char>& controller)
+{
+	size_t at = 0;
+	auto take = [&] (std::vector<char>& part) {
+		if (bytes.size () - at < 4)
+			return false;
+		size_t size = 0;
+		for (int i = 0; i < 4; ++i)
+			size |= static_cast<size_t> (static_cast<uint8_t> (bytes[at + i])) << (8 * i);
+		at += 4;
+		if (bytes.size () - at < size)
+			return false;
+		part.assign (bytes.begin () + at, bytes.begin () + at + size);
+		at += size;
+		return true;
+	};
+	return take (component) && take (controller) && at == bytes.size ();
+}
+
+/**
+ * Restores a state on the main thread, in the order Steinberg's hosting samples use: the component, then the same
+ * bytes to the controller as its component state, then the controller's own.
+ */
+void setState (uint32 id, const std::string& text)
+{
+	auto inst = find (id);
+	if (!inst)
+		return;
+	auto bytes = std::make_shared<std::vector<char>> ();
+	auto component = std::make_shared<std::vector<char>> ();
+	auto controller = std::make_shared<std::vector<char>> ();
+	if (text.size () > kMaxStateChars ||!fromBase64 (text, *bytes) || !splitState (*bytes, *component, *controller))
+	{
+		emit ("{\"event\":\"restored\",\"inst\":" + std::to_string (id) + ",\"ok\":false}");
+		return;
+	}
+	ui::post ([inst, component, controller] {
+		bool ok = true;
+		if (!component->empty ())
+		{
+			MemoryStream stream (component->data (), static_cast<TSize> (component->size ()));
+			ok = inst->component->setState (&stream) == kResultOk;
+			if (ok && inst->controller)
+			{
+				MemoryStream again (component->data (), static_cast<TSize> (component->size ()));
+				inst->controller->setComponentState (&again);
+			}
+		}
+		if (ok && inst->controller && !controller->empty ())
+		{
+			MemoryStream stream (controller->data (), static_cast<TSize> (controller->size ()));
+			ok = inst->controller->setState (&stream) == kResultOk;
+		}
+		emit ("{\"event\":\"restored\",\"inst\":" + std::to_string (inst->id) + ",\"ok\":" + (ok ? "true" : "false") + "}");
+	});
+}
+
 void render (Instance& inst, int64_t frame, int32 frames)
 {
 	frames = std::clamp (frames, 1, inst.maxBlock);
@@ -658,6 +885,18 @@ bool handle (const std::string& line)
 	if (command == "editor")
 	{
 		openEditor (id);
+		return true;
+	}
+	if (command == "getstate")
+	{
+		getState (id);
+		return true;
+	}
+	if (command == "setstate")
+	{
+		std::string text;
+		in >> text;
+		setState (id, text);
 		return true;
 	}
 	auto inst = find (id);

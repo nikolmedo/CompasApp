@@ -88,6 +88,8 @@ The same engine with every control visible: arpeggiator with seven modes, swing,
 
 Instrument plugins (VST3) installed on your computer show up in the sound picker next to the app's own sounds, in a **Built-in** and an **External** tab. Compas looks in your system's standard VST3 folder and in one more folder you choose in Setup, where you can also pick which library the pickers show: the app's, the external one, or both. A plugin plays like any instrument, live, in the loop and in Groove, through the app's own mix, and the small window button next to its name opens the plugin's own editor when it has one. Plugins run in a separate process, so one that crashes stops making sound instead of taking the app down; the next note starts it again.
 
+The pads can play a plugin too: choose one for the drum layer (or the Groove kit) in the **External** tab, and pad 1 to 16 play notes 36 to 51, the General MIDI drum notes most drum plugins answer to. Each layer runs its own copy of its plugin, so two layers can use the same plugin with different presets. The sound you set in a plugin's editor is kept with its layer: after a restart, and inside saved songs. A layer that switches to another sound forgets its plugin settings.
+
 ### It speaks MPK mini IV
 
 In DAW mode the controller and the app stay in sync in both directions.
@@ -179,7 +181,8 @@ Installed apps see a new release once its installer for their platform is attach
 - **ARP, LATCH and NOTE REPEAT are not mirrored.** The controller does not report those buttons to the computer. They work on the device as usual.
 - **Chord and Scale are mirrored as toggles.** The controller sends the same message for on and off, so if the two ever disagree, press the on-screen button once.
 - **Using a custom preset on the MPK?** Setup has MIDI learn for pads, knobs and buttons, plus a monitor that shows every message the device sends.
-- **VST3 only.** AAX plugins run only inside Pro Tools, and VST2 can no longer be licensed by new hosts. A plugin layer is left out of **Export audio (WAV)**; export MIDI to render that part in a DAW. Live notes on a plugin sound about 45 ms later than on the app's own sounds (the audio is computed ahead of the playhead); notes in the loop are on time.
+- **VST3 only.** AAX plugins run only inside Pro Tools, and VST2 can no longer be licensed by new hosts. A plugin layer, drums included, is left out of **Export audio (WAV)**; export MIDI to render that part in a DAW. Live notes on a plugin sound about 45 ms later than on the app's own sounds (the audio is computed ahead of the playhead); notes in the loop are on time.
+- **Plugin settings are kept up to about 3 MB per layer.** Plugins that keep their samples in their settings exceed that and open with their default sound. A change is saved about a second after the plugin reports it; one made in the second before quitting, or by a plugin that never reports its changes, is kept only when you save the song.
 - **On Windows on ARM** Compas hosts the x64 version of your plugins, which most vendors ship.
 - **macOS builds are produced by CI but have not been tested** on a Mac yet. That includes VST3 hosting there.
 

@@ -71,3 +71,7 @@ jobs:
       - name: Smoke test
         if: runner.os == 'Windows'
         run: node native/test/smoke.cjs native/build/Release/compas-vst-host.exe native/build/test/Release/mda.vst3
+
+      - name: Plugin state test
+        if: runner.os == 'Windows'
+        run: node native/test/state.cjs native/build/Release/compas-vst-host.exe native/build/test/Release/mda.vst3

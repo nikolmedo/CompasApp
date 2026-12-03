@@ -4,7 +4,7 @@ import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { newGroove, validateGroove, type Groove } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
-import { isLibrary, type Library, type PluginFailure, type PluginInfo } from '../core/plugins'
+import { isLibrary, validPluginStates, type Library, type PluginFailure, type PluginInfo, type PluginStates } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
@@ -58,6 +58,8 @@ export interface State {
   pluginEditors: string[]
   /** Plugin sound -> why it last failed to open, until it opens or the user searches again. Never persisted. */
   pluginFailures: Record<string, PluginFailure>
+  /** Each engine channel's plugin state, so a layer opens its plugin with the sound it was left with. */
+  pluginStates: PluginStates
 
   key: number
   scale: ScaleId
@@ -197,6 +199,7 @@ const initial: State = {
   pluginScan: 'idle',
   pluginEditors: [],
   pluginFailures: {},
+  pluginStates: {},
   key: 0,
   scale: 'Maj',
   nonScale: 'Trans',
@@ -271,7 +274,7 @@ const initial: State = {
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
   'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
-  'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'groovePage', 'showGroove', 'showLessons', 'library',
+  'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'groovePage', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
   'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
@@ -355,6 +358,7 @@ function load(): Partial<State> {
     }
     Object.assign(saved, grooveCursor(saved.groove ?? initial.groove, saved.grooveTrack, saved.groovePage))
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
+    if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {
@@ -372,10 +376,16 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 function save() {
   saveTimer = undefined
   const state = get()
+  const write = (fields: Partial<State>) => localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...Object.fromEntries(PERSISTED.map((key) => [key, state[key]])), ...fields }))
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(PERSISTED.map((key) => [key, state[key]]))))
+    write({})
   } catch {
-    // Storage full or unavailable: the session keeps working, it just will not be restored.
+    // Plugin states can be large: when they do not fit, the loop and settings are saved without them.
+    try {
+      write({ pluginStates: {} })
+    } catch {
+      // Storage full or unavailable: the session keeps working, it just will not be restored.
+    }
   }
 }
 useStore.subscribe((state, previous) => {
