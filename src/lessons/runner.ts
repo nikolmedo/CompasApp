@@ -1,8 +1,9 @@
 import { create } from 'zustand'
-import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, type DynamicsResult, type TimingResult } from '../core/coach'
+import { advanceSequence, evaluateTiming, holdsChord, type DynamicsResult, type TimingResult } from '../core/coach'
+import { countHit, echoPlay, mergeTimings, snapshotFields } from '../core/lesson'
 import { inScale, pitchClass, SCALES } from '../core/theory'
 import { audio, audioTime, cancelAudioGroup, onPerform, outputLatency, stop, type PerformEvent } from '../state/performer'
-import { armedTrack, drumTrack, get, set, useStore } from '../state/store'
+import { armedTrack, drumTrack, get, set, useStore, type State } from '../state/store'
 import { lessonById, type LessonStep } from './lessons'
 
 export type Phase = 'waiting' | 'countIn' | 'playing' | 'listening' | 'passed' | 'failed'
@@ -33,6 +34,10 @@ let position = 0
 let velocities: number[] = []
 let hits: { pad: number; time: number }[] = []
 let phrase: number[] = []
+/** The app state when the step began: a `state` step only passes on what the player does after that. */
+let baseline: State | null = null
+/** What the lesson's setups overwrote, put back when the lesson is left. */
+let saved: Partial<State> | null = null
 /** A lesson only counts as done when every step was actually passed. */
 let skippedAny = false
 let timers: ReturnType<typeof setTimeout>[] = []
@@ -53,14 +58,23 @@ function beginStep(stepIndex: number) {
   position = 0
   velocities = []
   hits = []
+  phrase = []
   update({ ...fresh, stepIndex })
   const step = currentStep()
+  baseline = get()
   if (step?.setup) set(step.setup)
-  if (step?.check.kind === 'state' && step.check.check(get())) pass()
+}
+
+function restoreSetup() {
+  if (saved) set(saved)
+  saved = null
 }
 
 export function startLesson(id: string) {
   stop()
+  restoreSetup()
+  const setups = (lessonById(id)?.steps ?? []).flatMap((step) => (step.setup ? [step.setup] : []))
+  saved = snapshotFields(get(), setups)
   set({ lessonId: id, view: 'learn' })
   skippedAny = false
   beginStep(0)
@@ -68,6 +82,7 @@ export function startLesson(id: string) {
 
 export function leaveLesson() {
   cancelTimers()
+  restoreSetup()
   set({ lessonId: null })
 }
 
@@ -142,24 +157,14 @@ function finishGroove(first: number, beat: number) {
   const step = currentStep()
   if (step?.check.kind !== 'groove') return
   const { bars, parts, bpm, pass: threshold } = step.check
-  let weighted = 0
-  let targetsTotal = 0
-  const merged: TimingResult = { matched: 0, missed: 0, extra: 0, meanOffsetMs: 0, score: 0, tendency: 'steady' }
-  for (const part of parts) {
-    const targets = Array.from({ length: bars }, (_, bar) => part.beats.map((b) => bar * 4 + b)).flat()
-    // The player follows the click they hear, which leaves the speakers later than scheduled.
-    const played = hits.filter((hit) => hit.pad === part.pad).map((hit) => (hit.time - outputLatency() - first) / beat)
-    const result = evaluateTiming(played, targets, bpm)
-    weighted += result.score * targets.length
-    targetsTotal += targets.length
-    merged.matched += result.matched
-    merged.missed += result.missed
-    merged.extra += result.extra
-    merged.meanOffsetMs += result.meanOffsetMs * result.matched
-  }
-  merged.meanOffsetMs = merged.matched ? merged.meanOffsetMs / merged.matched : 0
-  merged.score = Math.round(weighted / targetsTotal)
-  merged.tendency = merged.meanOffsetMs < -25 ? 'early' : merged.meanOffsetMs > 25 ? 'late' : 'steady'
+  const merged = mergeTimings(
+    parts.map((part) => {
+      const targets = Array.from({ length: bars }, (_, bar) => part.beats.map((b) => bar * 4 + b)).flat()
+      // The player follows the click they hear, which leaves the speakers later than scheduled.
+      const played = hits.filter((hit) => hit.pad === part.pad).map((hit) => (hit.time - outputLatency() - first) / beat)
+      return { result: evaluateTiming(played, targets, bpm), targets: targets.length }
+    }),
+  )
   update({ result: merged, phase: merged.score >= threshold ? 'passed' : 'failed', progress: merged.score / 100 })
 }
 
@@ -213,34 +218,23 @@ function onEvent(event: PerformEvent) {
       (check.source === 'keys' && event.type === 'key' && (!check.inScale || inScale(event.note, get().key, get().scale))) ||
       (check.source === 'pads' && event.type === 'pad' && (check.pad === undefined || check.pad === event.index))
     if (!matches || (event.type !== 'key' && event.type !== 'pad')) return
-    // A soft-and-loud step is played in attempts of `amount` hits; other count steps just add up.
-    if (check.velocitySpread !== undefined) {
-      velocities = addToAttempt(velocities, event.velocity, check.amount)
-      position = velocities.length
-    } else {
-      position++
-    }
-    const dynamics = check.velocitySpread === undefined ? null : evaluateDynamics(velocities, check.velocitySpread)
-    const complete = position >= check.amount
-    const enoughRange = dynamics === null || dynamics.enough
-    update({
-      progress: Math.min(1, position / check.amount),
-      slip: complete && !enoughRange,
-      hits: dynamics ? [...velocities] : [],
-      dynamics,
-    })
-    if (complete && enoughRange) pass()
+    const outcome = countHit(position, velocities, event.velocity, check.amount, check.velocitySpread)
+    position = outcome.position
+    velocities = outcome.velocities
+    update({ progress: outcome.progress, slip: outcome.slip, hits: outcome.hits, dynamics: outcome.dynamics })
+    if (outcome.passed) pass()
   } else if (check.kind === 'groove' && event.type === 'pad' && (state.phase === 'playing' || state.phase === 'countIn')) {
     hits.push({ pad: event.index, time: audioTime() })
   } else if (check.kind === 'echo' && event.type === 'key' && state.phase === 'playing') {
-    const result = advanceSequence(position, event.note, phrase)
-    position = result.position
-    update({ slip: !result.correct, progress: (state.round + position / phrase.length) / check.rounds })
-    if (position >= phrase.length) {
-      const round = state.round + 1
+    // Between a finished phrase and the next one `phrase` is empty and keys do not count.
+    const outcome = echoPlay({ round: state.round, position, phrase }, event.note, check.rounds)
+    if (!outcome) return
+    position = outcome.position
+    update({ slip: !outcome.correct, progress: outcome.progress })
+    if (outcome.done) {
       phrase = []
-      update({ round })
-      if (round >= check.rounds) pass()
+      update({ round: outcome.round })
+      if (outcome.passed) pass()
       else later(startEcho, 900)
     }
   } else if (check.kind === 'signal' && event.type === 'signal' && event.name === check.name) {
@@ -250,7 +244,16 @@ function onEvent(event: PerformEvent) {
 
 onPerform(onEvent)
 
-useStore.subscribe((state) => {
+useStore.subscribe((state, previous) => {
   const step = currentStep()
-  if (step?.check.kind === 'state' && state.view === 'learn' && lesson().phase === 'waiting' && step.check.check(state)) pass()
+  if (step?.check.kind === 'state' && baseline && state.view === 'learn' && lesson().phase === 'waiting' && step.check.check(state, baseline)) pass()
+  // An exercise that runs on timers must not finish, and fail, while the player is elsewhere.
+  if (previous.view === 'learn' && state.view !== 'learn' && ['countIn', 'playing', 'listening'].includes(lesson().phase)) {
+    cancelTimers()
+    position = 0
+    velocities = []
+    hits = []
+    phrase = []
+    update({ ...fresh, stepIndex: lesson().stepIndex })
+  }
 })

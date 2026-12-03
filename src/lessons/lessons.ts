@@ -18,8 +18,11 @@ export type StepCheck =
   | { kind: 'echo'; length: number; rounds: number }
   /** Do something once: move the octave, turn a knob, change a sound... */
   | { kind: 'signal'; name: string }
-  /** Reach a state of the app: a mode switched on, something recorded... */
-  | { kind: 'state'; check: (state: State) => boolean }
+  /**
+   * Reach a state of the app: a mode switched on, something recorded... `baseline` is the state when
+   * the step began, so a step can ask for something done since then; toggles are turned off by `setup`.
+   */
+  | { kind: 'state'; check: (state: State, baseline: State) => boolean }
 
 export interface LessonStep {
   text: Text
@@ -46,6 +49,8 @@ const C = 0, D = 2, E = 4, F = 5, G = 7, A = 9
 const EIGHTHS = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]
 const plain: Partial<State> = { scaleOn: false, chordOn: false, arpOn: false, noteRepeat: false, key: 0, scale: 'Maj' }
 const keysWithNotes = (state: State) => state.tracks.filter((track) => track.kind === 'keys' && track.notes.length > 0).length
+const countNotes = (state: State, kind: 'drums' | 'keys') =>
+  state.tracks.filter((track) => track.kind === kind).reduce((sum, track) => sum + track.notes.length, 0)
 
 export const LESSONS: Lesson[] = [
   {
@@ -131,6 +136,7 @@ export const LESSONS: Lesson[] = [
         text: { es: 'Activá Note Repeat.', en: 'Turn on Note Repeat.' },
         onDevice: { es: 'Botón NOTE REPEAT. Manteniéndolo y tocando una tecla de división cambiás la velocidad.', en: 'NOTE REPEAT button. Hold it and press a Time Division key to change the rate.' },
         check: { kind: 'state', check: (state) => state.noteRepeat },
+        setup: { noteRepeat: false },
         hardwareUnreported: true,
       },
       {
@@ -176,6 +182,7 @@ export const LESSONS: Lesson[] = [
         text: { es: 'Ahora activá Chord: cada tecla arma sola el acorde que corresponde a la escala.', en: 'Now turn Chord on: each key builds the chord that belongs to the scale.' },
         onDevice: { es: 'SHIFT + PAD 5 activa Chord. SHIFT + PAD 6 elige el tipo (1-3-5, +7, +7+9...).', en: 'SHIFT + PAD 5 turns Chord on. SHIFT + PAD 6 picks the type (1-3-5, +7, +7+9...).' },
         check: { kind: 'state', check: (state) => state.chordOn },
+        setup: { chordOn: false },
       },
       {
         text: { es: 'Tocá estas cuatro teclas, una por compás: Do, Sol, La, Fa. Es I–V–vi–IV, la base de miles de canciones.', en: 'Play these four keys, one per bar: C, G, A, F. That is I–V–vi–IV, the base of thousands of songs.' },
@@ -204,6 +211,7 @@ export const LESSONS: Lesson[] = [
         text: { es: 'Activá Latch: el arpegio sigue sonando aunque sueltes las teclas y te deja la otra mano libre.', en: 'Turn Latch on: the arpeggio keeps going after you let go, freeing your other hand.' },
         onDevice: { es: 'Botón LATCH.', en: 'LATCH button.' },
         check: { kind: 'state', check: (state) => state.latch },
+        setup: { latch: false },
         hardwareUnreported: true,
       },
     ],
@@ -218,16 +226,16 @@ export const LESSONS: Lesson[] = [
       {
         text: { es: 'Apretá el botón rojo de grabar. Cuenta 4 clics y empieza. Tocá bombo y redoblante con los pads; el loop se repite y lo que tocás queda grabado. Grabá al menos 4 golpes.', en: 'Press the red record button. It counts 4 clicks and starts. Play kick and snare on the pads; the loop repeats and keeps what you play. Record at least 4 hits.' },
         onDevice: { es: 'Podés asignar el botón RECORD del MPK en Configuración.', en: 'You can assign the MPK RECORD button in Setup.' },
-        check: { kind: 'state', check: (state) => state.tracks[0].notes.length >= 4 },
+        check: { kind: 'state', check: (state, baseline) => countNotes(state, 'drums') >= countNotes(baseline, 'drums') + 4 },
         setup: { ...plain, arpOn: false, latch: false },
       },
       {
         text: { es: 'Sin frenar, tocá acordes en el teclado: se graban en la capa armada (la del punto rojo). Activá Chord si querés ayuda.', en: 'Without stopping, play chords on the keys: they record into the armed layer (the one with the red dot). Turn Chord on if you want help.' },
-        check: { kind: 'state', check: (state) => keysWithNotes(state) >= 1 },
+        check: { kind: 'state', check: (state, baseline) => countNotes(state, 'keys') > countNotes(baseline, 'keys') },
       },
       {
         text: { es: 'Armá otra capa tocando su punto, elegí un bajo y grabá la nota raíz de cada acorde. Si algo sale mal, Deshacer borra la última toma.', en: 'Arm another layer by clicking its dot, pick a bass and record the root note of each chord. If a take goes wrong, Undo removes it.' },
-        check: { kind: 'state', check: (state) => keysWithNotes(state) >= 2 },
+        check: { kind: 'state', check: (state, baseline) => keysWithNotes(state) >= 2 && countNotes(state, 'keys') > countNotes(baseline, 'keys') },
       },
     ],
   },
