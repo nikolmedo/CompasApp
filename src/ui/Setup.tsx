@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi, disconnectMidi } from '../state/performer'
@@ -45,6 +46,7 @@ function Mapping() {
   const t = useT()
   const mapping = useStore((s) => s.mapping)
   const learn = useStore((s) => s.learn)
+  const [confirmReset, setConfirmReset] = useState(false)
   const cell = (target: LearnTarget, label: string, value: string) => (
     <button
       key={label}
@@ -65,13 +67,20 @@ function Mapping() {
         <button type="button" onClick={() => set({ learn: { type: 'knob', index: 0 } })}>{t('learnKnobs')}</button>
         <button type="button" onClick={() => set({ learn: { type: 'action', id: ACTIONS[0] } })}>{t('learnButtons')}</button>
         {learn && <button type="button" onClick={() => set({ learn: null })}>{t('cancel')}</button>}
-        <button type="button" onClick={() => set({ mapping: DEFAULT_MAPPING, learn: null })}>{t('reset')}</button>
+        <button type="button" aria-expanded={confirmReset} onClick={() => setConfirmReset(true)} disabled={confirmReset}>{t('reset')}</button>
       </div>
-      <h3>Pads · ch {mapping.padChannel}</h3>
+      {confirmReset && (
+        <div className="row" role="alert">
+          <span className="grow">{t('resetMappingConfirm')}</span>
+          <button type="button" className="primary" onClick={() => { set({ mapping: DEFAULT_MAPPING, learn: null }); setConfirmReset(false) }}>{t('resetMappingYes')}</button>
+          <button type="button" autoFocus onClick={() => setConfirmReset(false)}>{t('cancel')}</button>
+        </div>
+      )}
+      <h3>{t('padsChannel')} {mapping.padChannel}</h3>
       <div className="map-grid">
         {mapping.padNotes.map((note, i) => cell({ type: 'pad', index: i }, `${i < 8 ? 'A' : 'B'}${(i % 8) + 1}`, `#${note}`))}
       </div>
-      <h3>Knobs</h3>
+      <h3>{t('knobsHeading')}</h3>
       <div className="map-grid">
         {mapping.knobCCs.map((cc, i) => cell({ type: 'knob', index: i }, `K${i + 1}`, `CC ${cc}`))}
       </div>
@@ -81,7 +90,7 @@ function Mapping() {
           <option>Abs</option><option>Rel</option>
         </select>
       </label>
-      <h3>Transport</h3>
+      <h3>{t('transportHeading')}</h3>
       <div className="map-grid wide">
         {ACTIONS.map((id) => {
           const binding = mapping.actions[id]

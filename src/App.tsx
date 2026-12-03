@@ -12,15 +12,24 @@ import { Tracks, Transport } from './ui/Loop'
 import { Setup } from './ui/Setup'
 import { SidePanel } from './ui/SidePanel'
 
-/** Computer keyboard as a piano: the home row is white keys, the row above is black keys. */
+/**
+ * Computer keyboard as a piano: the home row is white keys, the row above is black keys.
+ * Keyed by physical key (event.code), so the layout and held modifiers do not change which key it is.
+ */
 const NOTE_KEYS: Record<string, number> = {
-  a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15,
+  KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15,
 }
+
+/** Pad number 0-7 for the physical keys 1-8 of the number row. */
+const padOfCode = (code: string) => (/^Digit[1-8]$/.test(code) ? Number(code.slice(5)) - 1 : -1)
 
 function useComputerKeyboard() {
   useEffect(() => {
     const typing = (event: KeyboardEvent) =>
       event.target instanceof HTMLElement && event.target.matches('input:not([type=range]):not([type=checkbox]), select, textarea')
+    // Space is how a focused checkbox or radio changes its value; on a button it keeps meaning play/stop.
+    const spaceChangesValue = (event: KeyboardEvent) =>
+      event.target instanceof HTMLElement && event.target.matches('input[type=checkbox], input[type=radio]')
     const down = (event: KeyboardEvent) => {
       const state = useStore.getState()
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing(event)) {
@@ -43,21 +52,20 @@ function useComputerKeyboard() {
         return
       }
       if (typing(event) || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
-      const key = event.key.toLowerCase()
+      const code = event.code
       const lessonBusy = state.view === 'learn' && ['countIn', 'playing', 'listening'].includes(useLesson.getState().phase)
-      if (key in NOTE_KEYS) keyDown(60 + NOTE_KEYS[key], 0.8, 'ui', event.shiftKey)
-      else if (/^[1-8]$/.test(key)) padDown(state.bank * 8 + Number(key) - 1, 0.9)
-      else if (key === 'z') setOctave(state.octave - 1)
-      else if (key === 'x') setOctave(state.octave + 1)
-      else if (key === 'r' && state.view !== 'setup' && !lessonBusy) toggleRecord()
-      else if (key === ' ' && state.view !== 'setup' && !lessonBusy) togglePlay()
+      if (code in NOTE_KEYS) keyDown(60 + NOTE_KEYS[code], 0.8, 'ui', event.shiftKey)
+      else if (padOfCode(code) >= 0) padDown(state.bank * 8 + padOfCode(code), 0.9)
+      else if (code === 'KeyZ') setOctave(state.octave - 1)
+      else if (code === 'KeyX') setOctave(state.octave + 1)
+      else if (code === 'KeyR' && state.view !== 'setup' && !lessonBusy) toggleRecord()
+      else if (code === 'Space' && state.view !== 'setup' && !lessonBusy && !spaceChangesValue(event)) togglePlay()
       else return
       event.preventDefault()
     }
     const up = (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase()
-      if (key in NOTE_KEYS) keyUp(60 + NOTE_KEYS[key], 'ui')
-      else if (/^[1-8]$/.test(key)) for (const bank of [0, 1]) padUp(bank * 8 + Number(key) - 1)
+      if (event.code in NOTE_KEYS) keyUp(60 + NOTE_KEYS[event.code], 'ui')
+      else if (padOfCode(event.code) >= 0) for (const bank of [0, 1]) padUp(bank * 8 + padOfCode(event.code))
     }
     // A dropdown that keeps focus would swallow the next note keys, so hand focus back once a value is picked.
     const release = (event: Event) => event.target instanceof HTMLSelectElement && event.target.blur()

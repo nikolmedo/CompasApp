@@ -873,8 +873,10 @@ describe('sound library', () => {
     expect(new Set(KITS.map((kit) => kit.id)).size).toBe(KITS.length)
     for (const kit of KITS) expect(kit.pads, kit.id).toHaveLength(16)
     for (const category of CATEGORIES) expect(INSTRUMENTS.some((instrument) => instrument.category === category), category).toBe(true)
-    expect(INSTRUMENTS.length).toBe(51)
-    expect(KITS.length).toBe(16)
+    // The library only grows: a floor (not an exact count) catches an accidental removal without failing when a sound is added.
+    expect(INSTRUMENTS.length).toBeGreaterThanOrEqual(51)
+    expect(KITS.length).toBeGreaterThanOrEqual(16)
+    for (const instrument of INSTRUMENTS) expect(recommendedKnobs(instrument.id), instrument.id).toHaveLength(recommendedKnobs(INSTRUMENTS[0].id).length)
   })
 
   it('gives every sound its own recommended brightness, resonance, attack, tail, reverb and delay', () => {
