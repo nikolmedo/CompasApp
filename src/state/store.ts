@@ -261,17 +261,41 @@ const PERSISTED = [
  * new fields just get their default when an older save lacks them.
  */
 const STORAGE_KEY = 'compas.v1'
+/**
+ * When loading had to replace any part of the saved loop, or could not read the save at all, the save is copied
+ * here as it was read, so the next save cannot destroy the only copy. A later rejection overwrites it; the app never reads it.
+ */
+const REJECTED_KEY = 'compas.v1.rejected'
 
 /** The loop fields of the save, checked with the rules song files are opened with. */
 const LOOP_KEYS = ['bpm', 'bars', 'tracks', 'armed', 'key', 'scale', 'knobs', 'quantize'] as const satisfies readonly (keyof State & keyof LoopFields)[]
 
 /**
- * The loop as saved, each field checked on its own. A track set that is not a loop gives way to the default one,
+ * The loop as saved, each field checked on its own and each track too: a malformed track gives way to the default
+ * track at its place and the others are kept. A track set that is still not a loop gives way to the default one,
  * and the armed layer is then checked against that, so a broken loop never costs the other settings.
  */
 function loadLoop(saved: Record<string, unknown>): LoopFields {
-  const loop = validateLoop(saved)
+  const loop = validateLoop(saved, initial.tracks)
   return loop.tracks ? loop : validateLoop({ ...saved, tracks: initial.tracks })
+}
+
+/** Whether two values read from JSON hold the same data, whatever the order of their keys. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  const keys = Object.keys(left)
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameData(left[key], right[key]))
+}
+
+function keepRejected(text: string) {
+  try {
+    localStorage.setItem(REJECTED_KEY, text)
+  } catch {
+    // Storage full: the save still loads, only the copy of what it replaced is missing.
+  }
 }
 
 /** Where the Groove view points, kept only while it still points into the pattern. */
@@ -283,12 +307,21 @@ export function grooveCursor(groove: Groove, track: unknown, page: unknown): Pic
 }
 
 function load(): Partial<State> {
+  let text: string | null = null
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    text = localStorage.getItem(STORAGE_KEY)
+    if (text === null) return {}
+    const raw: unknown = JSON.parse(text)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      keepRejected(text)
+      return {}
+    }
     const saved = raw as Partial<State>
     if (saved.mapping?.version !== MAPPING_VERSION) delete saved.mapping
-    const loop = loadLoop(raw as Record<string, unknown>)
+    const fields = raw as Record<string, unknown>
+    const loop = loadLoop(fields)
+    // Compared before the loop below writes the checked values over the saved ones.
+    if (LOOP_KEYS.some((key) => fields[key] !== undefined && !sameData(fields[key], loop[key]))) keepRejected(text)
     for (const key of LOOP_KEYS) {
       if (loop[key] === undefined) delete saved[key]
       else Object.assign(saved, { [key]: loop[key] })
@@ -302,6 +335,7 @@ function load(): Partial<State> {
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {
+    if (text !== null) keepRejected(text)
     return {}
   }
 }

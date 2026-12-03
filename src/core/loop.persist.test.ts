@@ -94,6 +94,38 @@ describe('validateLoop: the saved loop, field by field', () => {
   })
 })
 
+describe('validateLoop with fallback tracks: the saved session, track by track', () => {
+  const fallback = (): Track[] => tracks().map((track) => ({ ...track, sound: `default-${track.id}`, notes: [] }))
+
+  it('replaces only the track that does not fit, by the fallback at its place, and keeps the others value for value', () => {
+    const saved = roundTrip(tracks()) as unknown[]
+    saved[2] = { id: 'keys2', kind: 'keys' }
+    const loop = validateLoop({ bars: 2, tracks: saved, armed: 'keys2' }, fallback())
+    expect(loop.tracks).toEqual([tracks()[0], tracks()[1], fallback()[2], tracks()[3]])
+    expect(loop.armed).toBe('keys2')
+  })
+
+  it('does not pad a shorter set, and drops a broken track with no fallback or whose fallback id is already taken', () => {
+    expect(validateLoop({ tracks: [tracks()[0], tracks()[2]] }, fallback()).tracks).toEqual([tracks()[0], tracks()[2]])
+    const extra = validateLoop({ tracks: [...tracks(), { id: 'keys4' }] }, fallback())
+    expect(extra.tracks).toEqual(tracks())
+    // The fallback at index 1 is keys1, which the track at index 2 already is.
+    const taken = validateLoop({ tracks: [tracks()[0], { kind: 'nope' }, tracks()[1]] }, fallback())
+    expect(taken.tracks).toEqual([tracks()[0], tracks()[1]])
+  })
+
+  it('still leaves out a set that is not a list or has no drums and keys after the replacement', () => {
+    for (const bad of ['oops', null, [], [tracks()[0]]]) expect(validateLoop({ bpm: 120, tracks: bad }, fallback())).toEqual({ bpm: 120 })
+  })
+
+  it('does not change what song files get: one malformed track among four still rejects the file', () => {
+    const saved = roundTrip(tracks()) as unknown[]
+    saved[2] = { id: 'keys2', kind: 'keys' }
+    expect(validateSong({ format: 'compas-song', tracks: saved })).toBeNull()
+    expect(validateLoop({ tracks: saved })).not.toHaveProperty('tracks')
+  })
+})
+
 describe('song files carry the Groove pattern', () => {
   const pattern = () => setStepNotes(toggleHit(newGroove(['epiano', 'subbass', 'pluck']), 0, 4), 4, 2, [60, 64])
 

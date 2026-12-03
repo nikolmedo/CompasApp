@@ -397,42 +397,60 @@ export function firstTakeBars(stopBeat: number, starts: number[]): number {
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
-/** The track set of a loop, sanitized; null unless every track is well formed and there are drums and keys. */
-function validateTracks(raw: unknown, length: number): Track[] | null {
+/** One track of a loop, sanitized; null when it is not a track. */
+function validateTrack(item: unknown, length: number): Track | null {
+  if (!item || typeof item !== 'object') return null
+  const t = item as Record<string, unknown>
+  if (typeof t.id !== 'string' || !t.id || (t.kind !== 'drums' && t.kind !== 'keys') || typeof t.sound !== 'string') return null
+  if (!Array.isArray(t.notes)) return null
+  const maxNote = t.kind === 'drums' ? 15 : 127
+  const notes: LoopNote[] = []
+  for (const n of t.notes) {
+    if (!n || typeof n !== 'object') continue
+    const note = n as Record<string, unknown>
+    if (!finite(note.start) || !finite(note.duration) || !finite(note.note) || !finite(note.velocity)) continue
+    // Values the app records itself stay exactly as they are (a start off the grid, a short-gate arpeggio,
+    // a key hit at MIDI velocity 1): only a start outside the loop is wrapped, only a length or velocity
+    // that is not above zero is repaired. A note may outlast its loop, because shortening the loop keeps
+    // note lengths, but never the longest loop.
+    notes.push({
+      start: note.start >= 0 && note.start < length ? note.start : quantizeBeat(note.start, 0, length),
+      duration: note.duration > 0 ? Math.min(note.duration, MAX_BARS * 4) : 0.05,
+      note: Math.round(clamp(note.note, 0, maxNote)),
+      velocity: note.velocity > 0 ? Math.min(note.velocity, 1) : 0.01,
+    })
+  }
+  const track: Track = {
+    id: t.id,
+    kind: t.kind,
+    sound: t.sound,
+    volume: finite(t.volume) ? clamp(t.volume, 0, 1) : 0.8,
+    muted: Boolean(t.muted),
+    notes,
+  }
+  if (Array.isArray(t.knobs) && t.knobs.length === LAYER_KNOB_COUNT && t.knobs.every(finite)) track.knobs = t.knobs.map((v) => clamp(v, 0, 1))
+  return track
+}
+
+/**
+ * The track set of a loop, sanitized; null unless there are drums and keys. Without `fallback` every track must
+ * be well formed. With it, a track that is not gives way to the fallback track at its place, unless a kept track
+ * already has that id (two tracks must never share one), and is dropped when there is none: the set is never padded.
+ */
+function validateTracks(raw: unknown, length: number, fallback?: readonly Track[]): Track[] | null {
   if (!Array.isArray(raw)) return null
-  const tracks: Track[] = []
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') return null
-    const t = item as Record<string, unknown>
-    if (typeof t.id !== 'string' || !t.id || (t.kind !== 'drums' && t.kind !== 'keys') || typeof t.sound !== 'string') return null
-    if (!Array.isArray(t.notes)) return null
-    const maxNote = t.kind === 'drums' ? 15 : 127
-    const notes: LoopNote[] = []
-    for (const n of t.notes) {
-      if (!n || typeof n !== 'object') continue
-      const note = n as Record<string, unknown>
-      if (!finite(note.start) || !finite(note.duration) || !finite(note.note) || !finite(note.velocity)) continue
-      // Values the app records itself stay exactly as they are (a start off the grid, a short-gate arpeggio,
-      // a key hit at MIDI velocity 1): only a start outside the loop is wrapped, only a length or velocity
-      // that is not above zero is repaired. A note may outlast its loop, because shortening the loop keeps
-      // note lengths, but never the longest loop.
-      notes.push({
-        start: note.start >= 0 && note.start < length ? note.start : quantizeBeat(note.start, 0, length),
-        duration: note.duration > 0 ? Math.min(note.duration, MAX_BARS * 4) : 0.05,
-        note: Math.round(clamp(note.note, 0, maxNote)),
-        velocity: note.velocity > 0 ? Math.min(note.velocity, 1) : 0.01,
-      })
-    }
-    const track: Track = {
-      id: t.id,
-      kind: t.kind,
-      sound: t.sound,
-      volume: finite(t.volume) ? clamp(t.volume, 0, 1) : 0.8,
-      muted: Boolean(t.muted),
-      notes,
-    }
-    if (Array.isArray(t.knobs) && t.knobs.length === LAYER_KNOB_COUNT && t.knobs.every(finite)) track.knobs = t.knobs.map((v) => clamp(v, 0, 1))
-    tracks.push(track)
+  const checked = Array.from(raw, (item) => validateTrack(item, length))
+  let tracks: Track[]
+  if (!fallback) {
+    if (checked.some((track) => !track)) return null
+    tracks = checked as Track[]
+  } else {
+    const kept = new Set(checked.flatMap((track) => (track ? [track.id] : [])))
+    tracks = checked.flatMap((track, index) => {
+      if (track) return [track]
+      const replacement = fallback[index] && !kept.has(fallback[index].id) ? validateTrack(fallback[index], length) : null
+      return replacement ? [replacement] : []
+    })
   }
   if (!tracks.some((t) => t.kind === 'drums') || !tracks.some((t) => t.kind === 'keys')) return null
   return tracks
@@ -444,10 +462,12 @@ const ownKey = <T extends object>(table: T, value: unknown): value is keyof T & 
 /**
  * Checks each loop field on its own, with the rules song files are opened with: a field that does not fit
  * is left out, so the caller keeps its own value. The armed layer is only given with a valid track set.
+ * Song files give no `fallbackTracks`, so one malformed track rejects the set; the saved session gives its
+ * default tracks, so a malformed track is replaced by the default at its place and the others are kept.
  */
-export function validateLoop(raw: Record<string, unknown>): LoopFields {
+export function validateLoop(raw: Record<string, unknown>, fallbackTracks?: readonly Track[]): LoopFields {
   const bars = finite(raw.bars) && Math.round(raw.bars) >= 1 && Math.round(raw.bars) <= MAX_BARS ? Math.round(raw.bars) : undefined
-  const tracks = validateTracks(raw.tracks, (bars ?? 2) * 4)
+  const tracks = validateTracks(raw.tracks, (bars ?? 2) * 4, fallbackTracks)
   const result: LoopFields = {}
   if (tracks) result.tracks = tracks
   if (finite(raw.bpm)) result.bpm = Math.round(clamp(raw.bpm, 30, 240))

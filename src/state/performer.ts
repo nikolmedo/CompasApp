@@ -483,6 +483,10 @@ function recordable(time: number): number | null {
 }
 
 function addNote(trackId: string, rawBeat: number, duration: number, note: number, velocity: number) {
+  // During the first take `bars` follows the playhead once a tick. A note played in a new bar before that tick
+  // would be saved past the loop and wrapped when the session loads, so the bar it was played in counts at once.
+  const before = get()
+  if (before.openTake && rawBeat >= before.bars * 4) set({ bars: Math.min(MAX_BARS, Math.floor(rawBeat / 4) + 1) })
   const state = get()
   const length = loopBeats(state)
   const grid = state.timingAssist && !GRIDS[state.quantize] ? ASSIST_GRID : GRIDS[state.quantize]
