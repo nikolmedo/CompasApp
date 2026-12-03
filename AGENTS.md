@@ -13,14 +13,14 @@ Guide for AI agents and new contributors working on Compas, a desktop looper and
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Unit tests (Vitest), all in `src/core/core.test.ts` |
+| `npm test` | Unit tests (Vitest): `src/core/core.test.ts` plus focused files beside the code (`src/core/*.test.ts`, `src/lessons/*.test.ts`, `src/state/*.test.ts`) |
 | `npm run build` | `tsc --noEmit`, then the Vite bundle into `dist/` |
 | `npm run dev` | Renderer dev server on port 5183 |
 | `npm run app:dev` | Electron pointed at the dev server (start `npm run dev` first) |
 | `npm run app` | Build, then open Electron on `dist/` |
 | `npm run dist:win` / `npm run dist:mac` | Installer into `release/`. The mac target must run on a Mac |
 
-Releases are built by `.github/workflows/release.yml` when a GitHub release is published: it sets the version from the tag, runs the tests, packages Windows and macOS and attaches the installers. Keep the installer file patterns in that workflow in step with `artifactName` in `package.json`. Windows releases also need `latest.yml` (uploaded after the installer) and the `.blockmap`, or the background updater finds nothing.
+CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm test` and `npm run build` on every pull request and on pushes to `main`. Node is pinned to one major version in `.nvmrc`, which both that workflow and the release workflow read through `node-version-file`; the lock file must be written by the npm that ships with that version, or `npm ci` fails. Releases are built by `.github/workflows/release.yml` when a GitHub release is published: it sets the version from the tag, runs the tests, packages Windows and macOS and attaches the installers. Keep the installer file patterns in that workflow in step with `artifactName` in `package.json`. Windows releases also need `latest.yml` (uploaded after the installer) and the `.blockmap`, or the background updater finds nothing.
 
 There is no linter or formatter configured. Match the surrounding style: no semicolons, single quotes, 2-space indent, lines up to about 150 columns.
 
@@ -36,23 +36,28 @@ src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   mapping.ts             MIDI parsing, control mapping, MIDI learn, device SysEx reports
   display.ts             Messages that draw on the MPK's own screen
   coach.ts               Lesson scoring and the next-step suggestion rules
+  lesson.ts              Pure lesson step logic: echo rounds, count and attempt progress, merged timing results
   update.ts              Update state: latest-release check per platform, background updater events
   presets.ts             Starter loops by genre, described as drum grids, chord symbols and figures
   groove.ts              The Groove view's step patterns: tracks, steps, events per window, validation
-  core.test.ts           Tests for everything above
+  *.test.ts              Tests for the above: `core.test.ts` and one file per module that needs its own
 src/audio/
   engine.ts              Synth voices, drums, FX. Works on any BaseAudioContext
   sounds.ts              Instrument and drum kit definitions (data)
 src/state/
   store.ts               Zustand store: all app state, persistence
   performer.ts           Transport, scheduler, recording, undo, MIDI input, export
+  updates.ts             Talks to the main process about the app's own updates and feeds the update state
   deviceDisplay.ts       Keeps the MPK screen and pad lights in step with the store
-  padLook.ts             What each pad does and how it looks: drums, chord pads or step edit (`padPlay`)
+  padLook.ts             What each pad does and how it looks, in the loop views and in Groove: drums, chord pads or step edit (`padPlay`)
 src/lessons/
   lessons.ts             Lesson content (data, English + Spanish)
   runner.ts              Runs a lesson step and decides pass or fail
 src/i18n/strings.ts      Every UI string, in `es` and `en`
 src/ui/                  React views: Controller, Loop, Groove, SidePanel, Learn, Setup
+  hardware.ts            Hooks that say whether the MPK, not the app, owns Scale, Chord and key
+  pads.ts                Hook that builds the pad context (labels, colours, play mode) for the on-screen pads
+  Info.tsx               The small "i" button that opens an explanatory note
 ```
 
 ### How a note travels
@@ -70,7 +75,7 @@ src/ui/                  React views: Controller, Loop, Groove, SidePanel, Learn
 - **State lives in the store.** Non-serializable things (audio nodes, MIDI ports, timers, undo stacks) live in module scope inside `performer.ts`.
 - **Hot paths skip React.** Scheduled notes light pads and keys by toggling a class on `[data-pad]` / `[data-key]` elements (`flash` in `performer.ts`). The playhead is moved in a `requestAnimationFrame` loop.
 - **Every edit to recorded notes is one undo step.** Call `pushUndo()` before changing `tracks[].notes`.
-- **Groove is separate data.** The Groove view has its own pattern (`state.groove`) and engine channels (`groove:drums`, `groove:<track>`). In that view Play, Record, the pads, keys, knobs and encoder work on the pattern; never let it write to `tracks`.
+- **Groove is separate data.** The Groove view has its own pattern (`state.groove`) and engine channels (`groove:drums`, `groove:<track>`). In that view Play, Record, the pads, keys, knobs and encoder work on the pattern; never let it write to `tracks`. Save song (`saveSong`) also stores the pattern under `groove`, and `openSong` restores it only when the file has a valid one (`validateGroove`).
 - **One engine, two modes.** Guided and Pro share all logic. Pro only shows more controls. Do not fork behaviour by mode.
 
 ## MPK mini IV protocol
@@ -132,7 +137,7 @@ The same control message can arrive on more than one control port. `isEcho` in `
 
 ## Testing
 
-- Logic changes need a test in `src/core/core.test.ts`. Write the failing test first when the behaviour is clear.
+- Logic changes need a test in `src/core` (`core.test.ts`, or a focused `*.test.ts` beside the code; state and lesson tests live in `src/state` and `src/lessons`). Write the failing test first when the behaviour is clear.
 - Tests assert observable results through public functions. Device behaviour is tested with bytes captured from the real controller, quoted in the test.
 - What tests cannot see: sound, MIDI hardware, layout. For those, run the app. State in your report what you ran and what you could not verify.
 - Never claim hardware behaviour you did not observe. The device-facing code has been wrong before when it was guessed.
@@ -142,6 +147,9 @@ The same control message can arrive on more than one control port. `isEcho` in `
 - **Vite dev and module identity.** After hot reload, importing a module by URL from the console can give a second copy with its own state. Restart the dev server before driving the app from DevTools.
 - **Windows MIDI is exclusive.** An open DAW locks the ports and `input.open()` rejects. The app shows this as `portBusy`. Setup's Disconnect (`disconnectMidi`) closes every port so another program can take them.
 - **Unplugging mid-press.** The device never sends the release of a key, pad, SHIFT or sustain held when the cable comes out. `releaseDevice` clears them when an input disappears; a stuck SHIFT used to keep the pads silent even after reconnecting.
+- **`--dev` only works unpackaged.** `isDev` in `electron/main.cjs` requires `!app.isPackaged`, so a packaged build ignores the flag and always loads `dist/`. `isAppUrl`, `fromApp` and the permission handlers all read that one `isDev`.
+- **One instance.** `electron/main.cjs` takes `app.requestSingleInstanceLock()`; a second launch quits and the first window is restored and focused. Windows MIDI ports are exclusive, so two instances could not both open them.
+- **The dev socket is dev only.** `index.html` allows `ws://localhost:5183` in its CSP for hot reload; the `strip-dev-socket` plugin in `vite.config.mts` removes it from the built page. Keep the CSP edit in `index.html`, not in `dist/`.
 - **SysEx needs permission.** `electron/main.cjs` must allow `midi` and `midiSysex` in both the request and the check handler.
 - **SysEx bytes must be below `0x80`.** `screenText` folds text to ASCII and truncates. Keep it that way.
 - **`dist/` is the Vite bundle, `release/` is the installer.** Do not point electron-builder back at `dist`.
