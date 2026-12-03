@@ -11,6 +11,7 @@ import {
   setGrooveLength, setGroovePage, toggleGrooveMute,
 } from '../state/performer'
 import { openPluginEditor } from '../state/plugins'
+import { PluginWarning } from './PluginWarning'
 import { set, useStore } from '../state/store'
 import { Controller } from './Controller'
 
@@ -208,6 +209,7 @@ export function Groove() {
                     ) : (
                       <>
                         <SoundSelect sound={track.sound} onChange={(sound) => selectGrooveSound(index, sound)} />
+                        <PluginWarning sound={track.sound} />
                         {editors.includes(`groove:${track.id}`) && (
                           <button
                             type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')}

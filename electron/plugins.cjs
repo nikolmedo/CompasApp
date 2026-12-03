@@ -4,7 +4,7 @@ const { app, dialog, ipcMain, MessageChannelMain, BrowserWindow } = require('ele
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { commandFor, defaultFolders, finite, scanFolders, scanModule, HostProcess } = require('./vst.cjs')
+const { commandFor, CrashGuard, defaultFolders, finite, MAX_RENDER_FRAMES, scanFolders, scanModule, HostProcess } = require('./vst.cjs')
 
 const CLASS_ID = /^[0-9A-F]{32}$/
 const LOAD_TIMEOUT_MS = 30_000
@@ -41,6 +41,7 @@ function writeSettings(settings) {
 let settings = null
 let plugins = []
 let scanning = null
+const crashes = new CrashGuard(2)
 
 function snapshot() {
   return {
@@ -52,10 +53,11 @@ function snapshot() {
 
 /**
  * One scan at a time; a request during a scan gets that scan's result. An explicit Search again (`retry`) also
- * rescans modules that failed before, which startup listing leaves cached until the module changes.
+ * rescans modules that failed before and gives plugins that crashed the helper another chance.
  */
 function rescan({ retry = false } = {}) {
   if (scanning) return scanning
+  if (retry) crashes.clear()
   scanning = (async () => {
     const exe = helperPath()
     if (!exe) {
@@ -79,7 +81,7 @@ function rescan({ retry = false } = {}) {
 
 let host = null
 let nextInst = 1
-/** inst -> { port, sender, waiting } */
+/** inst -> { id, port, sender, waiting } */
 const instances = new Map()
 
 function broadcast(payload) {
@@ -118,6 +120,7 @@ function getHost() {
     onExit: () => {
       if (host !== started) return
       host = null
+      crashes.crashed([...instances.values()].filter((entry) => entry.waiting).map((entry) => entry.id))
       for (const inst of [...instances.keys()]) dropInstance(inst)
       broadcast({ type: 'stopped' })
     },
@@ -127,22 +130,33 @@ function getHost() {
 }
 
 async function open(event, id, sampleRate, maxBlock) {
-  if (typeof id !== 'string' || !CLASS_ID.test(id) || !finite(sampleRate, 8000, 384000) || !finite(maxBlock, 64, 4096)) {
+  if (typeof id !== 'string' || !CLASS_ID.test(id) || !finite(sampleRate, 8000, 384000) || !finite(maxBlock, 64, MAX_RENDER_FRAMES)) {
     return { error: 'bad request' }
   }
   if (instances.size >= MAX_INSTANCES) return { error: 'too many plugins' }
   const plugin = plugins.find((item) => item.id === id)
   if (!plugin) return { error: 'not installed' }
+  if (crashes.blocked(id)) return { error: 'crashed' }
   const helper = getHost()
   if (!helper) return { error: 'host unavailable' }
   const inst = nextInst++
-  const entry = { port: null, sender: event.sender, waiting: null }
+  const entry = { id, port: null, sender: event.sender, waiting: null }
   instances.set(inst, entry)
+  let timer = null
   const reply = await new Promise((resolve) => {
     entry.waiting = resolve
     helper.send(`load ${inst} ${Math.round(sampleRate)} ${Math.round(maxBlock)} ${id} ${plugin.path}`)
-    setTimeout(() => resolve({ error: 'timed out' }), LOAD_TIMEOUT_MS)
+    // Loads run on the helper's main thread, so a plugin that hangs there holds up every later load and editor:
+    // the helper is restarted and the plugin counts as having crashed it.
+    timer = setTimeout(() => {
+      if (entry.waiting !== resolve) return
+      entry.waiting = null
+      crashes.crashed([id])
+      resolve({ error: 'timed out' })
+      helper.kill()
+    }, LOAD_TIMEOUT_MS)
   })
+  clearTimeout(timer)
   if (reply.error || instances.get(inst) !== entry) {
     helper.send(`unload ${inst}`)
     instances.delete(inst)
@@ -176,7 +190,9 @@ function registerPlugins(fromApp) {
   settings = readSettings()
   ipcMain.handle('plugins:list', async (event) => {
     if (!fromApp(event)) return null
-    return plugins.length || scanning ? (scanning ?? snapshot()) : rescan()
+    if (scanning) return scanning
+    if (plugins.length) return snapshot()
+    return rescan()
   })
   ipcMain.handle('plugins:rescan', (event) => (fromApp(event) ? rescan({ retry: true }) : null))
   ipcMain.handle('plugins:chooseFolder', async (event) => {

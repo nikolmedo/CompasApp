@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { recommendedKnobs, soundName } from '../audio/sounds'
-import { isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound, soundChoices } from './plugins'
+import { failureMessage, isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound, soundChoices } from './plugins'
 
 const PIANO = 'A77EA27C1F184322BBD2AD9373A2B7A0'
 
@@ -87,5 +87,14 @@ describe('plugin sounds next to the app own', () => {
   it('gives a plugin neutral shaping knobs, and keeps each app sound its own recommended ones', () => {
     expect(recommendedKnobs(pluginSound(PIANO))).toEqual([0.5, 0, 0, 0.5, 0.2, 0])
     expect(recommendedKnobs('epiano')).not.toEqual(recommendedKnobs(pluginSound(PIANO)))
+  })
+})
+
+describe('failureMessage', () => {
+  it('names the two failures the user can act on, and gives every other reason the general message', () => {
+    expect(failureMessage('crashed')).toBe('pluginCrashed')
+    expect(failureMessage('timed out')).toBe('pluginTimedOut')
+    expect(failureMessage('load failed: no factory')).toBe('pluginFailed')
+    expect(failureMessage('bridge')).toBe('pluginFailed')
   })
 })

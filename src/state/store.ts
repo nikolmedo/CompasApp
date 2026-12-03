@@ -4,7 +4,7 @@ import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { newGroove, validateGroove, type Groove } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
-import { isLibrary, type Library, type PluginInfo } from '../core/plugins'
+import { isLibrary, type Library, type PluginFailure, type PluginInfo } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
@@ -56,6 +56,8 @@ export interface State {
   pluginScan: 'idle' | 'scanning' | 'ready' | 'unavailable'
   /** Engine channels whose loaded plugin has its own window. */
   pluginEditors: string[]
+  /** Plugin sound -> why it last failed to open, until it opens or the user searches again. Never persisted. */
+  pluginFailures: Record<string, PluginFailure>
 
   key: number
   scale: ScaleId
@@ -194,6 +196,7 @@ const initial: State = {
   pluginFolder: null,
   pluginScan: 'idle',
   pluginEditors: [],
+  pluginFailures: {},
   key: 0,
   scale: 'Maj',
   nonScale: 'Trans',

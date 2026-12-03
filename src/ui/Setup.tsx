@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
+import { soundName } from '../audio/sounds'
 import { LIBRARIES, type Library } from '../core/plugins'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi, disconnectMidi } from '../state/performer'
@@ -17,6 +18,7 @@ function Plugins() {
   const plugins = useStore((s) => s.plugins)
   const folder = useStore((s) => s.pluginFolder)
   const scan = useStore((s) => s.pluginScan)
+  const failures = useStore((s) => s.pluginFailures)
   const labels: Record<Library, string> = { both: t('libraryBoth'), own: t('libraryOnlyOwn'), external: t('libraryOnlyExternal') }
   const status =
     scan === 'scanning' ? t('pluginScanning')
@@ -38,6 +40,9 @@ function Plugins() {
         <button type="button" disabled={scan === 'scanning' || scan === 'unavailable'} onClick={() => void rescanPlugins()}>{t('pluginRescan')}</button>
       </div>
       <p className="hint" role="status">{status}</p>
+      {Object.entries(failures).map(([sound, failure]) => (
+        <p key={sound} className="error">{t(failure).replace('{name}', soundName(sound, plugins, t('pluginUnknown')))}</p>
+      ))}
     </>
   )
 }

@@ -9,6 +9,7 @@ import {
   analyser, clearTrack, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
 import { openPluginEditor } from '../state/plugins'
+import { PluginWarning } from './PluginWarning'
 import { set, updateTrack, useStore } from '../state/store'
 
 /** Subtle output level meter driven directly from the audio analyser without React re-renders. */
@@ -191,6 +192,7 @@ function SoundPicker({ track }: { track: Track }) {
         <button type="button" className="sound" popoverTarget={id} title={t('chooseSound')}>
           {current}
         </button>
+        <PluginWarning sound={track.sound} />
         {hasEditor && (
           <button type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')} onClick={() => openPluginEditor(track.id)}>
             ⧉

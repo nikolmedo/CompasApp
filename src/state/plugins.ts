@@ -1,6 +1,6 @@
 import type { Engine } from '../audio/engine'
 import { PluginRack, type PluginBridge, type PluginSnapshot } from '../audio/pluginRack'
-import { isPluginSound } from '../core/plugins'
+import { failureMessage, isPluginSound } from '../core/plugins'
 import { get, set, useStore, type State } from './store'
 
 const bridge = (): PluginBridge | undefined => (typeof window !== 'undefined' ? window.compas?.plugins : undefined)
@@ -19,7 +19,7 @@ async function run(request: (plugins: PluginBridge) => Promise<PluginSnapshot | 
     set({ pluginScan: 'unavailable' })
     return
   }
-  set({ pluginScan: 'scanning' })
+  set({ pluginScan: 'scanning', pluginFailures: {} })
   apply(await request(plugins).catch(() => null))
 }
 
@@ -43,11 +43,22 @@ let rack: PluginRack | null = null
 export function attachPlugins(engine: Engine, ctx: AudioContext) {
   const plugins = bridge()
   if (!plugins || rack) return
-  rack = new PluginRack(ctx, plugins, engine.channelInput, (channelIds) => set({ pluginEditors: channelIds }))
+  rack = new PluginRack(
+    ctx,
+    plugins,
+    engine.channelInput,
+    (channelIds) => set({ pluginEditors: channelIds }),
+    (sound, error) => {
+      const { [sound]: _, ...others } = get().pluginFailures
+      set({ pluginFailures: error === null ? others : { ...others, [sound]: failureMessage(error) } })
+    },
+  )
   engine.plugins = rack
   rack.sync(pluginChannels(get()))
+  rack.tempo(get().bpm)
   useStore.subscribe((state, previous) => {
     if (state.tracks !== previous.tracks || state.groove !== previous.groove || state.plugins !== previous.plugins) rack?.sync(pluginChannels(state))
+    if (state.bpm !== previous.bpm) rack?.tempo(state.bpm)
   })
 }
 

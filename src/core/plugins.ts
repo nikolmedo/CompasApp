@@ -60,3 +60,15 @@ export function soundChoices(library: Library, own: readonly string[], plugins: 
   const tabs = pickerTabs(library, plugins.length)
   return [...(tabs.includes('own') ? own : []), ...(tabs.includes('external') ? plugins.map((plugin) => pluginSound(plugin.id)) : [])]
 }
+
+export type PluginFailure = 'pluginCrashed' | 'pluginTimedOut' | 'pluginFailed'
+
+/**
+ * The message for a plugin the host could not open, from the reason electron/plugins.cjs gives. Only a crash and a
+ * hang tell the user something to do (search again, or leave that plugin); every other reason reads the same.
+ */
+export function failureMessage(error: string): PluginFailure {
+  if (error === 'crashed') return 'pluginCrashed'
+  if (error === 'timed out') return 'pluginTimedOut'
+  return 'pluginFailed'
+}

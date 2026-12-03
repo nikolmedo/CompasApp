@@ -2,8 +2,10 @@ import { pluginIdOf } from '../core/plugins'
 
 /** How far ahead of the playhead plugin audio is asked for, in frames: the latency of live notes on a plugin. */
 const LEAD_FRAMES = 2048
-/** The block size the host renders; the worklet in public/plugin-stream.js asks for 256-frame blocks. */
-const MAX_BLOCK = 256
+/** The block size the worklet (public/plugin-stream.js) asks the host for, and so the largest it renders. */
+const BLOCK = 256
+/** After a plugin fails to open, notes on it are ignored for this long instead of asking the host again each time. */
+const RETRY_AFTER_MS = 5000
 
 /** Exposed by electron/preload.cjs as `window.compas.plugins`. */
 export interface PluginBridge {
@@ -49,6 +51,15 @@ function portFor(inst: number): Promise<MessagePort> {
 
 let workletLoaded: Promise<void> | null = null
 
+function loadWorklet(ctx: AudioContext) {
+  workletLoaded ??= ctx.audioWorklet.addModule('./plugin-stream.js').catch((error: unknown) => {
+    // Let the next note try again rather than keep a rejected promise.
+    workletLoaded = null
+    throw error
+  })
+  return workletLoaded
+}
+
 /** One plugin instance playing into one engine channel. */
 class PluginChannel {
   readonly node: AudioWorkletNode
@@ -60,14 +71,18 @@ class PluginChannel {
     this.node = new AudioWorkletNode(ctx, 'compas-plugin-stream', {
       numberOfInputs: 0,
       outputChannelCount: [2],
-      processorOptions: { lead: LEAD_FRAMES },
+      processorOptions: { lead: LEAD_FRAMES, block: BLOCK },
     })
     this.node.connect(output)
   }
 
-  async start(bridge: PluginBridge, id: string, onReady: () => void) {
-    const reply = await bridge.open(id, this.ctx.sampleRate, MAX_BLOCK).catch(() => ({ error: 'bridge' }))
-    if ('error' in reply) return
+  /** Opens the instance; `onFailed` hears why when the host could not. */
+  async start(bridge: PluginBridge, id: string, onReady: () => void, onFailed: (error: string) => void) {
+    const reply = await bridge.open(id, this.ctx.sampleRate, BLOCK).catch(() => ({ error: 'bridge' }))
+    if ('error' in reply) {
+      if (!this.closed) onFailed(reply.error)
+      return
+    }
     this.inst = reply.inst
     if (this.closed) {
       void bridge.close(reply.inst)
@@ -76,7 +91,7 @@ class PluginChannel {
     this.editor = reply.editor
     onReady()
     const port = await portFor(reply.inst)
-    this.node.port.postMessage({ type: 'link' }, [port])
+    this.node.port.postMessage({ t: 'link' }, [port])
   }
 
   private frame(time: number) {
@@ -95,9 +110,13 @@ class PluginChannel {
     this.node.port.postMessage({ t: 'alloff', frame: this.frame(time) })
   }
 
+  tempo(bpm: number) {
+    this.node.port.postMessage({ t: 'tempo', bpm })
+  }
+
   close(bridge: PluginBridge) {
     this.closed = true
-    this.node.port.postMessage({ type: 'close' })
+    this.node.port.postMessage({ t: 'close' })
     this.node.disconnect()
     if (this.inst !== null) void bridge.close(this.inst)
   }
@@ -109,6 +128,11 @@ class PluginChannel {
  */
 export class PluginRack {
   private channels = new Map<string, PluginChannel>()
+  /** Channels waiting for the worklet module, so a note-off sent meanwhile follows its note-on. */
+  private pending = new Map<string, { sound: string; channel: Promise<PluginChannel | null> }>()
+  /** Plugin sound -> when it last failed to open (performance.now()). */
+  private failedAt = new Map<string, number>()
+  private bpm: number | null = null
 
   constructor(
     private ctx: AudioContext,
@@ -116,6 +140,8 @@ export class PluginRack {
     private outputFor: (channelId: string) => AudioNode,
     /** Told the channels whose plugin has its own window, whenever that set changes. */
     private onEditors: (channelIds: string[]) => void = () => {},
+    /** Told whether a plugin opened: null when it did, else the host's reason. */
+    private onOpened: (sound: string, error: string | null) => void = () => {},
   ) {
     bridge.onEvent((event) => {
       // The host stopped (a plugin crashed it): every instance is gone, so each channel opens again when used.
@@ -123,20 +149,50 @@ export class PluginRack {
     })
   }
 
-  private async ensure(channelId: string, sound: string): Promise<PluginChannel | null> {
-    const id = pluginIdOf(sound)
+  private ensure(channelId: string, sound: string): Promise<PluginChannel | null> {
     const current = this.channels.get(channelId)
-    if (current && current.sound === sound) return current
-    current?.close(this.bridge)
+    if (current && current.sound === sound) return Promise.resolve(current)
+    const waiting = this.pending.get(channelId)
+    if (waiting && waiting.sound === sound) return waiting.channel
+    const channel = this.create(channelId, sound).finally(() => {
+      if (this.pending.get(channelId)?.channel === channel) this.pending.delete(channelId)
+    })
+    this.pending.set(channelId, { sound, channel })
+    return channel
+  }
+
+  private async create(channelId: string, sound: string): Promise<PluginChannel | null> {
+    const id = pluginIdOf(sound)
+    this.channels.get(channelId)?.close(this.bridge)
     this.channels.delete(channelId)
-    if (!id) return null
-    workletLoaded ??= this.ctx.audioWorklet.addModule('./plugin-stream.js')
-    await workletLoaded
+    if (!id || performance.now() - (this.failedAt.get(sound) ?? -Infinity) < RETRY_AFTER_MS) return null
+    try {
+      await loadWorklet(this.ctx)
+    } catch {
+      return null
+    }
     const existing = this.channels.get(channelId)
     if (existing && existing.sound === sound) return existing
+    if (this.pending.get(channelId)?.sound !== sound) return null
     const channel = new PluginChannel(this.ctx, sound, this.outputFor(channelId))
     this.channels.set(channelId, channel)
-    void channel.start(this.bridge, id, () => this.reportEditors())
+    if (this.bpm !== null) channel.tempo(this.bpm)
+    void channel.start(
+      this.bridge,
+      id,
+      () => {
+        this.onOpened(sound, null)
+        this.reportEditors()
+      },
+      (error) => {
+        if (this.channels.get(channelId) === channel) {
+          channel.close(this.bridge)
+          this.channels.delete(channelId)
+        }
+        this.failedAt.set(sound, performance.now())
+        this.onOpened(sound, error)
+      },
+    )
     return channel
   }
 
@@ -148,6 +204,7 @@ export class PluginRack {
         this.channels.delete(channelId)
       }
     }
+    for (const [channelId, waiting] of this.pending) if (sounds.get(channelId) !== waiting.sound) this.pending.delete(channelId)
     this.reportEditors()
     for (const [channelId, sound] of sounds) void this.ensure(channelId, sound)
   }
@@ -159,7 +216,9 @@ export class PluginRack {
   }
 
   noteOff(channelId: string, pitch: number, time: number) {
-    this.channels.get(channelId)?.note(false, pitch, 0, time)
+    const waiting = this.pending.get(channelId)
+    if (waiting) void waiting.channel.then((channel) => channel?.note(false, pitch, 0, time))
+    else this.channels.get(channelId)?.note(false, pitch, 0, time)
   }
 
   playNote(channelId: string, sound: string, pitch: number, velocity: number, time: number, seconds: number) {
@@ -175,9 +234,16 @@ export class PluginRack {
     for (const channel of this.channels.values()) channel.cc(controller, value, time)
   }
 
-  /** Stops every sounding and scheduled plugin note from `time` on. */
-  allOff(time: number) {
-    for (const channel of this.channels.values()) channel.allOff(time)
+  /** Stops every sounding and scheduled plugin note from `time` on, on every channel or only on `channelIds`. */
+  allOff(time: number, channelIds?: Iterable<string>) {
+    const only = channelIds ? new Set(channelIds) : null
+    for (const [channelId, channel] of this.channels) if (!only || only.has(channelId)) channel.allOff(time)
+  }
+
+  /** The song tempo, for plugins with tempo-synced effects and arpeggiators. */
+  tempo(bpm: number) {
+    this.bpm = bpm
+    for (const channel of this.channels.values()) channel.tempo(bpm)
   }
 
   editor(channelId: string) {
@@ -195,6 +261,7 @@ export class PluginRack {
       channel.close(this.bridge)
     }
     this.channels.clear()
+    this.pending.clear()
     this.reportEditors()
   }
 }

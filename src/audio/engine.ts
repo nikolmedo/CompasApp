@@ -87,6 +87,8 @@ export class Engine {
   private compressor: DynamicsCompressorNode
   private delayNode: DelayNode
   private groups = new Map<string, Set<AudioScheduledSourceNode>>()
+  /** Group -> the plugin channels it scheduled notes on. */
+  private pluginGroups = new Map<string, Set<string>>()
   /** Round-robin counter per sample bank, so repeated hits play different recordings. */
   private rounds = new Map<string, number>()
 
@@ -103,8 +105,12 @@ export class Engine {
 
   /** Stops all future/in-flight scheduled audio belonging to `group` (e.g. lesson demos and clicks). */
   cancelGroup(group: string) {
-    // Plugin notes run in the plugin host and cannot be told apart by group: all of them stop.
-    this.plugins?.allOff(this.ctx.currentTime)
+    // Plugin notes run in the plugin host, which cannot tell groups apart: only the channels the group played on stop.
+    const pluginChannels = this.pluginGroups.get(group)
+    if (pluginChannels) {
+      this.plugins?.allOff(this.ctx.currentTime, pluginChannels)
+      this.pluginGroups.delete(group)
+    }
     const set = this.groups.get(group)
     if (!set) return
     for (const node of set) {
@@ -556,6 +562,11 @@ export class Engine {
   playNote(channelId: string, instrumentId: string, note: number, velocity: number, time: number, seconds: number, group?: string) {
     if (isPluginSound(instrumentId)) {
       this.plugins?.playNote(channelId, instrumentId, note, velocity, time, seconds)
+      if (group) {
+        const channels = this.pluginGroups.get(group) ?? new Set<string>()
+        channels.add(channelId)
+        this.pluginGroups.set(group, channels)
+      }
       return
     }
     const voice = this.startVoice(channelId, instrumentById(instrumentId), note, velocity, time)

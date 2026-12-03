@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import vst from './vst.cjs'
 
-const { commandFor, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, MAX_RENDER_FRAMES } = vst
+const { commandFor, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, MAX_RENDER_FRAMES } = vst
 
 /** A fake file system: paths ending in / are folders, others are files with a size and modification time. */
 function fakeFs(tree: Record<string, { size: number; mtimeMs: number } | 'dir'>) {
@@ -196,5 +196,27 @@ describe('commandFor', () => {
     expect(commandFor(3, 'quit')).toBeNull()
     expect(commandFor(3, { t: 'tempo', bpm: 1000 })).toBeNull()
     expect(commandFor(3, { t: 'render', frame: 0, frames: MAX_RENDER_FRAMES + 1 })).toBeNull()
+  })
+})
+
+describe('CrashGuard', () => {
+  const PIANO = 'A77EA27C1F184322BBD2AD9373A2B7A0'
+  const SYNTH = 'B77EA27C1F184322BBD2AD9373A2B7A0'
+
+  it('blocks a plugin that took the helper down twice while loading, and only that one', () => {
+    const guard = new CrashGuard(2)
+    guard.crashed([PIANO])
+    expect(guard.blocked(PIANO)).toBe(false)
+    guard.crashed([PIANO, SYNTH])
+    expect(guard.blocked(PIANO)).toBe(true)
+    expect(guard.blocked(SYNTH)).toBe(false)
+  })
+
+  it('gives every plugin another chance after a rescan', () => {
+    const guard = new CrashGuard(2)
+    guard.crashed([PIANO])
+    guard.crashed([PIANO])
+    guard.clear()
+    expect(guard.blocked(PIANO)).toBe(false)
   })
 })

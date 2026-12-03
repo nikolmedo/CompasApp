@@ -247,6 +247,29 @@ class HostProcess {
   }
 }
 
+/**
+ * Counts helper crashes per plugin being loaded when the helper died. A plugin that keeps crashing it on load would
+ * otherwise respawn the helper on every note; past `limit` crashes it is not opened again until the next rescan.
+ */
+class CrashGuard {
+  constructor(limit = 2) {
+    this.limit = limit
+    this.counts = new Map()
+  }
+
+  crashed(ids) {
+    for (const id of new Set(ids)) this.counts.set(id, (this.counts.get(id) ?? 0) + 1)
+  }
+
+  blocked(id) {
+    return (this.counts.get(id) ?? 0) >= this.limit
+  }
+
+  clear() {
+    this.counts.clear()
+  }
+}
+
 const finite = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
 
 /** Turns a message from the renderer's audio stream into one helper command for its own instance, or nothing. */
@@ -274,4 +297,4 @@ function commandFor(inst, message) {
   }
 }
 
-module.exports = { MAX_RENDER_FRAMES, commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess }
+module.exports = { MAX_RENDER_FRAMES, commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess, CrashGuard }

@@ -43,8 +43,7 @@
         }
       ],
       "category": "public.app-category.music",
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
-      "entitlementsInherit": "build/entitlements.mac.inherit.plist"
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
     },
     "publish": {
       "provider": "github",
