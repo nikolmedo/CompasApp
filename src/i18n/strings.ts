@@ -475,7 +475,7 @@ const en: Strings = {
   inversion2: '2nd',
   inversion3: '3rd',
   mutatePercent: 'Mut %',
-  accentAmount: 'Accent %',
+  accentAmount: 'Ac Amt',
   bankLabel: 'Bank',
   stepState: 'on',
   stepStateAccent: 'accent',
