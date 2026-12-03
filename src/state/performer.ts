@@ -18,7 +18,7 @@ import { DISPLAY } from '../core/display'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { padPlayOf, stepBarOf } from './padLook'
-import { attachPlugins, capturePluginStates, reopenPlugins } from './plugins'
+import { attachPlugins, capturePluginStates, pluginChannels, reopenPlugins } from './plugins'
 import {
   armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, set, updateTrack, useStore, withSound,
   type PortInfo, type State, type View,
@@ -72,6 +72,12 @@ function banksInUse(state: State): string[] {
 
 useStore.subscribe((state, previous) => {
   if (engine && (state.tracks !== previous.tracks || state.groove !== previous.groove)) void loadBanks(banksInUse(state))
+})
+
+// Plugins take seconds to open, so layers that play one start opening them as soon as the host has listed its plugins,
+// not at the first note. The context may stay suspended until the first gesture; the instances open regardless.
+useStore.subscribe((state) => {
+  if (!engine && state.pluginScan === 'ready' && pluginChannels(state).size > 0) audio()
 })
 /** Stops scheduled one-shot audio in a named group (e.g. lesson demos) without touching live voices. */
 export const cancelAudioGroup = (group: string) => engine?.cancelGroup(group)

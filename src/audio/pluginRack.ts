@@ -144,8 +144,8 @@ export class PluginRack {
     private ctx: AudioContext,
     private bridge: PluginBridge,
     private outputFor: (channelId: string) => AudioNode,
-    /** Told the channels whose plugin has its own window, whenever that set changes. */
-    private onEditors: (channelIds: string[]) => void = () => {},
+    /** Told the channels whose plugin is open, and those of them with a window of their own, whenever either changes. */
+    private onEditors: (editors: string[], open: string[]) => void = () => {},
     /** Told whether a plugin opened: null when it did, else the host's reason. */
     private onOpened: (sound: string, error: string | null) => void = () => {},
     /** The state a channel's plugin last had, to open it with that sound again. */
@@ -206,6 +206,7 @@ export class PluginRack {
         }
         this.failedAt.set(sound, performance.now())
         this.onOpened(sound, error)
+        this.reportEditors()
       },
     )
     return channel
@@ -289,7 +290,11 @@ export class PluginRack {
   }
 
   private reportEditors() {
-    this.onEditors([...this.channels].filter(([, channel]) => channel.editor && !channel.closed).map(([channelId]) => channelId))
+    const open = [...this.channels].filter(([, channel]) => channel.inst !== null && !channel.closed)
+    this.onEditors(
+      open.filter(([, channel]) => channel.editor).map(([channelId]) => channelId),
+      open.map(([channelId]) => channelId),
+    )
   }
 
   private reset() {

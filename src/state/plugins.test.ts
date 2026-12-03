@@ -47,6 +47,35 @@ describe('pluginChannels', () => {
   })
 })
 
+describe('opening plugins at start', () => {
+  const contexts: unknown[] = []
+  const withAudio = async () => {
+    contexts.length = 0
+    const app = await start()
+    vi.stubGlobal('AudioContext', class {
+      state = 'running'
+      constructor() {
+        contexts.push(this)
+      }
+    })
+    return app
+  }
+
+  it('starts the audio, and with it the plugin rack, once the host has listed its plugins and a layer plays one', async () => {
+    const { store } = await withAudio()
+    store.set({ tracks: store.get().tracks.map((track) => (track.id === 'keys1' ? { ...track, sound: PIANO } : track)) })
+    expect(contexts).toHaveLength(0)
+    store.set({ pluginScan: 'ready' })
+    expect(contexts).toHaveLength(1)
+  })
+
+  it('leaves the audio alone when no layer plays a plugin', async () => {
+    const { store } = await withAudio()
+    store.set({ pluginScan: 'ready' })
+    expect(contexts).toHaveLength(0)
+  })
+})
+
 describe('songs keep each layer’s plugin sound', () => {
   const song = (extra: object) => {
     const tracks = [

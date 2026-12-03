@@ -56,6 +56,8 @@ export interface State {
   pluginScan: 'idle' | 'scanning' | 'ready' | 'unavailable'
   /** Engine channels whose loaded plugin has its own window. */
   pluginEditors: string[]
+  /** Channels whose plugin instance is open; one that should play a plugin and is missing here is still opening. */
+  pluginsOpen: string[]
   /** Plugin sound -> why it last failed to open, until it opens or the user searches again. Never persisted. */
   pluginFailures: Record<string, PluginFailure>
   /** Each engine channel's plugin state, so a layer opens its plugin with the sound it was left with. */
@@ -198,6 +200,7 @@ const initial: State = {
   pluginFolder: null,
   pluginScan: 'idle',
   pluginEditors: [],
+  pluginsOpen: [],
   pluginFailures: {},
   pluginStates: {},
   key: 0,
