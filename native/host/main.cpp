@@ -8,7 +8,7 @@
 //   load <inst> <sampleRate> <maxBlock> <classId> <path>
 //   note <inst> <frame> <on|off> <pitch> <velocity 0..1>
 //   cc <inst> <frame> <controller> <value 0..1>        MIDI controller, through the plugin's own mapping
-//   alloff <inst> <frame>                                 releases held notes, drops notes scheduled from frame on
+//   alloff <inst> <frame>                                 drops notes scheduled from frame on, releases the rest at frame
 //   tempo <bpm>
 //   render <inst> <frame> <frames>
 //   editor <inst>
@@ -514,13 +514,16 @@ void render (Instance& inst, int64_t frame, int32 frames)
 		Event event {};
 		event.busIndex = 0;
 		event.sampleOffset = offset;
+		// `held` follows what the plugin has been given, not what was sent: a loop note's off arrives with its on.
 		if (item.kind == Pending::NoteOn)
 		{
+			inst.held.insert (item.pitch);
 			event.type = Event::kNoteOnEvent;
 			event.noteOn = {0, item.pitch, 0.f, item.velocity, 0, -1};
 		}
 		else
 		{
+			inst.held.erase (item.pitch);
 			event.type = Event::kNoteOffEvent;
 			event.noteOff = {0, item.pitch, item.velocity, -1, 0.f};
 		}
@@ -621,10 +624,6 @@ bool handle (const std::string& line)
 		Pending item {frame, on ? Pending::NoteOn : Pending::NoteOff};
 		item.pitch = static_cast<int16> (pitch);
 		item.velocity = std::clamp (velocity, 0.f, 1.f);
-		if (on)
-			inst->held.insert (item.pitch);
-		else
-			inst->held.erase (item.pitch);
 		inst->schedule (item);
 	}
 	else if (command == "cc")
@@ -643,17 +642,21 @@ bool handle (const std::string& line)
 	}
 	else if (command == "alloff")
 	{
-		// Notes scheduled ahead (the loop runs ahead of the playhead) are dropped too, so stopping is silent.
+		// Notes scheduled ahead (the loop runs ahead of the playhead) are dropped too, so stopping is silent. That
+		// drops their note-offs as well, so every note sounding, or starting before `frame`, gets one at `frame`.
+		std::set<int16> release = inst->held;
+		for (const Pending& item : inst->pending)
+			if (item.kind == Pending::NoteOn && item.frame < frame)
+				release.insert (item.pitch);
 		inst->pending.erase (std::remove_if (inst->pending.begin (), inst->pending.end (),
 		                                     [frame] (const Pending& item) { return item.kind != Pending::Param && item.frame >= frame; }),
 		                     inst->pending.end ());
-		for (int16 pitch : inst->held)
+		for (int16 pitch : release)
 		{
 			Pending item {frame, Pending::NoteOff};
 			item.pitch = pitch;
 			inst->schedule (item);
 		}
-		inst->held.clear ();
 	}
 	return true;
 }
