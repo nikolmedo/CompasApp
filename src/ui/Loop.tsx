@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { CATEGORIES, INSTRUMENTS, KITS, instrumentById, kitById, padNames } from '../audio/sounds'
 import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
 import { PRESETS } from '../core/presets'
@@ -257,7 +257,7 @@ function noteStyle(track: Track, note: LoopNote, start: number, beats: number, l
   }
 }
 
-function Lane({ track, beats, editing, selection, onSelect }: LaneProps) {
+function LaneView({ track, beats, editing, selection, onSelect }: LaneProps) {
   const t = useT()
   const grid = useStore((s) => GRIDS[s.quantize])
   const lane = useRef<HTMLDivElement>(null)
@@ -371,6 +371,17 @@ function Lane({ track, beats, editing, selection, onSelect }: LaneProps) {
     </div>
   )
 }
+
+/**
+ * setKnob replaces the track object (and the tracks array) on every knob event, but keeps each notes array.
+ * The lane draws only these fields, so comparing them keeps a knob turn from redrawing every note.
+ */
+const Lane = memo(
+  LaneView,
+  (a, b) =>
+    a.track.id === b.track.id && a.track.kind === b.track.kind && a.track.sound === b.track.sound && a.track.notes === b.track.notes &&
+    a.beats === b.beats && a.editing === b.editing && a.selection === b.selection && a.onSelect === b.onSelect,
+)
 
 const EMPTY: ReadonlySet<number> = new Set()
 

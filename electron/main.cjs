@@ -1,7 +1,8 @@
 const { app, BrowserWindow, ipcMain, net, session, shell } = require('electron')
 const path = require('node:path')
 
-const isDev = process.argv.includes('--dev')
+// A packaged build never talks to a dev server, whatever flag it is launched with.
+const isDev = !app.isPackaged && process.argv.includes('--dev')
 const DEV_URL = 'http://localhost:5183'
 // The renderer needs MIDI (and SysEx for device identity) and nothing else.
 const ALLOWED = new Set(['midi', 'midiSysex'])
@@ -130,7 +131,20 @@ ipcMain.handle('updates:latest', async (event) => {
   }
 })
 
+// Windows MIDI ports are exclusive, so a second instance could never open them: focus the first one instead.
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) app.quit()
+else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    win.focus()
+  })
+}
+
 app.whenReady().then(() => {
+  if (!gotLock) return
   const ses = session.defaultSession
   ses.setPermissionRequestHandler((wc, permission, callback) => {
     callback(ALLOWED.has(permission) && isAppUrl(wc.getURL()))

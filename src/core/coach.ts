@@ -42,14 +42,21 @@ export function evaluateTiming(hits: number[], targets: number[], bpm: number, t
   const meanOffsetMs = matched ? offsets.reduce((sum, o) => sum + o, 0) / matched : 0
   const closeness = offsets.reduce((sum, o) => sum + (1 - Math.abs(o) / toleranceMs / 2), 0)
   const score = targets.length ? Math.max(0, Math.round(((closeness - extra * 0.5) / targets.length) * 100)) : 0
-  const tendency = meanOffsetMs < -25 ? 'early' : meanOffsetMs > 25 ? 'late' : 'steady'
-  return { matched, missed: targets.length - matched, extra, meanOffsetMs, score, tendency }
+  return { matched, missed: targets.length - matched, extra, meanOffsetMs, score, tendency: tendencyOf(meanOffsetMs) }
 }
 
-/** Progress through an ordered list of pitch classes. A wrong note restarts the sequence. */
+/** Beyond 25 ms the player is clearly ahead of or behind the beat. */
+export function tendencyOf(meanOffsetMs: number): TimingResult['tendency'] {
+  return meanOffsetMs < -25 ? 'early' : meanOffsetMs > 25 ? 'late' : 'steady'
+}
+
+/**
+ * Progress through an ordered list of pitch classes. A wrong note restarts the sequence,
+ * but if that note is the first of the sequence it already counts as the start of the next try.
+ */
 export function advanceSequence(position: number, played: number, sequence: number[]): { position: number; correct: boolean } {
   if (pitchClass(played) === pitchClass(sequence[position])) return { position: position + 1, correct: true }
-  return { position: 0, correct: false }
+  return { position: pitchClass(played) === pitchClass(sequence[0]) ? 1 : 0, correct: false }
 }
 
 /** True when every wanted pitch class is currently held. */

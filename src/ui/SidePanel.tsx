@@ -61,6 +61,7 @@ function Coach() {
   )
 }
 
+const STEP_STATE_KEY = { on: 'stepState', accent: 'stepStateAccent', off: 'stepStateOff' } as const
 const NEXT_STATE: Record<StepState, StepState> = { on: 'accent', accent: 'off', off: 'on' }
 
 function ArpPanel() {
@@ -109,18 +110,18 @@ function ArpPanel() {
         <>
           {number(t('gate'), 'gate', 10, 99)}
           <label className="check"><input type="checkbox" checked={arp.mutate} onChange={(e) => change({ mutate: e.target.checked })} />{t('mutate')}</label>
-          {arp.mutate && number('Mut %', 'mutatePercent', 0, 99)}
+          {arp.mutate && number(t('mutatePercent'), 'mutatePercent', 0, 99)}
           {number(t('random'), 'randomPercent', 1, 99)}
           <label className="check"><input type="checkbox" checked={freeze} onChange={(e) => set({ freeze: e.target.checked, latch: e.target.checked || useStore.getState().latch })} />{t('freeze')}</label>
           <label className="check"><input type="checkbox" checked={arp.pattern} onChange={(e) => change({ pattern: e.target.checked })} />{t('pattern')}</label>
           {arp.pattern && (
             <>
-              <div className="steps" style={{ '--count': arp.patternLength } as React.CSSProperties}>
+              <div className="arp-steps" style={{ '--count': arp.patternLength } as React.CSSProperties}>
                 {arp.steps.slice(0, arp.patternLength).map((step, i) => (
                   <div key={i} className="step-cell">
-                    <button type="button" className={`step ${step.state}`} aria-label={`${i + 1}: ${step.state}`} onClick={() => setStep(i, { state: NEXT_STATE[step.state] })} />
-                    <button type="button" className={`flag${step.sustain ? ' on sustain' : ''}`} onClick={() => setStep(i, { sustain: !step.sustain })}>S</button>
-                    <button type="button" className={`flag${step.ratchet ? ' on ratchet' : ''}`} onClick={() => setStep(i, { ratchet: !step.ratchet })}>R</button>
+                    <button type="button" className={`step ${step.state}`} aria-label={`${i + 1}: ${t(STEP_STATE_KEY[step.state])}`} onClick={() => setStep(i, { state: NEXT_STATE[step.state] })} />
+                    <button type="button" className={`flag${step.sustain ? ' on sustain' : ''}`} aria-label={t('stepSustain')} aria-pressed={step.sustain} title={t('stepSustain')} onClick={() => setStep(i, { sustain: !step.sustain })}>S</button>
+                    <button type="button" className={`flag${step.ratchet ? ' on ratchet' : ''}`} aria-label={t('stepRatchet')} aria-pressed={step.ratchet} title={t('stepRatchet')} onClick={() => setStep(i, { ratchet: !step.ratchet })}>R</button>
                   </div>
                 ))}
               </div>
@@ -137,7 +138,7 @@ function ArpPanel() {
                   <option>8</option><option>16</option>
                 </select>
               </label>
-              {number('Ac Amt', 'accentAmount', 10, 100)}
+              {number(t('accentAmount'), 'accentAmount', 10, 100)}
             </>
           )}
         </>
@@ -157,7 +158,7 @@ function Samples() {
   const [failed, setFailed] = useState(false)
   return (
     <div className="samples">
-      <h4>{t('samples')} · Bank {bank ? 'B' : 'A'}</h4>
+      <h4>{t('samples')} · {t('bankLabel')} {bank ? 'B' : 'A'}</h4>
       <p className="hint">{t('samplesHint')}</p>
       <input
         ref={input} type="file" accept="audio/*" hidden

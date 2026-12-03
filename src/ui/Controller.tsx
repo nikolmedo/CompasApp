@@ -284,6 +284,7 @@ function Knob({ index }: { index: number }) {
 }
 
 function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
+  const t = useT()
   const value = useStore((s) => s[kind])
   const ref = useRef<HTMLDivElement>(null)
   const apply = (next: number) => {
@@ -302,7 +303,7 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
       ref={ref}
       className="wheel"
       role="slider"
-      aria-label={kind === 'bend' ? 'Pitch' : 'Modulation'}
+      aria-label={t(kind === 'bend' ? 'pitchWheel' : 'modWheel')}
       aria-valuenow={Math.round(value * 100)}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId)
@@ -374,7 +375,7 @@ function Display() {
             <label>
               {t('inversion')}
               <select disabled={locked} value={inversion} onChange={(e) => set({ inversion: Number(e.target.value) })}>
-                {['None', '1st', '2nd', '3rd'].map((name, i) => <option key={name} value={i}>{name}</option>)}
+                {(['inversionNone', 'inversion1', 'inversion2', 'inversion3'] as const).map((name, i) => <option key={name} value={i}>{t(name)}</option>)}
               </select>
             </label>
             <label>

@@ -49,7 +49,7 @@ Not sure where to begin? **Starter loops** fills all four layers with a beat, ch
 
 ### A coach that reads what you play
 
-In Guided mode the app watches your loop and your playing and suggests one next step: add a bass line, turn on Scale because several notes fell outside the key, slow down because you are rushing the beat. Most tips come with a button that does it for you.
+In Guided mode the app watches your loop and your playing and suggests one next step: add a bass line, turn on Scale because several notes fell outside the key, turn on the metronome or Quantize. Most tips come with a button that does it for you.
 
 ### Lessons you pass by playing
 
@@ -119,7 +119,7 @@ With an MPK mini IV:
 2. Plug the MPK in and press **PLUGIN/DAW** until it lights red (DAW mode).
 3. Open Compas. The device name appears in the top right corner.
 
-Without a controller: `A W S E D F T G Y H U J K` play notes, `1` to `8` hit the pads, `Z` and `X` change octave, `Space` plays and `R` records.
+Without a controller: `A W S E D F T G Y H U J K O L P` play notes, `1` to `8` hit the pads, `Z` and `X` change octave, `Space` plays and `R` records.
 
 ## Download
 
@@ -159,7 +159,7 @@ Installed apps see a new release once its installer for their platform is attach
 ## Good to know
 
 - **Sounds are synthesized.** 51 instruments (keys, organs and a harpsichord, overdriven, clean, chorus and wah guitars, electric, upright, slap, 808 and Reese basses, synths, pads, flute, sax, clarinet, trumpet, choirs and FX such as risers and zaps), some with their own tremolo, phaser, auto-wah or bitcrusher, and 16 drum kits (among them house, brushes, cinematic, 8-bit and two FX kits, some with their own drive, bitcrusher or low-pass) are generated in the app, which is why it is small and works offline. They are good for practice and sketching, not a replacement for sampled instruments. You can load your own audio files onto the pads.
-- **Everything is saved.** Settings, lessons completed, your loop and your Groove pattern are kept on your computer, across restarts and updates. Groove and Learn can be turned off in Setup, under Tabs; turning one off keeps what it holds.
+- **Everything is saved.** Settings, lessons completed, your loop and your Groove pattern are kept on your computer, across restarts and updates. **Save** in the Project panel writes a song file with the loop and the Groove pattern; an older file without a pattern opens and leaves your current one as it is. Groove and Learn can be turned off in Setup, under Tabs; turning one off keeps what it holds.
 - **Scale, Chord and Arp run on the controller.** With the MPK connected, the notes arrive already processed. The app versions apply to on-screen playing, or to the MPK if you turn that on in Setup.
 - **ARP, LATCH and NOTE REPEAT are not mirrored.** The controller does not report those buttons to the computer. They work on the device as usual.
 - **Chord and Scale are mirrored as toggles.** The controller sends the same message for on and off, so if the two ever disagree, press the on-screen button once.
