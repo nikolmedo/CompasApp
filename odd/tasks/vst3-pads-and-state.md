@@ -14,10 +14,10 @@ Delivery: ask-on-risk. Tests: Vitest (`npm test`); the helper by `native/test/sm
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | inline | done | uncommitted (commit refused by the auto-mode classifier) |
-| T2 | S2, S3 | inline | done | uncommitted |
-| T3 | S2 | inline | done | uncommitted |
-| T4 | S4 | inline | done | uncommitted |
+| T1 | S1 | inline | done | da63747 |
+| T2 | S2, S3 | inline | done | da63747 |
+| T3 | S2 | inline | done | da63747 |
+| T4 | S4 | inline | done | da63747 |
 
 - T1: plugin kit (GM names and kinds) in `sounds.ts`, engine drum branch, rack channels for drums and Groove kit, pickers, encoder.
 - T2: helper `getstate`/`setstate`, shared modules, change notification; smoke test.
@@ -33,3 +33,4 @@ Delivery: ask-on-risk. Tests: Vitest (`npm test`); the helper by `native/test/sm
 - L5 (2026-12-02): Electron run, scratch userData, production bundle, driven over DevTools with an analyser tap on each plugin stream: the drums picker shows Propios/Externos; mda Piano on the drums layer; pad 1 peaks 0.064 on that channel (0 before); pads read Kick, Side Stick, Snare, Clap... Two layers on mda JX10 given different saved states, then the page reloaded: their live instances report exactly those two states. App quit leaves no helper. Found in passing (not from this change): a page reload keeps the previous page's instances open in main until the window closes.
 - L7 (2026-12-02): independent verifier (security surface): one blocker. The helper allowed 8 MB of state, but the app's frame limit only fits 4 MiB of base64. A plugin with a 3-8 MB state would make the app kill the helper on every save or edit. Fix: the helper's cap is now `kMaxStateChars` (4 MiB, the same as `MAX_STATE_CHARS`), and `kMaxStateBytes` is derived from it. `electron/vst.test.ts` pins the two constants together, and `state.cjs` checks that an oversized `setstate` is refused. After the rebuild: 234 tests pass, the build passes, and `state.cjs` and `smoke.cjs` pass. The getstate refusal for a real plugin with a state over 3 MB is not exercised, because no such plugin is installed. Advisories were left as they were: no cap on the stored states count, and re-arming `changed` inside getState.
 - L6 (2026-12-02): not verified: the state push after an edit in a plugin's own window (mda has no window; AIR's needs a human), saving and opening a song in the app (unit-tested), macOS, why AIR DrumSynth and Studio Instrument Collection render silence.
+- L8 (2026-12-02): the user approved committing; one commit `da63747` holds T1-T4. The pads and the state work share the same files, so they were not split.
