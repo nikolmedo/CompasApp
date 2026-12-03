@@ -20,8 +20,8 @@ const NOTE_KEYS: Record<string, number> = {
   KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15,
 }
 
-/** Pad number 0-7 for the physical keys 1-8 of the number row. */
-const padOfCode = (code: string) => (/^Digit[1-8]$/.test(code) ? Number(code.slice(5)) - 1 : -1)
+/** Pad number 0-7 for the physical keys 1-8 of the number row or the numeric keypad (Numpad1-8), -1 for any other key. */
+const padOfCode = (code: string) => (/^(Digit|Numpad)[1-8]$/.test(code) ? Number(code.slice(-1)) - 1 : -1)
 
 function useComputerKeyboard() {
   useEffect(() => {
