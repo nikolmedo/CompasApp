@@ -39,6 +39,11 @@ function findModules(folder, fsImpl = fs) {
   return found.sort()
 }
 
+/** The most frames one render may ask for: the helper, main and the renderer all keep to it. */
+const MAX_RENDER_FRAMES = 4096
+/** Longer than any reply the helper sends (the largest is an audio block); a longer length means a broken stream. */
+const MAX_FRAME_BYTES = 1024 * 1024
+
 /** Splits the helper's stdout into frames: uint32 length, one type byte, payload. */
 class FrameReader {
   constructor() {
@@ -51,7 +56,7 @@ class FrameReader {
     let offset = 0
     while (this.pending.length - offset >= 5) {
       const length = this.pending.readUInt32LE(offset)
-      if (length < 1) throw new Error('empty frame from the plugin host')
+      if (length < 1 || length > MAX_FRAME_BYTES) throw new Error(`bad frame length ${length} from the plugin host`)
       if (this.pending.length - offset < 4 + length) break
       frames.push({ type: this.pending[offset + 4], body: this.pending.subarray(offset + 5, offset + 4 + length) })
       offset += 4 + length
@@ -65,6 +70,7 @@ class FrameReader {
 function readAudio(body) {
   const inst = body.readUInt32LE(0)
   const frames = body.readUInt32LE(4)
+  if (frames < 1 || frames > MAX_RENDER_FRAMES || body.length !== 16 + frames * 8) throw new Error('malformed audio from the plugin host')
   const frame = Number(body.readBigInt64LE(8))
   // Copied out so the channels own aligned memory and can be posted on.
   const samples = new Float32Array(frames * 2)
@@ -137,9 +143,11 @@ function moduleStamp(modulePath, fsImpl = fs) {
 
 /**
  * Scans every module in `folders`, reusing `cache` (path -> { stamp, classes } or { stamp, error }).
- * Returns the new cache and the instruments found, each with the folder it came from.
+ * Returns the new cache and the instruments found, each with the folder it came from. A module that failed is
+ * skipped until it changes, unless `retryFailed` asks for another try (the user's "Search again": a failure may
+ * have been passing, such as a slow first load or a licence prompt).
  */
-async function scanFolders(folders, cache, scan, fsImpl = fs) {
+async function scanFolders(folders, cache, scan, fsImpl = fs, { retryFailed = false } = {}) {
   const next = {}
   const plugins = []
   const seen = new Set()
@@ -148,7 +156,8 @@ async function scanFolders(folders, cache, scan, fsImpl = fs) {
       const stamp = moduleStamp(modulePath, fsImpl)
       if (!stamp) continue
       const cached = cache[modulePath]
-      const entry = cached && cached.stamp === stamp ? cached : { stamp, ...(await scan(modulePath)) }
+      const reuse = cached && cached.stamp === stamp && !(retryFailed && cached.error)
+      const entry = reuse ? cached : { stamp, ...(await scan(modulePath)) }
       next[modulePath] = entry
       for (const info of entry.classes ?? []) {
         if (!isInstrument(info) || seen.has(info.id)) continue
@@ -183,17 +192,30 @@ class HostProcess {
           try {
             onEvent?.(JSON.parse(frame.body.toString('utf8')))
           } catch {}
-        } else if (frame.type === 2) onAudio?.(readAudio(frame.body))
+        } else if (frame.type === 2) {
+          let audio
+          try {
+            audio = readAudio(frame.body)
+          } catch {
+            // The helper runs third-party code: a malformed block ends it rather than the app.
+            this.kill()
+            return
+          }
+          onAudio?.(audio)
+        }
       }
     })
     // Plugins print to stderr (the helper points their stdout there too). Kept short so a chatty plugin cannot grow it.
     this.child.stderr.on('data', (chunk) => onLog?.(chunk.toString('utf8').slice(0, 2000)))
     this.child.stdin.on('error', () => {})
-    this.child.on('error', () => {})
-    this.child.on('exit', (code) => {
+    // A helper that cannot start (missing, blocked by antivirus or Gatekeeper) may report only 'error', never 'exit'.
+    const stopped = (code) => {
+      if (!this.alive) return
       this.alive = false
       onExit?.(code)
-    })
+    }
+    this.child.on('error', () => stopped(null))
+    this.child.on('exit', (code) => stopped(code))
   }
 
   send(line) {
@@ -230,11 +252,13 @@ const finite = (value, min, max) => typeof value === 'number' && Number.isFinite
 /** Turns a message from the renderer's audio stream into one helper command for its own instance, or nothing. */
 function commandFor(inst, message) {
   if (!message || typeof message !== 'object') return null
+  // The tempo is the helper's own, shared by its instances; plugins read it for tempo-synced effects and arps.
+  if (message.t === 'tempo') return finite(message.bpm, 20, 400) ? `tempo ${message.bpm.toFixed(3)}` : null
   const frame = Math.round(message.frame)
   if (!finite(frame, 0, Number.MAX_SAFE_INTEGER)) return null
   switch (message.t) {
     case 'render':
-      return finite(message.frames, 1, 4096) ? `render ${inst} ${frame} ${Math.round(message.frames)}` : null
+      return finite(message.frames, 1, MAX_RENDER_FRAMES) ? `render ${inst} ${frame} ${Math.round(message.frames)}` : null
     case 'note': {
       if (!finite(message.pitch, 0, 127) || !finite(message.velocity, 0, 1)) return null
       return `note ${inst} ${frame} ${message.on ? 'on' : 'off'} ${Math.round(message.pitch)} ${message.velocity.toFixed(4)}`
@@ -250,4 +274,4 @@ function commandFor(inst, message) {
   }
 }
 
-module.exports = { commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess }
+module.exports = { MAX_RENDER_FRAMES, commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import vst from './vst.cjs'
 
-const { commandFor, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders } = vst
+const { commandFor, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, MAX_RENDER_FRAMES } = vst
 
 /** A fake file system: paths ending in / are folders, others are files with a size and modification time. */
 function fakeFs(tree: Record<string, { size: number; mtimeMs: number } | 'dir'>) {
@@ -82,6 +82,32 @@ describe('FrameReader', () => {
     expect([...audio.left]).toEqual([0.5, -0.5])
     expect([...audio.right]).toEqual([0.25, -0.25])
   })
+
+  it('refuses a frame longer than any reply the helper sends, before buffering it', () => {
+    const header = Buffer.alloc(5)
+    header.writeUInt32LE(64 * 1024 * 1024, 0)
+    expect(() => new FrameReader().push(header)).toThrow()
+  })
+
+  it('refuses audio whose sample count does not match its body', () => {
+    const body = Buffer.alloc(16 + 4 * 4)
+    body.writeUInt32LE(7, 0)
+    body.writeUInt32LE(3, 4)
+    expect(() => readAudio(body)).toThrow()
+    const huge = Buffer.alloc(16)
+    huge.writeUInt32LE(MAX_RENDER_FRAMES + 1, 4)
+    expect(() => readAudio(huge)).toThrow()
+  })
+})
+
+describe('HostProcess', () => {
+  it('reports a helper that could not start as stopped, once', async () => {
+    const exits: unknown[] = []
+    const host = new HostProcess('/no/such/compas-vst-host', { onExit: (code: unknown) => exits.push(code) })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(host.alive).toBe(false)
+    expect(exits).toHaveLength(1)
+  })
 })
 
 describe('parseClasses', () => {
@@ -138,6 +164,16 @@ describe('scanFolders', () => {
     expect(result.plugins).toEqual([])
     expect(Object.values(result.cache)[0]).toMatchObject({ error: 'crashed' })
   })
+
+  it('tries a failed module again when asked to, and keeps it failed on an ordinary list', async () => {
+    const tree = { '/vst3': 'dir' as const, '/vst3/slow.vst3': { size: 1, mtimeMs: 1 } }
+    const failed = await scanFolders(['/vst3'], {}, async () => ({ error: 'timed out' }), fakeFs(tree))
+    const ok = async () => ({ classes: [synth] })
+    const listed = await scanFolders(['/vst3'], failed.cache, ok, fakeFs(tree))
+    expect(listed.plugins).toEqual([])
+    const retried = await scanFolders(['/vst3'], failed.cache, ok, fakeFs(tree), { retryFailed: true })
+    expect(retried.plugins.map((p: { name: string }) => p.name)).toEqual(['mda Piano'])
+  })
 })
 
 describe('commandFor', () => {
@@ -147,6 +183,7 @@ describe('commandFor', () => {
     expect(commandFor(3, { t: 'note', frame: 1200, on: false, pitch: 60, velocity: 0 })).toBe('note 3 1200 off 60 0.0000')
     expect(commandFor(3, { t: 'cc', frame: 0, controller: 64, value: 1 })).toBe('cc 3 0 64 1.00000')
     expect(commandFor(3, { t: 'alloff', frame: 10 })).toBe('alloff 3 10')
+    expect(commandFor(3, { t: 'tempo', bpm: 128 })).toBe('tempo 128.000')
   })
 
   it('refuses anything out of range or not a stream message, so no text from the page reaches the helper', () => {
@@ -157,5 +194,7 @@ describe('commandFor', () => {
     expect(commandFor(3, { t: 'render', frame: 0, frames: 100000 })).toBeNull()
     expect(commandFor(3, { t: 'cc', frame: 0, controller: 64, value: 2 })).toBeNull()
     expect(commandFor(3, 'quit')).toBeNull()
+    expect(commandFor(3, { t: 'tempo', bpm: 1000 })).toBeNull()
+    expect(commandFor(3, { t: 'render', frame: 0, frames: MAX_RENDER_FRAMES + 1 })).toBeNull()
   })
 })
