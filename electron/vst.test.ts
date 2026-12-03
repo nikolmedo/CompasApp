@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import vst from './vst.cjs'
 
-const { defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders } = vst
+const { commandFor, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders } = vst
 
 /** A fake file system: paths ending in / are folders, others are files with a size and modification time. */
 function fakeFs(tree: Record<string, { size: number; mtimeMs: number } | 'dir'>) {
@@ -137,5 +137,25 @@ describe('scanFolders', () => {
     const result = await scanFolders(['/vst3'], {}, async () => ({ error: 'crashed' }), fakeFs(tree))
     expect(result.plugins).toEqual([])
     expect(Object.values(result.cache)[0]).toMatchObject({ error: 'crashed' })
+  })
+})
+
+describe('commandFor', () => {
+  it('turns stream messages into commands for their own instance only', () => {
+    expect(commandFor(3, { t: 'render', frame: 4096, frames: 256 })).toBe('render 3 4096 256')
+    expect(commandFor(3, { t: 'note', frame: 1000.4, on: true, pitch: 60, velocity: 0.8 })).toBe('note 3 1000 on 60 0.8000')
+    expect(commandFor(3, { t: 'note', frame: 1200, on: false, pitch: 60, velocity: 0 })).toBe('note 3 1200 off 60 0.0000')
+    expect(commandFor(3, { t: 'cc', frame: 0, controller: 64, value: 1 })).toBe('cc 3 0 64 1.00000')
+    expect(commandFor(3, { t: 'alloff', frame: 10 })).toBe('alloff 3 10')
+  })
+
+  it('refuses anything out of range or not a stream message, so no text from the page reaches the helper', () => {
+    expect(commandFor(3, { t: 'load', frame: 0 })).toBeNull()
+    expect(commandFor(3, { t: 'note', frame: 0, on: true, pitch: 128, velocity: 1 })).toBeNull()
+    expect(commandFor(3, { t: 'note', frame: 0, on: true, pitch: '60\nquit', velocity: 1 })).toBeNull()
+    expect(commandFor(3, { t: 'render', frame: -1, frames: 256 })).toBeNull()
+    expect(commandFor(3, { t: 'render', frame: 0, frames: 100000 })).toBeNull()
+    expect(commandFor(3, { t: 'cc', frame: 0, controller: 64, value: 2 })).toBeNull()
+    expect(commandFor(3, 'quit')).toBeNull()
   })
 })

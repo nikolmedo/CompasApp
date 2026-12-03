@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, net, session, shell } = require('electron')
 const path = require('node:path')
+const { registerPlugins } = require('./plugins.cjs')
 
 // A packaged build never talks to a dev server, whatever flag it is launched with.
 const isDev = !app.isPackaged && process.argv.includes('--dev')
@@ -130,6 +131,8 @@ ipcMain.handle('updates:latest', async (event) => {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
 })
+
+registerPlugins(fromApp)
 
 // Windows MIDI ports are exclusive, so a second instance could never open them: focus the first one instead.
 const gotLock = app.requestSingleInstanceLock()

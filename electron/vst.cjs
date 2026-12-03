@@ -210,4 +210,29 @@ class HostProcess {
   }
 }
 
-module.exports = { defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess }
+const finite = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+
+/** Turns a message from the renderer's audio stream into one helper command for its own instance, or nothing. */
+function commandFor(inst, message) {
+  if (!message || typeof message !== 'object') return null
+  const frame = Math.round(message.frame)
+  if (!finite(frame, 0, Number.MAX_SAFE_INTEGER)) return null
+  switch (message.t) {
+    case 'render':
+      return finite(message.frames, 1, 4096) ? `render ${inst} ${frame} ${Math.round(message.frames)}` : null
+    case 'note': {
+      if (!finite(message.pitch, 0, 127) || !finite(message.velocity, 0, 1)) return null
+      return `note ${inst} ${frame} ${message.on ? 'on' : 'off'} ${Math.round(message.pitch)} ${message.velocity.toFixed(4)}`
+    }
+    case 'cc':
+      return finite(message.controller, 0, 129) && finite(message.value, 0, 1)
+        ? `cc ${inst} ${frame} ${Math.round(message.controller)} ${message.value.toFixed(5)}`
+        : null
+    case 'alloff':
+      return `alloff ${inst} ${frame}`
+    default:
+      return null
+  }
+}
+
+module.exports = { commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess }
