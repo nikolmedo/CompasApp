@@ -45,17 +45,23 @@ export interface InstrumentSpec {
   /** Auto-wah: the tone filter sweeps up and down by this many octaves, rate in Hz. */
   wah?: [rateHz: number, octaves: number]
   /** Bitcrusher: the voice is reduced to this many bits (2-8), for lo-fi and chip sounds. */
-  crush?: number
+  crush?: number  /**
+   * Plays the recordings of the sample bank with this instrument's id (src/audio/sampleBanks.ts)
+   * instead of the oscillators, which stay as the sound while the recordings load. `gain` evens
+   * out the level against the other sounds; `release` is the fade after the key is let go, in seconds.
+   */
+  sampled?: { gain: number; release: number }
 }
 
 const osc = (type: OscillatorType, gain: number, pitch = 0, detune = 0): OscSpec => ({ type, pitch, detune, gain })
 
 export const INSTRUMENTS: InstrumentSpec[] = [
   {
-    id: 'piano', name: 'Soft Piano', category: 'keys', octave: 0,
+    id: 'piano', name: 'Grand Piano', category: 'keys', octave: 0,
     oscs: [osc('triangle', 0.7), osc('sine', 0.25, 12), osc('sawtooth', 0.08, 0, 4)],
     filter: { cutoff: 900, envAmount: 3200, decay: 0.6, q: 0.6 },
     amp: { attack: 0.004, decay: 1.6, sustain: 0.12, release: 0.35 },
+    sampled: { gain: 1.4, release: 0.45 },
   },
   {
     id: 'epiano', name: 'Electric Piano', category: 'keys', octave: 0,
@@ -108,6 +114,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sawtooth', 0.4, 0, -8), osc('sawtooth', 0.4, 0, 8), osc('sawtooth', 0.2, 12, 3)],
     filter: { cutoff: 2200, envAmount: 600, decay: 0.8, q: 0.5 },
     amp: { attack: 0.18, decay: 0.4, sustain: 0.9, release: 0.6 },
+    sampled: { gain: 3.5, release: 0.5 },
     vibrato: 5,
   },
   {
@@ -140,6 +147,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     fm: { ratio: 4, index: 1.1, decay: 0.35 },
     filter: { cutoff: 5200, envAmount: 0, decay: 0.5, q: 0.3 },
     amp: { attack: 0.003, decay: 2.2, sustain: 0.04, release: 0.9 },
+    sampled: { gain: 0.8, release: 0.7 },
     vibrato: 6,
   },
   {
@@ -174,6 +182,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sine', 0.95), osc('triangle', 0.35), osc('sawtooth', 0.07)],
     filter: { cutoff: 360, envAmount: 1100, decay: 0.1, q: 0.7 },
     amp: { attack: 0.004, decay: 0.6, sustain: 0.14, release: 0.14 },
+    sampled: { gain: 2.0, release: 0.25 },
     pitchDrop: [0.6, 0.04],
   },
   {
@@ -202,6 +211,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sine', 0.8), osc('triangle', 0.18, 12)],
     filter: { cutoff: 2600, envAmount: 600, decay: 0.2, q: 0.5 },
     amp: { attack: 0.07, decay: 0.3, sustain: 0.85, release: 0.15 },
+    sampled: { gain: 1.4, release: 0.25 },
     vibrato: 7, breath: [2400, 1.2, 0.35],
   },
   {
@@ -212,10 +222,11 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     vibrato: 4, breath: [1600, 0.8, 0.6],
   },
   {
-    id: 'sax', name: 'Alto Sax', category: 'winds', octave: 0,
+    id: 'sax', name: 'Tenor Sax', category: 'winds', octave: 0,
     oscs: [osc('sawtooth', 0.5), osc('square', 0.22, 0, 6)],
     filter: { cutoff: 1100, envAmount: 1600, decay: 0.25, q: 1.6 },
     amp: { attack: 0.035, decay: 0.3, sustain: 0.8, release: 0.12 },
+    sampled: { gain: 0.8, release: 0.2 },
     vibrato: 10, drive: 0.3, breath: [3000, 1.5, 0.2],
   },
   {
@@ -223,6 +234,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('square', 0.55), osc('sine', 0.2, 19)],
     filter: { cutoff: 1500, envAmount: 500, decay: 0.2, q: 0.8 },
     amp: { attack: 0.05, decay: 0.3, sustain: 0.85, release: 0.1 },
+    sampled: { gain: 1.0, release: 0.2 },
     vibrato: 3, breath: [2000, 1, 0.12],
   },
   {
@@ -230,6 +242,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sawtooth', 0.55), osc('sawtooth', 0.2, 12, 4)],
     filter: { cutoff: 900, envAmount: 3400, decay: 0.12, q: 1.2 },
     amp: { attack: 0.025, decay: 0.25, sustain: 0.78, release: 0.1 },
+    sampled: { gain: 1.05, release: 0.2 },
     vibrato: 6, drive: 0.2, pitchDrop: [-0.6, 0.05],
   },
   {
@@ -346,6 +359,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sawtooth', 0.45), osc('square', 0.2, 12, 3)],
     filter: { cutoff: 2600, envAmount: 5200, decay: 0.12, q: 1.4 },
     amp: { attack: 0.001, decay: 0.9, sustain: 0.0, release: 0.2 },
+    sampled: { gain: 1.1, release: 0.3 },
   },
   {
     id: 'wahguitar', name: 'Wah Guitar', category: 'guitar', octave: -1,
@@ -415,6 +429,52 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     amp: { attack: 0.7, decay: 1.2, sustain: 0.8, release: 2.2 },
     chorus: 7,
   },
+  {
+    id: 'marimba', name: 'Marimba', category: 'keys', octave: 0,
+    oscs: [osc('sine', 0.85), osc('sine', 0.1, 24)],
+    fm: { ratio: 4, index: 0.6, decay: 0.12 },
+    filter: { cutoff: 3000, envAmount: 0, decay: 0.3, q: 0.3 },
+    amp: { attack: 0.002, decay: 0.7, sustain: 0, release: 0.3 },
+    sampled: { gain: 1.6, release: 0.4 },
+  },
+  {
+    id: 'glockenspiel', name: 'Glockenspiel', category: 'keys', octave: 1,
+    oscs: [osc('sine', 0.7), osc('sine', 0.2, 24)],
+    fm: { ratio: 2.8, index: 1.5, decay: 0.4 },
+    filter: { cutoff: 9000, envAmount: 0, decay: 0.5, q: 0.3 },
+    amp: { attack: 0.001, decay: 1.8, sustain: 0, release: 0.8 },
+    sampled: { gain: 2.0, release: 0.6 },
+  },
+  {
+    id: 'kalimba', name: 'Kalimba', category: 'keys', octave: 0,
+    oscs: [osc('sine', 0.8), osc('triangle', 0.15, 12)],
+    fm: { ratio: 5.4, index: 0.8, decay: 0.08 },
+    filter: { cutoff: 3500, envAmount: 0, decay: 0.3, q: 0.3 },
+    amp: { attack: 0.002, decay: 1.1, sustain: 0, release: 0.4 },
+    sampled: { gain: 2.2, release: 0.4 },
+  },
+  {
+    id: 'harp', name: 'Concert Harp', category: 'pad', octave: 0,
+    oscs: [osc('triangle', 0.7), osc('sine', 0.2, 12)],
+    filter: { cutoff: 1800, envAmount: 2400, decay: 0.3, q: 0.6 },
+    amp: { attack: 0.002, decay: 1.8, sustain: 0, release: 0.8 },
+    sampled: { gain: 2.4, release: 0.9 },
+  },
+  {
+    id: 'pizzicato', name: 'Pizzicato Strings', category: 'pad', octave: 0,
+    oscs: [osc('sawtooth', 0.4), osc('triangle', 0.4)],
+    filter: { cutoff: 700, envAmount: 2600, decay: 0.12, q: 0.8 },
+    amp: { attack: 0.002, decay: 0.35, sustain: 0, release: 0.15 },
+    sampled: { gain: 1.6, release: 0.2 },
+  },
+  {
+    id: 'frenchhorn', name: 'French Horn', category: 'winds', octave: -1,
+    oscs: [osc('sawtooth', 0.4, 0, -4), osc('triangle', 0.5)],
+    filter: { cutoff: 700, envAmount: 900, decay: 0.3, q: 0.7 },
+    amp: { attack: 0.06, decay: 0.3, sustain: 0.85, release: 0.25 },
+    vibrato: 3,
+    sampled: { gain: 0.7, release: 0.3 },
+  },
 ]
 
 export const instrumentById = (id: string) => INSTRUMENTS.find((i) => i.id === id) ?? INSTRUMENTS[0]
@@ -475,6 +535,12 @@ const SOUND_SETTINGS: Record<string, SoundSettings> = {
   phaserpad: [0.48, 0, 0.1, 0.6, 0.45, 0.15],
   sweeppad: [0.5, 0, 0, 0.65, 0.5, 0.2],
   glasspad: [0.52, 0, 0.05, 0.65, 0.5, 0.2],
+  marimba: [0.5, 0, 0, 0.5, 0.28, 0.08],
+  glockenspiel: [0.5, 0, 0, 0.55, 0.35, 0.18],
+  kalimba: [0.5, 0, 0, 0.5, 0.3, 0.15],
+  harp: [0.5, 0, 0, 0.55, 0.38, 0.08],
+  pizzicato: [0.5, 0, 0, 0.45, 0.3, 0.05],
+  frenchhorn: [0.5, 0, 0, 0.5, 0.35, 0.05],
 }
 
 /** The recommended knob settings of an instrument; an unknown id gets the first instrument's, as `instrumentById` does. */
@@ -494,6 +560,8 @@ export interface DrumSpec {
    * [baseHz, highpassHz, decaySeconds, gain]
    */
   metal?: [number, number, number, number]
+  /** A recorded hit (bank `drum:<name>` in src/audio/sampleBanks.ts) played instead of the synthesis above once it loads. */
+  sample?: string
 }
 
 export const PAD_NAMES = [
@@ -550,21 +618,21 @@ export const KITS: KitSpec[] = [
     id: 'room', name: 'Room Kit', reverb: 0.3,
     pads: [
       { tone: [120, 52, 0.28, 1], noise: ['lowpass', 900, 0.7, 0.03, 0.4] },
-      { tone: [190, 150, 0.14, 0.45, 'triangle'], noise: ['bandpass', 2600, 0.6, 0.24, 0.65] },
-      { noise: ['highpass', 6500, 1, 0.06, 0.28] },
-      { noise: ['highpass', 6000, 1, 0.45, 0.24] },
-      { noise: ['bandpass', 1100, 1, 0.24, 0.6], bursts: 4 },
-      { tone: [105, 78, 0.5, 0.85], noise: ['lowpass', 600, 0.7, 0.05, 0.2] },
-      { tone: [820, 780, 0.05, 0.4, 'triangle'], noise: ['bandpass', 1900, 4, 0.04, 0.35] },
-      { noise: ['bandpass', 6500, 2, 0.12, 0.2] },
+      { tone: [190, 150, 0.14, 0.45, 'triangle'], noise: ['bandpass', 2600, 0.6, 0.24, 0.65], sample: 'snare' },
+      { noise: ['highpass', 6500, 1, 0.06, 0.28], sample: 'hatclosed' },
+      { noise: ['highpass', 6000, 1, 0.45, 0.24], sample: 'hatopen' },
+      { noise: ['bandpass', 1100, 1, 0.24, 0.6], bursts: 4, sample: 'clap' },
+      { tone: [105, 78, 0.5, 0.85], noise: ['lowpass', 600, 0.7, 0.05, 0.2], sample: 'tomlow' },
+      { tone: [820, 780, 0.05, 0.4, 'triangle'], noise: ['bandpass', 1900, 4, 0.04, 0.35], sample: 'rim' },
+      { noise: ['bandpass', 6500, 2, 0.12, 0.2], sample: 'shaker' },
       { tone: [95, 48, 0.4, 1], noise: ['lowpass', 500, 0.7, 0.04, 0.5] },
-      { tone: [210, 170, 0.1, 0.4, 'triangle'], noise: ['bandpass', 3200, 0.8, 0.3, 0.6] },
-      { noise: ['bandpass', 7500, 2, 0.8, 0.2], tone: [4100, 4100, 0.6, 0.03, 'square'] },
-      { noise: ['highpass', 4000, 0.5, 1.6, 0.32] },
-      { tone: [190, 140, 0.4, 0.8], noise: ['lowpass', 900, 0.7, 0.05, 0.2] },
-      { tone: [560, 560, 0.3, 0.28, 'square'], noise: ['bandpass', 560, 8, 0.2, 0.2] },
-      { tone: [260, 215, 0.28, 0.7] },
-      { noise: ['bandpass', 3500, 6, 0.06, 0.5] },
+      { tone: [210, 170, 0.1, 0.4, 'triangle'], noise: ['bandpass', 3200, 0.8, 0.3, 0.6], sample: 'snare2' },
+      { noise: ['bandpass', 7500, 2, 0.8, 0.2], tone: [4100, 4100, 0.6, 0.03, 'square'], sample: 'ride' },
+      { noise: ['highpass', 4000, 0.5, 1.6, 0.32], sample: 'crash' },
+      { tone: [190, 140, 0.4, 0.8], noise: ['lowpass', 900, 0.7, 0.05, 0.2], sample: 'tomhigh' },
+      { tone: [560, 560, 0.3, 0.28, 'square'], noise: ['bandpass', 560, 8, 0.2, 0.2], sample: 'cowbell' },
+      { tone: [260, 215, 0.28, 0.7], sample: 'conga' },
+      { noise: ['bandpass', 3500, 6, 0.06, 0.5], sample: 'tambourine' },
     ],
   },
   {
@@ -597,63 +665,63 @@ export const KITS: KitSpec[] = [
     ],
     pads: [
       { tone: [140, 50, 0.3, 1] },
-      { tone: [240, 200, 0.08, 0.4, 'triangle'], noise: ['highpass', 2400, 0.7, 0.12, 0.5] },
-      { noise: ['highpass', 9000, 1, 0.04, 0.26] },
-      { noise: ['bandpass', 6200, 3, 0.2, 0.22] },
-      { noise: ['bandpass', 1700, 2, 0.1, 0.6], bursts: 2 },
-      { tone: [180, 150, 0.32, 0.8] },
-      { tone: [2300, 2300, 0.04, 0.35, 'triangle'] },
-      { noise: ['bandpass', 7200, 3, 0.07, 0.22] },
+      { tone: [240, 200, 0.08, 0.4, 'triangle'], noise: ['highpass', 2400, 0.7, 0.12, 0.5], sample: 'snare2' },
+      { noise: ['highpass', 9000, 1, 0.04, 0.26], sample: 'shaker' },
+      { noise: ['bandpass', 6200, 3, 0.2, 0.22], sample: 'cabasa' },
+      { noise: ['bandpass', 1700, 2, 0.1, 0.6], bursts: 2, sample: 'clap' },
+      { tone: [180, 150, 0.32, 0.8], sample: 'congalow' },
+      { tone: [2300, 2300, 0.04, 0.35, 'triangle'], sample: 'clave' },
+      { noise: ['bandpass', 7200, 3, 0.07, 0.22], sample: 'maracas' },
       { tone: [98, 60, 0.5, 0.9] },
       { tone: [410, 330, 0.12, 0.6, 'triangle'] },
-      { tone: [1050, 1050, 0.5, 0.14, 'square'] },
-      { noise: ['highpass', 6000, 0.6, 0.7, 0.24] },
-      { tone: [300, 250, 0.22, 0.75] },
-      { tone: [620, 620, 0.2, 0.3, 'square'] },
-      { tone: [235, 195, 0.25, 0.75] },
-      { tone: [350, 300, 0.18, 0.7] },
+      { tone: [1050, 1050, 0.5, 0.14, 'square'], sample: 'agogo' },
+      { noise: ['highpass', 6000, 0.6, 0.7, 0.24], sample: 'crash' },
+      { tone: [300, 250, 0.22, 0.75], sample: 'congahigh' },
+      { tone: [620, 620, 0.2, 0.3, 'square'], sample: 'cowbell' },
+      { tone: [235, 195, 0.25, 0.75], sample: 'conga' },
+      { tone: [350, 300, 0.18, 0.7], sample: 'bongo' },
     ],
   },
   {
     id: 'rock', name: 'Rock Kit', reverb: 0.25,
     pads: [
       { tone: [165, 46, 0.3, 1], noise: ['lowpass', 2600, 0.7, 0.025, 0.55] },
-      { tone: [215, 165, 0.17, 0.6, 'triangle'], noise: ['bandpass', 2900, 0.55, 0.3, 0.85] },
-      { metal: [340, 7200, 0.055, 0.34] },
-      { metal: [340, 6400, 0.45, 0.3] },
-      { noise: ['bandpass', 1200, 1, 0.24, 0.6], bursts: 4 },
-      { tone: [118, 72, 0.55, 0.95], noise: ['lowpass', 700, 0.7, 0.04, 0.25] },
-      { tone: [880, 820, 0.05, 0.4, 'triangle'], noise: ['bandpass', 2100, 4, 0.04, 0.35] },
-      { noise: ['bandpass', 6500, 2, 0.12, 0.2] },
+      { tone: [215, 165, 0.17, 0.6, 'triangle'], noise: ['bandpass', 2900, 0.55, 0.3, 0.85], sample: 'snare' },
+      { metal: [340, 7200, 0.055, 0.34], sample: 'hatclosed' },
+      { metal: [340, 6400, 0.45, 0.3], sample: 'hatopen' },
+      { noise: ['bandpass', 1200, 1, 0.24, 0.6], bursts: 4, sample: 'clap' },
+      { tone: [118, 72, 0.55, 0.95], noise: ['lowpass', 700, 0.7, 0.04, 0.25], sample: 'tomlow' },
+      { tone: [880, 820, 0.05, 0.4, 'triangle'], noise: ['bandpass', 2100, 4, 0.04, 0.35], sample: 'rim' },
+      { noise: ['bandpass', 6500, 2, 0.12, 0.2], sample: 'shaker' },
       { tone: [140, 42, 0.42, 1], noise: ['lowpass', 1800, 0.7, 0.03, 0.5] },
-      { tone: [240, 190, 0.11, 0.5, 'triangle'], noise: ['bandpass', 3600, 0.8, 0.22, 0.75] },
-      { metal: [430, 5600, 1.2, 0.2], tone: [3100, 3100, 0.35, 0.05, 'triangle'] },
-      { metal: [290, 3800, 2.0, 0.36], noise: ['highpass', 4500, 0.5, 1.4, 0.2] },
-      { tone: [205, 140, 0.42, 0.9], noise: ['lowpass', 1000, 0.7, 0.04, 0.22] },
-      { tone: [560, 560, 0.3, 0.28, 'square'], noise: ['bandpass', 560, 8, 0.2, 0.2] },
-      { tone: [160, 105, 0.48, 0.9] },
-      { metal: [520, 6800, 0.3, 0.24] },
+      { tone: [240, 190, 0.11, 0.5, 'triangle'], noise: ['bandpass', 3600, 0.8, 0.22, 0.75], sample: 'snare2' },
+      { metal: [430, 5600, 1.2, 0.2], tone: [3100, 3100, 0.35, 0.05, 'triangle'], sample: 'ride' },
+      { metal: [290, 3800, 2.0, 0.36], noise: ['highpass', 4500, 0.5, 1.4, 0.2], sample: 'crash' },
+      { tone: [205, 140, 0.42, 0.9], noise: ['lowpass', 1000, 0.7, 0.04, 0.22], sample: 'tomhigh' },
+      { tone: [560, 560, 0.3, 0.28, 'square'], noise: ['bandpass', 560, 8, 0.2, 0.2], sample: 'cowbell' },
+      { tone: [160, 105, 0.48, 0.9], sample: 'conga' },
+      { metal: [520, 6800, 0.3, 0.24], sample: 'tambourine' },
     ],
   },
   {
     id: 'jazz', name: 'Jazz Kit', reverb: 0.3,
     pads: [
       { tone: [98, 58, 0.24, 0.62], noise: ['lowpass', 500, 0.7, 0.03, 0.2] },
-      { tone: [185, 165, 0.07, 0.16, 'triangle'], noise: ['bandpass', 3300, 0.5, 0.2, 0.36] },
-      { metal: [360, 8200, 0.04, 0.2] },
-      { metal: [360, 7000, 0.3, 0.2] },
-      { noise: ['bandpass', 2600, 0.6, 0.36, 0.22] },
-      { tone: [122, 92, 0.42, 0.7] },
-      { tone: [1750, 1750, 0.035, 0.3, 'triangle'], noise: ['bandpass', 2300, 5, 0.03, 0.24] },
-      { noise: ['bandpass', 7000, 2.5, 0.08, 0.16] },
+      { tone: [185, 165, 0.07, 0.16, 'triangle'], noise: ['bandpass', 3300, 0.5, 0.2, 0.36], sample: 'snare' },
+      { metal: [360, 8200, 0.04, 0.2], sample: 'hatclosed' },
+      { metal: [360, 7000, 0.3, 0.2], sample: 'hatopen' },
+      { noise: ['bandpass', 2600, 0.6, 0.36, 0.22], sample: 'clap' },
+      { tone: [122, 92, 0.42, 0.7], sample: 'tomlow' },
+      { tone: [1750, 1750, 0.035, 0.3, 'triangle'], noise: ['bandpass', 2300, 5, 0.03, 0.24], sample: 'rim' },
+      { noise: ['bandpass', 7000, 2.5, 0.08, 0.16], sample: 'shaker' },
       { tone: [84, 50, 0.3, 0.7] },
-      { noise: ['bandpass', 3000, 0.6, 0.1, 0.24] },
-      { metal: [430, 6200, 1.5, 0.18], tone: [2900, 2900, 0.25, 0.03, 'triangle'] },
-      { metal: [310, 4200, 2.2, 0.28] },
-      { tone: [190, 150, 0.36, 0.7] },
-      { tone: [2900, 2900, 0.55, 0.14, 'triangle'], metal: [470, 7000, 0.7, 0.08] },
-      { tone: [240, 205, 0.26, 0.6] },
-      { metal: [520, 7600, 0.22, 0.16] },
+      { noise: ['bandpass', 3000, 0.6, 0.1, 0.24], sample: 'snare2' },
+      { metal: [430, 6200, 1.5, 0.18], tone: [2900, 2900, 0.25, 0.03, 'triangle'], sample: 'ride' },
+      { metal: [310, 4200, 2.2, 0.28], sample: 'crash' },
+      { tone: [190, 150, 0.36, 0.7], sample: 'tomhigh' },
+      { tone: [2900, 2900, 0.55, 0.14, 'triangle'], metal: [470, 7000, 0.7, 0.08], sample: 'cowbell' },
+      { tone: [240, 205, 0.26, 0.6], sample: 'conga' },
+      { metal: [520, 7600, 0.22, 0.16], sample: 'tambourine' },
     ],
   },
   {

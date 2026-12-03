@@ -1,4 +1,5 @@
 import { Engine, encodeWav } from '../audio/engine'
+import { banksFor, loadBanks } from '../audio/samples'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs } from '../audio/sounds'
 import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
@@ -49,6 +50,7 @@ export function audio(): Engine {
     ctx = new AudioContext({ latencyHint: 'interactive' })
     engine = new Engine(ctx)
     applyMix(engine, get())
+    void loadBanks(banksInUse(get()))
     setInterval(tick, 25)
     setInterval(refreshTip, 1500)
   }
@@ -57,6 +59,17 @@ export function audio(): Engine {
 }
 
 export const audioTime = () => ctx?.currentTime ?? 0
+
+/** Sample banks the loop layers and the Groove pattern play, so they load before their first note. */
+function banksInUse(state: State): string[] {
+  const loop = state.tracks.flatMap((track) => banksFor(track.kind, track.sound))
+  const groove = state.groove.tracks.flatMap((track) => (track.kind === 'synth' ? banksFor('synth', track.sound) : []))
+  return [...new Set([...loop, ...groove, ...banksFor('drums', state.groove.kit)])]
+}
+
+useStore.subscribe((state, previous) => {
+  if (engine && (state.tracks !== previous.tracks || state.groove !== previous.groove)) void loadBanks(banksInUse(state))
+})
 /** Stops scheduled one-shot audio in a named group (e.g. lesson demos) without touching live voices. */
 export const cancelAudioGroup = (group: string) => engine?.cancelGroup(group)
 /** Seconds between scheduling a sound and hearing it; lessons subtract it when judging timing. */
@@ -1583,6 +1596,8 @@ export async function exportWav(repeats = 2) {
   const beat = 60 / state.bpm
   const length = loopBeats(state)
   const seconds = length * repeats * beat + 2.5
+  // The export must not fall back to synthesized sounds for recordings that are still loading.
+  await loadBanks(banksInUse(state))
   const offline = new OfflineAudioContext(2, Math.ceil(seconds * 44100), 44100)
   const renderer = new Engine(offline)
   applyMix(renderer, state)

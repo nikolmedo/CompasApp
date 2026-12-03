@@ -1,4 +1,6 @@
+import { pickZone } from '../core/samples'
 import { midiToFreq } from '../core/theory'
+import { bankReady, loadBank, sampleBank, sampleBuffer } from './samples'
 import { instrumentById, kitById, type DrumSpec, type InstrumentSpec, type KitSpec } from './sounds'
 
 /** Per-channel sound shaping driven by the knobs. All values are 0-1 with 0.5 neutral where it applies. */
@@ -21,8 +23,8 @@ interface Channel {
 interface Voice {
   /** Every source to stop on release, including LFOs, the FM modulator and breath noise. */
   oscs: AudioScheduledSourceNode[]
-  /** The audible oscillators, in the order of `spec.oscs`. */
-  carriers: OscillatorNode[]
+  /** Pitch controls the bend wheel moves, with the detune each one has at rest. */
+  bends: { param: AudioParam; base: number }[]
   amp: GainNode
   spec: InstrumentSpec
   releaseTime: number
@@ -63,8 +65,9 @@ function driveCurve(amount: number): Float32Array<ArrayBuffer> {
 }
 
 /**
- * All sound is synthesized here, on whichever context it is given: the live
- * AudioContext for playing, an OfflineAudioContext for exporting a loop.
+ * All sound is made here, on whichever context it is given: the live AudioContext for
+ * playing, an OfflineAudioContext for exporting a loop. Instruments and pads with recordings
+ * play them (see samples.ts); everything else is synthesized.
  */
 export class Engine {
   readonly analyser: AnalyserNode
@@ -82,6 +85,8 @@ export class Engine {
   private compressor: DynamicsCompressorNode
   private delayNode: DelayNode
   private groups = new Map<string, Set<AudioScheduledSourceNode>>()
+  /** Round-robin counter per sample bank, so repeated hits play different recordings. */
+  private rounds = new Map<string, number>()
 
   private trackNode(group: string | undefined, node: AudioScheduledSourceNode) {
     if (!group) return
@@ -207,6 +212,10 @@ export class Engine {
   hasSample = (padIndex: number) => this.samples.has(padIndex)
 
   private startVoice(channelId: string, spec: InstrumentSpec, note: number, velocity: number, time: number): Voice {
+    if (spec.sampled) {
+      const voice = this.startSampledVoice(channelId, spec, note, velocity, time)
+      if (voice) return voice
+    }
     const { ctx } = this
     const channel = this.channel(channelId)
     const shape = channel.shape
@@ -315,7 +324,7 @@ export class Engine {
     }
     out.connect(channel.input)
 
-    const carriers: OscillatorNode[] = []
+    const bends: Voice['bends'] = []
     // Voices go through parallel band-passes, one per formant, before the tone filter.
     let input: AudioNode = filter
     if (spec.formants) {
@@ -387,7 +396,7 @@ export class Engine {
       }
       osc.detune.value = part.detune + this.bendCents
       lfoGain?.connect(osc.detune)
-      const chorus = carriers.length % 2 ? chorusDown : chorusUp
+      const chorus = bends.length % 2 ? chorusDown : chorusUp
       chorus?.connect(osc.detune)
       const gain = ctx.createGain()
       gain.gain.value = part.gain
@@ -406,9 +415,90 @@ export class Engine {
       }
       osc.start(time)
       oscs.push(osc)
-      carriers.push(osc)
+      bends.push({ param: osc.detune, base: part.detune })
     }
-    return { oscs, carriers, amp, spec, releaseTime: release, released: false }
+    return { oscs, bends, amp, spec, releaseTime: release, released: false }
+  }
+
+  /**
+   * A recorded note: the nearest recording, repitched, through the same tone filter and
+   * envelope knobs as a synthesized voice. Undefined while the bank is still loading, so the
+   * caller plays the synthesized patch instead of nothing.
+   */
+  private startSampledVoice(channelId: string, spec: InstrumentSpec, note: number, velocity: number, time: number): Voice | undefined {
+    const bank = sampleBank(spec.id)
+    if (!bank || !spec.sampled) return undefined
+    if (!bankReady(spec.id)) {
+      void loadBank(spec.id)
+      return undefined
+    }
+    const pick = pickZone(bank, note + spec.octave * 12, velocity)
+    const buffer = pick && sampleBuffer(pick.zone.file)
+    if (!pick || !buffer) return undefined
+    const { ctx } = this
+    const shape = this.channel(channelId).shape
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.playbackRate.value = pick.rate
+    if (pick.zone.loop) {
+      source.loop = true
+      ;[source.loopStart, source.loopEnd] = pick.zone.loop
+    }
+    source.detune.value = this.bendCents
+    const oscs: AudioScheduledSourceNode[] = [source]
+    if (this.vibratoDepth > 0) {
+      const lfo = ctx.createOscillator()
+      lfo.frequency.value = 5.2
+      const depth = ctx.createGain()
+      depth.gain.value = this.vibratoDepth * 40
+      lfo.connect(depth)
+      depth.connect(source.detune)
+      lfo.start(time)
+      oscs.push(lfo)
+    }
+    // Wide open at the centre of the Tone knob: the recording is already the sound; turning
+    // the knob down darkens it the way it darkens a synthesized patch.
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = Math.min(20000, 16000 * 2 ** ((shape.tone - 0.5) * 5))
+    filter.Q.value = 0.5 + shape.resonance * 14
+    const amp = ctx.createGain()
+    const level = 0.5 * spec.sampled.gain * (0.35 + 0.65 * velocity)
+    const attack = 0.002 + shape.attack * 0.8
+    amp.gain.setValueAtTime(0, time)
+    amp.gain.linearRampToValueAtTime(level, time + attack)
+    source.connect(filter)
+    filter.connect(amp)
+    amp.connect(this.channel(channelId).input)
+    source.start(time)
+    const release = spec.sampled.release * 2 ** ((shape.release - 0.5) * 4)
+    return { oscs, bends: [{ param: source.detune, base: 0 }], amp, spec, releaseTime: release, released: false }
+  }
+
+  /** A recorded drum hit, when the pad has one and its bank is loaded. */
+  private sampledHit(hit: string, velocity: number, time: number, out: AudioNode, group?: string): boolean {
+    const id = `drum:${hit}`
+    const bank = sampleBank(id)
+    if (!bank) return false
+    if (!bankReady(id)) {
+      void loadBank(id)
+      return false
+    }
+    const round = this.rounds.get(id) ?? 0
+    this.rounds.set(id, round + 1)
+    const pick = pickZone(bank, 60, velocity, round)
+    const buffer = pick && sampleBuffer(pick.zone.file)
+    if (!buffer) return false
+    const source = this.ctx.createBufferSource()
+    source.buffer = buffer
+    const gain = this.ctx.createGain()
+    // The layer already carries most of the dynamics; this keeps soft hits inside a layer softer.
+    gain.gain.value = 0.85 * (0.55 + 0.45 * velocity)
+    source.connect(gain)
+    gain.connect(out)
+    this.trackNode(group, source)
+    source.start(time)
+    return true
   }
 
   private releaseVoice(voice: Voice, time: number) {
@@ -465,9 +555,7 @@ export class Engine {
   setBend(amount: number) {
     this.bendCents = amount * BEND_RANGE_CENTS
     for (const voice of this.live.values()) {
-      voice.carriers.forEach((osc, i) => {
-        osc.detune.setTargetAtTime(voice.spec.oscs[i].detune + this.bendCents, this.ctx.currentTime, 0.01)
-      })
+      for (const { param, base } of voice.bends) param.setTargetAtTime(base + this.bendCents, this.ctx.currentTime, 0.01)
     }
   }
 
@@ -539,6 +627,7 @@ export class Engine {
     const spec: DrumSpec | undefined = kit.pads[padIndex]
     if (!spec) return
     const out = this.kitBus(channelId, kit)
+    if (spec.sample && this.sampledHit(spec.sample, velocity, time, out, group)) return
     const level = 0.3 + 0.7 * velocity
     if (spec.tone) {
       const [from, to, decay, gain, type = 'sine'] = spec.tone
