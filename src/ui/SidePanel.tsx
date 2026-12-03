@@ -6,7 +6,7 @@ import { LESSONS } from '../lessons/lessons'
 import {
   clearAll, clearPadSample, exportMidi, exportWav, loadPadSample, openSong, quantizeAll, saveSong, setArp, signal, startFresh,
 } from '../state/performer'
-import { set, useStore, type Panel } from '../state/store'
+import { set, sidePanels, useStore } from '../state/store'
 import { useDeviceOwnsKeys } from './hardware'
 import { Info } from './Info'
 import { usePadNames } from './pads'
@@ -212,19 +212,39 @@ function SongPanel() {
   )
 }
 
-/** Guided mode leads with the coach; Pro mode swaps it for the full arpeggiator and project tools. */
+/**
+ * Guided mode leads with the coach; Pro mode swaps it for the full arpeggiator and project tools. Collapsed, the
+ * panel is a narrow strip of its tab names, and picking one opens it there; the loop gets the width back.
+ */
 export function SidePanel() {
   const t = useT()
   const mode = useStore((s) => s.mode)
+  const showLessons = useStore((s) => s.showLessons)
   const selected = useStore((s) => s.panel)
-  const tabs: Panel[] = mode === 'beginner' ? ['coach', 'arp', 'song'] : ['arp', 'song', 'coach']
+  const open = useStore((s) => s.sidePanelOpen)
+  const tabs = sidePanels({ mode, showLessons })
   const panel = tabs.includes(selected) ? selected : tabs[0]
+  const toggle = (
+    <button type="button" className="side-toggle" aria-expanded={open} aria-controls="side-panel" title={t(open ? 'closePanel' : 'openPanel')}
+      aria-label={t(open ? 'closePanel' : 'openPanel')} onClick={() => set({ sidePanelOpen: !open })}>{open ? '»' : '«'}</button>
+  )
+  if (!open) {
+    return (
+      <aside className="side collapsed" id="side-panel">
+        {toggle}
+        {tabs.map((tab) => (
+          <button key={tab} type="button" className="side-tab" onClick={() => set({ panel: tab, sidePanelOpen: true })}>{t(tab)}</button>
+        ))}
+      </aside>
+    )
+  }
   return (
-    <aside className="side">
+    <aside className="side" id="side-panel">
       <div className="tabs" role="tablist">
         {tabs.map((tab) => (
           <button key={tab} type="button" role="tab" aria-selected={tab === panel} onClick={() => set({ panel: tab })}>{t(tab)}</button>
         ))}
+        {toggle}
       </div>
       {panel === 'coach' && <Coach />}
       {panel === 'arp' && <ArpPanel />}

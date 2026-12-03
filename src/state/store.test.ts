@@ -284,3 +284,24 @@ describe('saving', () => {
     expect(storage.items.has(KEY)).toBe(false)
   })
 })
+
+describe('the side panel in Play', () => {
+  it('drops the Guide tab when Learn is turned off in Setup, in both modes, and brings it back when it is on', async () => {
+    const { store } = await startStore()
+    expect(store.sidePanels({ mode: 'beginner', showLessons: true })).toEqual(['coach', 'arp', 'song'])
+    expect(store.sidePanels({ mode: 'pro', showLessons: true })).toEqual(['arp', 'song', 'coach'])
+    expect(store.sidePanels({ mode: 'beginner', showLessons: false })).toEqual(['arp', 'song'])
+    expect(store.sidePanels({ mode: 'pro', showLessons: false })).toEqual(['arp', 'song'])
+  })
+
+  it('starts collapsed on a first run and keeps it open across a restart once opened', async () => {
+    vi.useFakeTimers()
+    const { store, storage } = await startStore()
+    expect(store.get().sidePanelOpen).toBe(false)
+    store.set({ sidePanelOpen: true })
+    vi.advanceTimersByTime(400)
+    expect(stored(storage).sidePanelOpen).toBe(true)
+    const restarted = await startStore(stored(storage))
+    expect(restarted.store.get().sidePanelOpen).toBe(true)
+  })
+})
