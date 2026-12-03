@@ -5,3 +5,4 @@ release
 *.log
 .atl
 .claude/launch.json
+native/build/

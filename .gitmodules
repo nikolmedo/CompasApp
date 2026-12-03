@@ -1,0 +1,9 @@
+[submodule "native/vst3sdk/base"]
+	path = native/vst3sdk/base
+	url = https://github.com/steinbergmedia/vst3_base.git
+[submodule "native/vst3sdk/pluginterfaces"]
+	path = native/vst3sdk/pluginterfaces
+	url = https://github.com/steinbergmedia/vst3_pluginterfaces.git
+[submodule "native/vst3sdk/public.sdk"]
+	path = native/vst3sdk/public.sdk
+	url = https://github.com/steinbergmedia/vst3_public_sdk.git
