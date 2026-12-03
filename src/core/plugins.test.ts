@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { recommendedKnobs, soundName } from '../audio/sounds'
-import { isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound } from './plugins'
+import { isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound, soundChoices } from './plugins'
 
 const PIANO = 'A77EA27C1F184322BBD2AD9373A2B7A0'
 
@@ -46,6 +46,20 @@ describe('pickerTabs', () => {
     expect(pickerTabs('own', 3)).toEqual(['own'])
     expect(pickerTabs('external', 3)).toEqual(['external'])
     expect(pickerTabs('external', 0)).toEqual(['external'])
+  })
+})
+
+describe('soundChoices', () => {
+  const plugins = [{ id: PIANO, name: 'mda Piano', vendor: 'mda' }]
+
+  it('steps through the sounds of the libraries the setting shows, own first', () => {
+    expect(soundChoices('both', ['epiano', 'pluck'], plugins)).toEqual(['epiano', 'pluck', pluginSound(PIANO)])
+    expect(soundChoices('own', ['epiano', 'pluck'], plugins)).toEqual(['epiano', 'pluck'])
+    expect(soundChoices('external', ['epiano', 'pluck'], plugins)).toEqual([pluginSound(PIANO)])
+  })
+
+  it('offers nothing when only an empty external library is shown', () => {
+    expect(soundChoices('external', ['epiano'], [])).toEqual([])
   })
 })
 

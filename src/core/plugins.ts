@@ -54,3 +54,9 @@ export function pluginOf(sound: string, plugins: readonly PluginInfo[]): PluginI
   const id = pluginIdOf(sound)
   return id ? plugins.find((plugin) => plugin.id === id) : undefined
 }
+
+/** The sounds the encoder steps through on a layer: the app's own first, then the plugins, as the setting shows them. */
+export function soundChoices(library: Library, own: readonly string[], plugins: readonly PluginInfo[]): string[] {
+  const tabs = pickerTabs(library, plugins.length)
+  return [...(tabs.includes('own') ? own : []), ...(tabs.includes('external') ? plugins.map((plugin) => pluginSound(plugin.id)) : [])]
+}

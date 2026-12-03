@@ -1,5 +1,6 @@
 import { Engine, encodeWav } from '../audio/engine'
 import { banksFor, loadBanks } from '../audio/samples'
+import { soundChoices } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
@@ -1433,10 +1434,12 @@ function browseSound(delta: number) {
     return set({ lcd: { big: kitById(kit.id).name, sub: 'Pads' } })
   }
   const track = armedTrack(state)
-  const index = INSTRUMENTS.findIndex((instrument) => instrument.id === track.sound)
-  const instrument = INSTRUMENTS[(index + Math.sign(delta) + INSTRUMENTS.length) % INSTRUMENTS.length]
-  selectSound(track.id, instrument.id)
-  set({ lcd: { big: instrumentById(instrument.id).name, sub: '' } })
+  const choices = soundChoices(state.library, INSTRUMENTS.map((instrument) => instrument.id), state.plugins)
+  if (!choices.length) return
+  const index = choices.indexOf(track.sound)
+  const sound = index < 0 ? choices[delta > 0 ? 0 : choices.length - 1] : choices[(index + Math.sign(delta) + choices.length) % choices.length]
+  selectSound(track.id, sound)
+  set({ lcd: { big: soundName(sound, state.plugins), sub: '' } })
 }
 
 function armNextLayer() {
