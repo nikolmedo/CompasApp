@@ -50,8 +50,11 @@ function snapshot() {
   }
 }
 
-/** One scan at a time; a request during a scan gets that scan's result. */
-function rescan() {
+/**
+ * One scan at a time; a request during a scan gets that scan's result. An explicit Search again (`retry`) also
+ * rescans modules that failed before, which startup listing leaves cached until the module changes.
+ */
+function rescan({ retry = false } = {}) {
   if (scanning) return scanning
   scanning = (async () => {
     const exe = helperPath()
@@ -61,7 +64,7 @@ function rescan() {
     }
     const folders = [...defaultFolders(process.platform, os.homedir())]
     if (settings.folder && !folders.includes(settings.folder)) folders.push(settings.folder)
-    const result = await scanFolders(folders, settings.cache, (modulePath) => scanModule(exe, modulePath))
+    const result = await scanFolders(folders, settings.cache, (modulePath) => scanModule(exe, modulePath), fs, { retryFailed: retry })
     settings.cache = result.cache
     plugins = result.plugins
     writeSettings(settings)
@@ -175,7 +178,7 @@ function registerPlugins(fromApp) {
     if (!fromApp(event)) return null
     return plugins.length || scanning ? (scanning ?? snapshot()) : rescan()
   })
-  ipcMain.handle('plugins:rescan', (event) => (fromApp(event) ? rescan() : null))
+  ipcMain.handle('plugins:rescan', (event) => (fromApp(event) ? rescan({ retry: true }) : null))
   ipcMain.handle('plugins:chooseFolder', async (event) => {
     if (!fromApp(event)) return null
     const win = BrowserWindow.fromWebContents(event.sender)
