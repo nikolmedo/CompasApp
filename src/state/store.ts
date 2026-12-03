@@ -4,6 +4,7 @@ import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { newGroove, validateGroove, type Groove } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
+import { isLibrary, type Library, type PluginInfo } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
@@ -43,6 +44,16 @@ export interface State {
   /** Optional tabs, both on unless turned off in Setup. */
   showGroove: boolean
   showLessons: boolean
+  /** Which instruments the sound pickers offer: the app's own, installed VST3 plugins, or both in two tabs. */
+  library: Library
+  /** Installed VST3 instruments, as the main process last scanned them. Never persisted. */
+  plugins: PluginInfo[]
+  /** The extra folder searched for plugins; the main process keeps it. Null when none is chosen. */
+  pluginFolder: string | null
+  /** 'unavailable': outside the desktop app, or the plugin host is not installed. */
+  pluginScan: 'idle' | 'scanning' | 'ready' | 'unavailable'
+  /** Engine channels whose loaded plugin has its own window. */
+  pluginEditors: string[]
 
   key: number
   scale: ScaleId
@@ -175,6 +186,11 @@ const initial: State = {
   grooveStep: null,
   showGroove: true,
   showLessons: true,
+  library: 'both',
+  plugins: [],
+  pluginFolder: null,
+  pluginScan: 'idle',
+  pluginEditors: [],
   key: 0,
   scale: 'Maj',
   nonScale: 'Trans',
@@ -249,7 +265,7 @@ const initial: State = {
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
   'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
-  'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'groovePage', 'showGroove', 'showLessons',
+  'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'groovePage', 'showGroove', 'showLessons', 'library',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
   'panel', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
@@ -332,6 +348,7 @@ function load(): Partial<State> {
       else delete saved.groove
     }
     Object.assign(saved, grooveCursor(saved.groove ?? initial.groove, saved.grooveTrack, saved.groovePage))
+    if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {

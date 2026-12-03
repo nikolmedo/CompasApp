@@ -1,4 +1,5 @@
 import { PAD_KIND_COLORS, type PadKind } from '../core/display'
+import { isPluginSound, pluginOf, type PluginInfo } from '../core/plugins'
 
 export interface OscSpec {
   type: OscillatorType
@@ -543,8 +544,21 @@ const SOUND_SETTINGS: Record<string, SoundSettings> = {
   frenchhorn: [0.5, 0, 0, 0.5, 0.35, 0.05],
 }
 
+/**
+ * A VST3 plugin shapes its own sound: Tone, Resonance, Attack and Release do not reach it, so they rest at neutral,
+ * with a little room reverb like the app's own sounds.
+ */
+const PLUGIN_SETTINGS: SoundSettings = [0.5, 0, 0, 0.5, 0.2, 0]
+
 /** The recommended knob settings of an instrument; an unknown id gets the first instrument's, as `instrumentById` does. */
-export const recommendedKnobs = (id: string): SoundSettings => [...SOUND_SETTINGS[instrumentById(id).id]] as SoundSettings
+export const recommendedKnobs = (id: string): SoundSettings =>
+  [...(isPluginSound(id) ? PLUGIN_SETTINGS : SOUND_SETTINGS[instrumentById(id).id])] as SoundSettings
+
+/** The name to show for a track's sound: the plugin's own name, `missing` for a plugin that is not installed. */
+export function soundName(sound: string, plugins: readonly PluginInfo[], missing = 'VST3'): string {
+  if (!isPluginSound(sound)) return instrumentById(sound).name
+  return pluginOf(sound, plugins)?.name ?? missing
+}
 
 /** A drum hit is a pitched body, a filtered noise burst, or both. */
 export interface DrumSpec {
