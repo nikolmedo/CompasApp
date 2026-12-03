@@ -73,3 +73,8 @@ option(COMPAS_TEST_PLUGIN "Build the mda sample instruments used by native/test/
 if(COMPAS_TEST_PLUGIN AND WIN32)
   add_subdirectory(test)
 endif()
+
+# `cmake --install native/build --config Release --prefix native/out` stages what the app ships in its vst-host folder:
+# the helper and the SDK's MIT notice, which must travel with the binary.
+install(TARGETS compas-vst-host RUNTIME DESTINATION .)
+install(FILES ${SDK}/pluginterfaces/LICENSE.txt DESTINATION . RENAME VST3-SDK-LICENSE.txt)

@@ -43,7 +43,8 @@
         }
       ],
       "category": "public.app-category.music",
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist"
     },
     "publish": {
       "provider": "github",
@@ -53,7 +54,16 @@
     "directories": {
       "output": "release"
     },
-    "icon": "electron/icon.png"
+    "icon": "electron/icon.png",
+    "extraResources": [
+      {
+        "from": "native/out",
+        "to": "vst-host",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

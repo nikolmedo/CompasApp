@@ -33,3 +33,41 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # The VST3 host helper is native code from the SDK submodules. Windows builds it with Steinberg's mda sample
+  # instruments and runs the smoke test against them; macOS only checks that it compiles, as a universal binary.
+  plugin-host:
+    name: Plugin host (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S native -B native/build -A x64 -DCOMPAS_TEST_PLUGIN=ON
+          cmake --build native/build --config Release
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build native/build --config Release
+
+      - name: Smoke test
+        if: runner.os == 'Windows'
+        run: node native/test/smoke.cjs native/build/Release/compas-vst-host.exe native/build/test/Release/mda.vst3
