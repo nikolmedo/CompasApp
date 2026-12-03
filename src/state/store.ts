@@ -3,7 +3,7 @@ import { recommendedKnobs } from '../audio/sounds'
 import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { newGroove, validateGroove, type Groove } from '../core/groove'
-import { MAX_BARS, type GridId, type Track } from '../core/loop'
+import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
@@ -262,17 +262,43 @@ const PERSISTED = [
  */
 const STORAGE_KEY = 'compas.v1'
 
+/** The loop fields of the save, checked with the rules song files are opened with. */
+const LOOP_KEYS = ['bpm', 'bars', 'tracks', 'armed', 'key', 'scale', 'knobs', 'quantize'] as const satisfies readonly (keyof State & keyof LoopFields)[]
+
+/**
+ * The loop as saved, each field checked on its own. A track set that is not a loop gives way to the default one,
+ * and the armed layer is then checked against that, so a broken loop never costs the other settings.
+ */
+function loadLoop(saved: Record<string, unknown>): LoopFields {
+  const loop = validateLoop(saved)
+  return loop.tracks ? loop : validateLoop({ ...saved, tracks: initial.tracks })
+}
+
+/** Where the Groove view points, kept only while it still points into the pattern. */
+export function grooveCursor(groove: Groove, track: unknown, page: unknown): Pick<State, 'grooveTrack' | 'groovePage'> {
+  return {
+    grooveTrack: typeof track === 'number' && groove.tracks[track] ? track : 0,
+    groovePage: typeof page === 'number' && page >= 0 && page < groove.length / 16 ? page : 0,
+  }
+}
+
 function load(): Partial<State> {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<State>
+    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const saved = raw as Partial<State>
     if (saved.mapping?.version !== MAPPING_VERSION) delete saved.mapping
+    const loop = loadLoop(raw as Record<string, unknown>)
+    for (const key of LOOP_KEYS) {
+      if (loop[key] === undefined) delete saved[key]
+      else Object.assign(saved, { [key]: loop[key] })
+    }
     if (saved.groove !== undefined) {
       const groove = validateGroove(saved.groove)
       if (groove) saved.groove = groove
       else delete saved.groove
     }
-    if (typeof saved.grooveTrack !== 'number' || !(saved.groove ?? initial.groove).tracks[saved.grooveTrack]) delete saved.grooveTrack
-    if (typeof saved.groovePage !== 'number' || saved.groovePage < 0 || saved.groovePage >= (saved.groove ?? initial.groove).length / 16) delete saved.groovePage
+    Object.assign(saved, grooveCursor(saved.groove ?? initial.groove, saved.grooveTrack, saved.groovePage))
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {
@@ -286,17 +312,33 @@ export const get = useStore.getState
 export const set = useStore.setState
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+function save() {
+  saveTimer = undefined
+  const state = get()
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(PERSISTED.map((key) => [key, state[key]]))))
+  } catch {
+    // Storage full or unavailable: the session keeps working, it just will not be restored.
+  }
+}
 useStore.subscribe((state, previous) => {
   if (!PERSISTED.some((key) => state[key] !== previous[key])) return
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(PERSISTED.map((key) => [key, state[key]]))))
-    } catch {
-      // Storage full or unavailable: the session keeps working, it just will not be restored.
-    }
-  }, 400)
+  saveTimer = setTimeout(save, 400)
 })
+
+/** Writes a save still waiting out the debounce, so a change made just before the window closes is kept. */
+function flushSave() {
+  if (saveTimer === undefined) return
+  clearTimeout(saveTimer)
+  save()
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushSave)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSave()
+  })
+}
 
 export const loopBeats = (state: Pick<State, 'bars' | 'openTake'>) => (state.openTake ? MAX_BARS : state.bars) * 4
 export const armedTrack = (state: State) => state.tracks.find((track) => track.id === state.armed) ?? state.tracks[1]

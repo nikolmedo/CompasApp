@@ -50,6 +50,14 @@ export function portRole(name: string): PortRole {
   return 'performance'
 }
 
+/**
+ * The output the MPK's screen and pad lights are drawn through: its DAW port, "MIDIOUT2 (MPK mini IV)" on Windows
+ * and "MPK mini IV DAW Port" on macOS. Another controller's DAW port must never get the MPK's SysEx.
+ */
+export function isScreenPort(name: string): boolean {
+  return /MIDIOUT2|daw/i.test(name) && /mpk/i.test(name)
+}
+
 export const ACTIONS = [
   'play',
   'record',

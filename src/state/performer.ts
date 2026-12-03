@@ -7,7 +7,7 @@ import {
   ASSIST_GRID, assistTake, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type TakeHit, type Track,
 } from '../core/loop'
 import {
-  clockBpm, describeEvent, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
+  clockBpm, describeEvent, DEVICE_PARAM, inferOctave, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
@@ -17,7 +17,8 @@ import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { padPlayOf, stepBarOf } from './padLook'
 import {
-  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, set, updateTrack, withSound, type PortInfo, type State,
+  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, set, updateTrack, useStore, withSound,
+  type PortInfo, type State, type View,
 } from './store'
 
 export type InputSource = 'ui' | 'midi'
@@ -173,21 +174,26 @@ export function stop() {
 
 export const togglePlay = () => (get().playing ? stop() : play())
 
+/** The view the running recording started in: Groove writes its pattern, every other view the loop. */
+let recordingView: View = 'play'
+
+/** Ends a recording the way the view it started in ends it: the loop closes its take, Groove only stops writing. */
+function endRecording() {
+  if (recordingView !== 'groove') finishTake()
+  set({ recording: false })
+}
+
 /** The red button: from stopped it counts one bar in, while playing it punches in or out. */
 export function toggleRecord() {
   const state = get()
+  if (state.recording) return endRecording()
+  recordingView = state.view
   if (state.view === 'groove') {
     // Groove records into its pattern, which keeps its length: no first take, no count-in when already playing.
-    if (state.recording) return set({ recording: false })
     pushUndo()
     set({ recording: true })
     if (!state.playing) play(true)
     signal('record')
-    return
-  }
-  if (state.recording) {
-    finishTake()
-    set({ recording: false })
     return
   }
   pushUndo()
@@ -204,6 +210,17 @@ export function toggleRecord() {
   }
   signal('record')
 }
+
+// Tabs change with a plain `set({ view })` from many places, and the scheduler follows the view. A recording left
+// running in another view would keep a loop take open while Groove plays, or let Groove's record write into the loop,
+// so changing tab ends it as Record would in the view it started in. Deferred so every listener sees the tab change first.
+useStore.subscribe((state, previous) => {
+  if (state.view === previous.view || !state.recording) return
+  queueMicrotask(() => {
+    const now = get()
+    if (now.recording && now.view !== recordingView) endRecording()
+  })
+})
 
 export function setBpm(bpm: number) {
   const next = Math.min(240, Math.max(30, Math.round(bpm)))
@@ -286,6 +303,8 @@ function restore(snap: Snapshot) {
       knobs: track.id in snap.knobs ? snap.knobs[track.id] : track.knobs,
     })),
     groove: snap.groove,
+    // Undoing an opened song can bring back a shorter pattern than the page shown.
+    ...grooveCursor(snap.groove, state.grooveTrack, state.groovePage),
   }))
   if (snap.bpm !== get().bpm) setBpm(snap.bpm)
   refreshMix()
@@ -454,9 +473,10 @@ interface Take {
 }
 const takes = new Map<string, Take>()
 
+/** Where a loop note played now lands, or null when it is not recorded. A Groove recording never writes the loop. */
 function recordable(time: number): number | null {
   const state = get()
-  if (!state.recording || !state.playing) return null
+  if (!state.recording || !state.playing || recordingView === 'groove') return null
   const beat = beatAt(time)
   // A hit slightly ahead of the first downbeat still belongs to it.
   return beat < -0.4 ? null : beat
@@ -1292,10 +1312,10 @@ function attachPorts() {
   set({ inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
 }
 
-/** The screen and the pad lights are driven through the DAW port: "MIDIOUT2 (MPK mini IV)" on Windows, "... DAW Port" on macOS. */
+/** The screen and the pad lights are driven through the MPK's DAW port (see `isScreenPort`). */
 function dawOutput(): MIDIOutput | undefined {
   if (!midiAccess?.sysexEnabled) return undefined
-  return [...midiAccess.outputs.values()].find((port) => port.state === 'connected' && /MIDIOUT2|daw/i.test(port.name ?? ''))
+  return [...midiAccess.outputs.values()].find((port) => port.state === 'connected' && isScreenPort(port.name ?? ''))
 }
 
 type Role = ReturnType<typeof portRole>
@@ -1522,20 +1542,24 @@ function download(blob: Blob, name: string) {
 
 const SONG_KEYS = ['bpm', 'bars', 'tracks', 'armed', 'key', 'scale', 'knobs', 'quantize'] as const
 
+/** A song file holds the loop and the Groove pattern. */
 export function saveSong() {
   const state = get()
-  const song = { format: 'compas-song', version: 1, ...Object.fromEntries(SONG_KEYS.map((key) => [key, state[key]])) }
+  const song = { format: 'compas-song', version: 1, ...Object.fromEntries(SONG_KEYS.map((key) => [key, state[key]])), groove: state.groove }
   download(new Blob([JSON.stringify(song)], { type: 'application/json' }), 'loop.compas.json')
 }
 
+/** Files saved before the pattern was written have none: they leave the current pattern as it is. */
 export async function openSong(file: File): Promise<boolean> {
   try {
     const validated = validateSong(JSON.parse(await file.text()))
     if (!validated) return false
     stop()
     pushUndo()
-    const { bpm, ...rest } = validated
-    set({ ...rest, soloTrackId: null, presetId: null, editing: false })
+    const { bpm, groove, ...rest } = validated
+    const state = get()
+    const pattern = groove ? { groove, ...grooveCursor(groove, state.grooveTrack, state.groovePage), grooveStep: null } : {}
+    set({ ...rest, ...pattern, soloTrackId: null, presetId: null, editing: false })
     if (bpm !== undefined) setBpm(bpm)
     refreshMix()
     return true

@@ -1,3 +1,4 @@
+import { validateGroove, type Groove } from './groove'
 import { SCALES, type ScaleId } from './theory'
 
 export interface LoopNote {
@@ -359,15 +360,22 @@ export function toMidiFile(tracks: Track[], bpm: number, drumNotes: number[]): U
   return Uint8Array.from([...header, ...chunks.flat()])
 }
 
-export interface ValidatedSong {
+/** The loop as a song file and the saved session both hold it. */
+export interface LoopFields {
   bpm?: number
   bars?: number
-  tracks: Track[]
+  tracks?: Track[]
   armed?: string
   key?: number
   scale?: ScaleId
   knobs?: number[]
   quantize?: GridId
+}
+
+export interface ValidatedSong extends LoopFields {
+  tracks: Track[]
+  /** The Groove pattern, only when the file has a valid one: files saved before it was written have none. */
+  groove?: Groove
 }
 
 /** Longest loop, in bars. A first take that runs longer is cut here. */
@@ -389,17 +397,11 @@ export function firstTakeBars(stopBeat: number, starts: number[]): number {
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
-/** Validates and sanitizes an imported `.compas.json` file. Returns null if malformed. */
-export function validateSong(raw: unknown): ValidatedSong | null {
-  if (!raw || typeof raw !== 'object') return null
-  const song = raw as Record<string, unknown>
-  if (song.format !== 'compas-song' || !Array.isArray(song.tracks)) return null
-
-  const bars = finite(song.bars) && Math.round(song.bars) >= 1 && Math.round(song.bars) <= MAX_BARS ? Math.round(song.bars) : undefined
-  const length = (bars ?? 2) * 4
-
+/** The track set of a loop, sanitized; null unless every track is well formed and there are drums and keys. */
+function validateTracks(raw: unknown, length: number): Track[] | null {
+  if (!Array.isArray(raw)) return null
   const tracks: Track[] = []
-  for (const item of song.tracks) {
+  for (const item of raw) {
     if (!item || typeof item !== 'object') return null
     const t = item as Record<string, unknown>
     if (typeof t.id !== 'string' || !t.id || (t.kind !== 'drums' && t.kind !== 'keys') || typeof t.sound !== 'string') return null
@@ -410,11 +412,15 @@ export function validateSong(raw: unknown): ValidatedSong | null {
       if (!n || typeof n !== 'object') continue
       const note = n as Record<string, unknown>
       if (!finite(note.start) || !finite(note.duration) || !finite(note.note) || !finite(note.velocity)) continue
+      // Values the app records itself stay exactly as they are (a start off the grid, a short-gate arpeggio,
+      // a key hit at MIDI velocity 1): only a start outside the loop is wrapped, only a length or velocity
+      // that is not above zero is repaired. A note may outlast its loop, because shortening the loop keeps
+      // note lengths, but never the longest loop.
       notes.push({
-        start: quantizeBeat(note.start, 0, length),
-        duration: clamp(note.duration, 0.05, length),
+        start: note.start >= 0 && note.start < length ? note.start : quantizeBeat(note.start, 0, length),
+        duration: note.duration > 0 ? Math.min(note.duration, MAX_BARS * 4) : 0.05,
         note: Math.round(clamp(note.note, 0, maxNote)),
-        velocity: clamp(note.velocity, 0.01, 1),
+        velocity: note.velocity > 0 ? Math.min(note.velocity, 1) : 0.01,
       })
     }
     const track: Track = {
@@ -429,19 +435,46 @@ export function validateSong(raw: unknown): ValidatedSong | null {
     tracks.push(track)
   }
   if (!tracks.some((t) => t.kind === 'drums') || !tracks.some((t) => t.kind === 'keys')) return null
+  return tracks
+}
 
-  const keysIds = new Set(tracks.filter((t) => t.kind === 'keys').map((t) => t.id))
-  const result: ValidatedSong = { tracks }
-  if (finite(song.bpm)) result.bpm = Math.round(clamp(song.bpm, 30, 240))
+// `in` would also accept inherited names such as 'constructor', which are not scales or grids.
+const ownKey = <T extends object>(table: T, value: unknown): value is keyof T & string => typeof value === 'string' && Object.hasOwn(table, value)
+
+/**
+ * Checks each loop field on its own, with the rules song files are opened with: a field that does not fit
+ * is left out, so the caller keeps its own value. The armed layer is only given with a valid track set.
+ */
+export function validateLoop(raw: Record<string, unknown>): LoopFields {
+  const bars = finite(raw.bars) && Math.round(raw.bars) >= 1 && Math.round(raw.bars) <= MAX_BARS ? Math.round(raw.bars) : undefined
+  const tracks = validateTracks(raw.tracks, (bars ?? 2) * 4)
+  const result: LoopFields = {}
+  if (tracks) result.tracks = tracks
+  if (finite(raw.bpm)) result.bpm = Math.round(clamp(raw.bpm, 30, 240))
   if (bars !== undefined) result.bars = bars
-  if (typeof song.armed === 'string' && keysIds.has(song.armed)) result.armed = song.armed
-  else result.armed = tracks.find((t) => t.kind === 'keys')!.id
-  if (finite(song.key)) result.key = ((Math.round(song.key) % 12) + 12) % 12
-  if (typeof song.scale === 'string' && song.scale in SCALES) result.scale = song.scale as ScaleId
-  if (Array.isArray(song.knobs) && song.knobs.length === 8 && song.knobs.every(finite)) {
-    result.knobs = song.knobs.map((v) => clamp(v, 0, 1))
+  if (tracks) {
+    const keysIds = new Set(tracks.filter((t) => t.kind === 'keys').map((t) => t.id))
+    result.armed = typeof raw.armed === 'string' && keysIds.has(raw.armed) ? raw.armed : tracks.find((t) => t.kind === 'keys')!.id
   }
-  if (typeof song.quantize === 'string' && song.quantize in GRIDS) result.quantize = song.quantize as GridId
+  if (finite(raw.key)) result.key = ((Math.round(raw.key) % 12) + 12) % 12
+  if (ownKey(SCALES, raw.scale)) result.scale = raw.scale
+  if (Array.isArray(raw.knobs) && raw.knobs.length === 8 && raw.knobs.every(finite)) {
+    result.knobs = raw.knobs.map((v) => clamp(v, 0, 1))
+  }
+  if (ownKey(GRIDS, raw.quantize)) result.quantize = raw.quantize
+  return result
+}
+
+/** Validates and sanitizes an imported `.compas.json` file. Returns null if malformed. */
+export function validateSong(raw: unknown): ValidatedSong | null {
+  if (!raw || typeof raw !== 'object') return null
+  const song = raw as Record<string, unknown>
+  if (song.format !== 'compas-song') return null
+  const { tracks, ...loop } = validateLoop(song)
+  if (!tracks) return null
+  const result: ValidatedSong = { tracks, ...loop }
+  const groove = song.groove === undefined ? null : validateGroove(song.groove)
+  if (groove) result.groove = groove
   return result
 }
 
