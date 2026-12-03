@@ -23,9 +23,12 @@ async function main() {
   const stopped = new Map()
   const sustained = { 3: new Map(), 4: new Map() }
   const loaded = {}
+  const history = {}
   const host = new HostProcess(exe, {
     onEvent: (event) => {
-      if (event.inst) loaded[event.inst] = event
+      if (!event.inst) return
+      ;(history[event.inst] ??= []).push(event.event)
+      if (event.event !== 'unloaded') loaded[event.inst] = event
     },
     onAudio: (audio) => (sustained[audio.inst] ?? (audio.inst === 2 ? stopped : blocks)).set(audio.frame, audio),
   })
@@ -65,6 +68,11 @@ async function main() {
   for (let i = 0; i < count; i++) host.send(`render 1 ${i * BLOCK} ${BLOCK}`)
   for (let i = 0; i < 32; i++) host.send(`render 2 ${i * BLOCK} ${BLOCK}`)
   await until(() => blocks.size >= Math.floor(count) && stopped.size >= 32 && sustained[3].size >= SUSTAIN_BLOCKS && sustained[4].size >= SUSTAIN_BLOCKS)
+  // Unloaded right behind its load, while it may still be loading: the instance must end up released, not orphaned.
+  host.send(`load 5 ${RATE} ${BLOCK} ${piano.id} ${plugin}`)
+  host.send('unload 5')
+  await until(() => history[5]?.includes('unloaded'))
+  assert.deepEqual(history[5].filter((name) => name !== 'loaded'), ['unloaded'], `instance 5 events: ${history[5]}`)
   host.quit()
 
   let first = -1

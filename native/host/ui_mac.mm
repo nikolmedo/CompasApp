@@ -46,8 +46,8 @@ public:
 		window.releasedWhenClosed = NO;
 		window.title = [NSString stringWithUTF8String:title.c_str ()];
 		delegate = [CompasEditorDelegate new];
-		MacEditor* self = this;
-		delegate.onClose = ^{ self->close (true); };
+		MacEditor* editor = this;
+		delegate.onClose = ^{ editor->close (true); };
 		window.delegate = delegate;
 		view->setFrame (this);
 		if (view->attached ((__bridge void*)window.contentView, kPlatformTypeNSView) != kResultTrue)

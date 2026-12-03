@@ -322,24 +322,21 @@ void preferStereo (Instance& inst)
 	inst.processor->setBusArrangements (in.data (), inputs, out.data (), outputs);
 }
 
-void load (uint32 id, double sampleRate, int32 maxBlock, const std::string& classId, const std::string& path)
+/** Ids being loaded on the main thread, and those of them already unloaded by the app. Guarded by instancesMutex. */
+std::set<uint32> loading;
+std::set<uint32> cancelled;
+
+/**
+ * Creates and activates one instance. Runs on the main thread, as VST3 asks, and never on the reader thread: a
+ * plugin that takes long to load (a licence check, a large library) must not hold up the renders of the others.
+ */
+void loadOnMain (uint32 id, double sampleRate, int32 maxBlock, VST3::UID uid, const std::string& path)
 {
-	if (find (id))
-	{
-		emitError (id, "instance already loaded");
-		return;
-	}
-	auto uid = VST3::UID::fromString (classId);
-	if (!uid || sampleRate < 8000 || sampleRate > 384000 || maxBlock < 16 || maxBlock > kMaxBlockLimit)
-	{
-		emitError (id, "bad load request");
-		return;
-	}
 	auto inst = std::make_shared<Instance> ();
 	inst->id = id;
 	inst->maxBlock = maxBlock;
 	std::string error;
-	onMainThread ([&] {
+	[&] {
 		inst->module = VST3::Hosting::Module::create (path, error);
 		if (!inst->module)
 			return;
@@ -347,7 +344,7 @@ void load (uint32 id, double sampleRate, int32 maxBlock, const std::string& clas
 		factory.setHostContext (&hostApplication);
 		for (const auto& info : factory.classInfos ())
 		{
-			if (info.ID () != *uid)
+			if (info.ID () != uid)
 				continue;
 			inst->name = info.name ();
 			inst->provider = owned (new PlugProvider (factory, info, true));
@@ -408,32 +405,93 @@ void load (uint32 id, double sampleRate, int32 maxBlock, const std::string& clas
 		}
 		inst->active = true;
 		inst->processor->setProcessing (true);
-	});
+	}();
+	if (inst->active)
+	{
+		inst->left.assign (maxBlock, 0);
+		inst->right.assign (maxBlock, 0);
+	}
+	bool dropped = false;
+	{
+		std::lock_guard<std::mutex> lock (instancesMutex);
+		loading.erase (id);
+		dropped = cancelled.erase (id) > 0;
+		if (inst->active && !dropped)
+			instances[id] = inst;
+	}
 	if (!inst->active)
 	{
-		onMainThread ([&] { inst->shutDown (); });
+		inst->shutDown ();
 		emitError (id, error.empty () ? "could not load the module" : error);
 		return;
 	}
-	inst->left.assign (maxBlock, 0);
-	inst->right.assign (maxBlock, 0);
+	if (dropped)
 	{
-		std::lock_guard<std::mutex> lock (instancesMutex);
-		instances[id] = inst;
+		inst->shutDown ();
+		emit ("{\"event\":\"unloaded\",\"inst\":" + std::to_string (id) + "}");
+		return;
 	}
 	// A controller alone does not mean a window: plugins without a custom GUI return no view.
 	bool hasEditor = false;
-	onMainThread ([&] {
-		if (inst->controller)
-		{
-			IPtr<IPlugView> view = owned (inst->controller->createView (ViewType::kEditor));
-			hasEditor = view != nullptr;
-		}
-	});
+	if (inst->controller)
+	{
+		IPtr<IPlugView> view = owned (inst->controller->createView (ViewType::kEditor));
+		hasEditor = view != nullptr;
+	}
 	emit ("{\"event\":\"loaded\",\"inst\":" + std::to_string (id) + ",\"name\":" + jsonString (inst->name) +
 	      ",\"editor\":" + (hasEditor ? "true" : "false") + "}");
 }
 
+/** Checks a load request on the reader thread and hands it to the main thread; the reply comes from there. */
+void load (uint32 id, double sampleRate, int32 maxBlock, const std::string& classId, const std::string& path)
+{
+	auto uid = VST3::UID::fromString (classId);
+	if (!uid || sampleRate < 8000 || sampleRate > 384000 || maxBlock < 16 || maxBlock > kMaxBlockLimit)
+	{
+		emitError (id, "bad load request");
+		return;
+	}
+	bool taken = false;
+	{
+		std::lock_guard<std::mutex> lock (instancesMutex);
+		taken = instances.count (id) > 0 || loading.count (id) > 0;
+		if (!taken)
+			loading.insert (id);
+	}
+	if (taken)
+	{
+		emitError (id, "instance already loaded");
+		return;
+	}
+	VST3::UID classUid = *uid;
+	ui::post ([=] { loadOnMain (id, sampleRate, maxBlock, classUid, path); });
+}
+
+/** Releases an instance on the app's request. The reader thread only forgets it; the main thread shuts it down. */
+void unloadAsync (uint32 id)
+{
+	std::shared_ptr<Instance> inst;
+	{
+		std::lock_guard<std::mutex> lock (instancesMutex);
+		if (loading.count (id))
+		{
+			// Still loading: loadOnMain shuts it down when it finishes.
+			cancelled.insert (id);
+			return;
+		}
+		auto it = instances.find (id);
+		if (it == instances.end ())
+			return;
+		inst = it->second;
+		instances.erase (it);
+	}
+	ui::post ([inst, id] {
+		inst->shutDown ();
+		emit ("{\"event\":\"unloaded\",\"inst\":" + std::to_string (id) + "}");
+	});
+}
+
+/** Releases an instance and waits for it, when the helper is quitting. */
 void unload (uint32 id)
 {
 	std::shared_ptr<Instance> inst;
@@ -594,7 +652,7 @@ bool handle (const std::string& line)
 	}
 	if (command == "unload")
 	{
-		unload (id);
+		unloadAsync (id);
 		return true;
 	}
 	if (command == "editor")
