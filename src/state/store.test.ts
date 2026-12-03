@@ -322,3 +322,27 @@ describe('the side panel in Play', () => {
     expect(restarted.store.get().sidePanelOpen).toBe(true)
   })
 })
+
+describe('plugin states', () => {
+  const piano = 'vst3:A77EA27C1F184322BBD2AD9373A2B7A0'
+
+  it('keeps each layer’s plugin state across a restart and drops a malformed one', async () => {
+    const { store } = await startStore({ pluginStates: { keys1: { sound: piano, state: 'AAAA' }, keys2: { sound: piano, state: '!' } } })
+    expect(store.get().pluginStates).toEqual({ keys1: { sound: piano, state: 'AAAA' } })
+    expect((await startStore({ pluginStates: 'broken' })).store.get().pluginStates).toEqual({})
+  })
+
+  it('saves the loop without the plugin states when they do not fit in storage', async () => {
+    vi.useFakeTimers()
+    const { store, storage } = await startStore()
+    const setItem = storage.setItem
+    storage.setItem = (key: string, value: string) => {
+      if (value.includes('pluginStates":{"keys1"')) throw new DOMException('full', 'QuotaExceededError')
+      setItem(key, value)
+    }
+    store.set({ bpm: 104, pluginStates: { keys1: { sound: piano, state: 'AAAA' } } })
+    vi.advanceTimersByTime(400)
+    expect(stored(storage).bpm).toBe(104)
+    expect(stored(storage).pluginStates).toEqual({})
+  })
+})

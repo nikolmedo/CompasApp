@@ -13,11 +13,17 @@ export interface PluginBridge {
   rescan(): Promise<PluginSnapshot | null>
   chooseFolder(): Promise<PluginSnapshot | null>
   clearFolder(): Promise<PluginSnapshot | null>
-  open(id: string, sampleRate: number, maxBlock: number): Promise<{ inst: number; name: string; editor: boolean } | { error: string }>
+  /** Opens an instance; with `state`, the plugin starts from that state (as `state` or a `state` event gave it). */
+  open(id: string, sampleRate: number, maxBlock: number, state?: string): Promise<{ inst: number; name: string; editor: boolean } | { error: string }>
   close(inst: number): Promise<void>
   editor(inst: number): Promise<void>
-  onEvent(listener: (event: { type: 'stopped' }) => void): () => void
+  /** The instance's current state, null when the plugin gives none in time or it is too large to keep. */
+  state(inst: number): Promise<string | null>
+  onEvent(listener: (event: PluginEvent) => void): () => void
 }
+
+/** `stopped`: the host exited and took every instance with it. `state`: an instance's plugin changed its sound. */
+export type PluginEvent = { type: 'stopped' } | { type: 'state'; inst: number; state: string }
 
 export interface PluginSnapshot {
   available: boolean
@@ -76,9 +82,9 @@ class PluginChannel {
     this.node.connect(output)
   }
 
-  /** Opens the instance; `onFailed` hears why when the host could not. */
-  async start(bridge: PluginBridge, id: string, onReady: () => void, onFailed: (error: string) => void) {
-    const reply = await bridge.open(id, this.ctx.sampleRate, BLOCK).catch(() => ({ error: 'bridge' }))
+  /** Opens the instance from `state` when there is one; `onFailed` hears why when the host could not. */
+  async start(bridge: PluginBridge, id: string, state: string | undefined, onReady: () => void, onFailed: (error: string) => void) {
+    const reply = await bridge.open(id, this.ctx.sampleRate, BLOCK, state).catch(() => ({ error: 'bridge' }))
     if ('error' in reply) {
       if (!this.closed) onFailed(reply.error)
       return
@@ -142,10 +148,18 @@ export class PluginRack {
     private onEditors: (channelIds: string[]) => void = () => {},
     /** Told whether a plugin opened: null when it did, else the host's reason. */
     private onOpened: (sound: string, error: string | null) => void = () => {},
+    /** The state a channel's plugin last had, to open it with that sound again. */
+    private stateFor: (channelId: string, sound: string) => string | undefined = () => undefined,
+    /** Told a channel's plugin state whenever the plugin changes it, or the app asks (`captureStates`). */
+    private onState: (channelId: string, sound: string, state: string) => void = () => {},
   ) {
     bridge.onEvent((event) => {
-      // The host stopped (a plugin crashed it): every instance is gone, so each channel opens again when used.
+      // The host stopped (a plugin crashed it): every instance is gone, so each channel opens again when used,
+      // from the state it last reported.
       if (event.type === 'stopped') this.reset()
+      else if (event.type === 'state') {
+        for (const [channelId, channel] of this.channels) if (channel.inst === event.inst && !channel.closed) this.onState(channelId, channel.sound, event.state)
+      }
     })
   }
 
@@ -180,6 +194,7 @@ export class PluginRack {
     void channel.start(
       this.bridge,
       id,
+      this.stateFor(channelId, sound),
       () => {
         this.onOpened(sound, null)
         this.reportEditors()
@@ -229,6 +244,14 @@ export class PluginRack {
     else void this.ensure(channelId, sound).then((channel) => channel?.note(false, pitch, 0, end))
   }
 
+  /** Closes every instance and opens the channels in `sounds` again, each from its current state (a song was opened). */
+  reopen(sounds: ReadonlyMap<string, string>) {
+    for (const channel of this.channels.values()) channel.close(this.bridge)
+    this.channels.clear()
+    this.pending.clear()
+    this.sync(sounds)
+  }
+
   /** A MIDI controller to every plugin, through each plugin's own mapping: sustain (64), pitch bend (129). */
   controller(controller: number, value: number, time: number) {
     for (const channel of this.channels.values()) channel.cc(controller, value, time)
@@ -244,6 +267,20 @@ export class PluginRack {
   tempo(bpm: number) {
     this.bpm = bpm
     for (const channel of this.channels.values()) channel.tempo(bpm)
+  }
+
+  /**
+   * Reads the state of every open plugin and reports it through `onState`: before a song is saved, for plugins that
+   * change their sound without telling the host.
+   */
+  async captureStates() {
+    await Promise.all(
+      [...this.channels].map(async ([channelId, channel]) => {
+        if (channel.inst === null || channel.closed) return
+        const state = await this.bridge.state(channel.inst).catch(() => null)
+        if (state && this.channels.get(channelId) === channel) this.onState(channelId, channel.sound, state)
+      }),
+    )
   }
 
   editor(channelId: string) {

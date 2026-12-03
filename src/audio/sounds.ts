@@ -965,7 +965,23 @@ export const KITS: KitSpec[] = [
   },
 ]
 
-export const kitById = (id: string) => KITS.find((k) => k.id === id) ?? KITS[0]
+/**
+ * What the pads show for a drum plugin: the General MIDI drum map for notes 36 to 51, which most drum plugins
+ * follow. It has no synth pads and no reverb of its own; the plugin makes the sound.
+ */
+const PLUGIN_KIT: KitSpec = {
+  id: 'vst3',
+  name: 'VST3',
+  pads: [],
+  reverb: 0,
+  names: [
+    'Kick', 'Side Stick', 'Snare', 'Clap', 'Snare 2', 'Low Floor Tom', 'Closed Hat', 'High Floor Tom',
+    'Pedal Hat', 'Low Tom', 'Open Hat', 'Low-Mid Tom', 'Hi-Mid Tom', 'Crash', 'High Tom', 'Ride',
+  ],
+  kinds: ['kick', 'perc', 'snare', 'clap', 'snare', 'tom', 'hat', 'tom', 'hat', 'tom', 'cymbal', 'tom', 'tom', 'cymbal', 'tom', 'cymbal'],
+}
+
+export const kitById = (id: string): KitSpec => (isPluginSound(id) ? PLUGIN_KIT : (KITS.find((k) => k.id === id) ?? KITS[0]))
 
 export const padKinds = (kit: KitSpec): PadKind[] => kit.kinds ?? LAYOUT_KINDS
 export const padNames = (kit: KitSpec): readonly string[] => kit.names ?? PAD_NAMES

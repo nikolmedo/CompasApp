@@ -1,4 +1,4 @@
-import { isPluginSound } from '../core/plugins'
+import { DRUM_GATE_SECONDS, drumNote, isPluginSound } from '../core/plugins'
 import { pickZone } from '../core/samples'
 import { midiToFreq } from '../core/theory'
 import { bankReady, loadBank, sampleBank, sampleBuffer } from './samples'
@@ -659,6 +659,10 @@ export class Engine {
       gain.connect(out)
       this.trackNode(group, source)
       source.start(time)
+      return
+    }
+    if (isPluginSound(kitId)) {
+      this.playNote(channelId, kitId, drumNote(padIndex), velocity, time, DRUM_GATE_SECONDS, group)
       return
     }
     const kit = kitById(kitId)

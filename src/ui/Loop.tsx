@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { CATEGORIES, INSTRUMENTS, KITS, kitById, padNames, soundName } from '../audio/sounds'
-import { openingTab, pickerTabs, pluginSound, type SoundTab } from '../core/plugins'
+import { isPluginSound, openingTab, pickerTabs, pluginSound, type SoundTab } from '../core/plugins'
 import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
@@ -171,17 +171,17 @@ function SoundPicker({ track }: { track: Track }) {
   const hasEditor = useStore((s) => s.pluginEditors.includes(track.id))
   const id = `picker-${track.id}`
   const drums = track.kind === 'drums'
-  const tabs = drums ? (['own'] as SoundTab[]) : pickerTabs(library, plugins.length)
+  const tabs = pickerTabs(library, plugins.length)
   const [tab, setTab] = useState<SoundTab>(() => openingTab(tabs, track.sound))
   const shown = tabs.includes(tab) ? tab : tabs[0]
-  const current = drums ? kitById(track.sound).name : soundName(track.sound, plugins, t('pluginUnknown'))
+  const current = drums && !isPluginSound(track.sound) ? kitById(track.sound).name : soundName(track.sound, plugins, t('pluginUnknown'))
   // Choosing is silent: the next note played is the preview.
   const choose = (sound: string) => selectSound(track.id, sound)
   const groups =
-    drums
-      ? [{ title: t('kits'), items: KITS.map((kit) => ({ id: kit.id, name: kit.name })) }]
-      : shown === 'external'
-        ? plugins.length ? [{ title: t('libraryExternal'), items: plugins.map((plugin) => ({ id: pluginSound(plugin.id), name: plugin.name })) }] : []
+    shown === 'external'
+      ? plugins.length ? [{ title: t('libraryExternal'), items: plugins.map((plugin) => ({ id: pluginSound(plugin.id), name: plugin.name })) }] : []
+      : drums
+        ? [{ title: t('kits'), items: KITS.map((kit) => ({ id: kit.id, name: kit.name })) }]
         : CATEGORIES.map((category) => ({
             title: t(category),
             items: INSTRUMENTS.filter((instrument) => instrument.category === category),
@@ -219,7 +219,7 @@ function SoundPicker({ track }: { track: Track }) {
             ))}
           </div>
         )}
-        {!drums && shown === 'external' && !plugins.length && <p className="hint picker-empty">{t('externalEmpty')}</p>}
+        {shown === 'external' && !plugins.length && <p className="hint picker-empty">{t('externalEmpty')}</p>}
         {groups.map((group) => (
           <div key={group.title}>
             <h4>{group.title}</h4>

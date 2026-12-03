@@ -17,7 +17,8 @@ contextBridge.exposeInMainWorld('compas', {
     rescan: () => ipcRenderer.invoke('plugins:rescan'),
     chooseFolder: () => ipcRenderer.invoke('plugins:chooseFolder'),
     clearFolder: () => ipcRenderer.invoke('plugins:clearFolder'),
-    open: (id, sampleRate, maxBlock) => ipcRenderer.invoke('plugins:open', id, sampleRate, maxBlock),
+    open: (id, sampleRate, maxBlock, state) => ipcRenderer.invoke('plugins:open', id, sampleRate, maxBlock, state),
+    state: (inst) => ipcRenderer.invoke('plugins:state', inst),
     close: (inst) => ipcRenderer.invoke('plugins:close', inst),
     editor: (inst) => ipcRenderer.invoke('plugins:editor', inst),
     onEvent: (listener) => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { recommendedKnobs, soundName } from '../audio/sounds'
-import { failureMessage, isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound, soundChoices } from './plugins'
+import { kitById, padColorsOf, padNames, recommendedKnobs, soundName } from '../audio/sounds'
+import { PAD_KIND_COLORS } from './display'
+import { drumNote, failureMessage, keepPluginStates, MAX_STATE_CHARS, pluginStateFor, validPluginStates, withPluginState, isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound, soundChoices } from './plugins'
 
 const PIANO = 'A77EA27C1F184322BBD2AD9373A2B7A0'
 
@@ -96,5 +97,64 @@ describe('failureMessage', () => {
     expect(failureMessage('timed out')).toBe('pluginTimedOut')
     expect(failureMessage('load failed: no factory')).toBe('pluginFailed')
     expect(failureMessage('bridge')).toBe('pluginFailed')
+  })
+})
+
+describe('a plugin on the pads', () => {
+  const kit = pluginSound(PIANO)
+
+  it('sends pad i as note 36 + i, the notes the MPK pads send', () => {
+    expect(drumNote(0)).toBe(36)
+    expect(drumNote(15)).toBe(51)
+  })
+
+  it('names and colours the pads after the General MIDI drum map, with no reverb or synth pads of its own', () => {
+    const names = padNames(kitById(kit))
+    expect([names[0], names[2], names[3], names[6], names[10], names[13], names[15]]).toEqual(['Kick', 'Snare', 'Clap', 'Closed Hat', 'Open Hat', 'Crash', 'Ride'])
+    expect(padColorsOf(kit, {})[0]).toBe(PAD_KIND_COLORS.kick)
+    expect(padColorsOf(kit, {})[6]).toBe(PAD_KIND_COLORS.hat)
+    expect(kitById(kit).reverb).toBe(0)
+    expect(kitById(kit).pads).toEqual([])
+  })
+
+  it('keeps the app kits and the fallback for an unknown kit unchanged', () => {
+    expect(kitById('808').id).toBe('808')
+    expect(kitById('no such kit').id).toBe(kitById('808').id)
+  })
+})
+
+describe('plugin states per layer', () => {
+  const piano = pluginSound(PIANO)
+  const other = pluginSound('0123456789ABCDEF0123456789ABCDEF')
+
+  it('keeps one state per channel, for the plugin the channel plays', () => {
+    const states = withPluginState(withPluginState({}, 'keys1', piano, 'AAAA'), 'keys2', piano, 'BBBB')
+    expect(pluginStateFor(states, 'keys1', piano)).toBe('AAAA')
+    expect(pluginStateFor(states, 'keys2', piano)).toBe('BBBB')
+    // A state belongs to its plugin: the same channel on another plugin starts from that plugin's default.
+    expect(pluginStateFor(states, 'keys1', other)).toBeUndefined()
+    expect(withPluginState(states, 'keys1', piano, 'CCCC').keys1).toEqual({ sound: piano, state: 'CCCC' })
+  })
+
+  it('drops the states of channels that no longer play their plugin', () => {
+    const states = withPluginState(withPluginState({}, 'keys1', piano, 'AAAA'), 'drums', other, 'BBBB')
+    expect(keepPluginStates(states, new Map([['keys1', piano]]))).toEqual({ keys1: { sound: piano, state: 'AAAA' } })
+    expect(keepPluginStates(states, new Map([['keys1', other], ['drums', other]]))).toEqual({ drums: { sound: other, state: 'BBBB' } })
+    // Nothing changed: the same object, so the store does not save again.
+    const all = new Map([['keys1', piano], ['drums', other]])
+    expect(keepPluginStates(states, all)).toBe(states)
+  })
+
+  it('reads back only well-formed states from a save or a song file', () => {
+    const raw = {
+      keys1: { sound: piano, state: 'AAAA' },
+      keys2: { sound: 'epiano', state: 'AAAA' },
+      keys3: { sound: piano, state: 'not base64!' },
+      drums: { sound: piano, state: 'A'.repeat(MAX_STATE_CHARS + 4) },
+      'groove:bass': { sound: other },
+      ['x'.repeat(100)]: { sound: piano, state: 'AAAA' },
+    }
+    expect(validPluginStates(raw)).toEqual({ keys1: { sound: piano, state: 'AAAA' } })
+    for (const bad of [null, 'text', [], 42]) expect(validPluginStates(bad)).toEqual({})
   })
 })

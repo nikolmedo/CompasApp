@@ -17,8 +17,11 @@ import { Controller } from './Controller'
 
 const STEPS_PER_BEAT = 4
 
-/** A synth track's instrument, from the libraries the setting shows. A sound from a hidden library stays listed while chosen. */
-function SoundSelect({ sound, onChange }: { sound: string; onChange: (sound: string) => void }) {
+/**
+ * A synth track's instrument, or with `kits` the Groove kit, from the libraries the setting shows. A sound from a
+ * hidden library stays listed while chosen.
+ */
+function SoundSelect({ sound, onChange, kits = false, label }: { sound: string; onChange: (sound: string) => void; kits?: boolean; label?: string }) {
   const t = useT()
   const library = useStore((s) => s.library)
   const plugins = useStore((s) => s.plugins)
@@ -27,8 +30,13 @@ function SoundSelect({ sound, onChange }: { sound: string; onChange: (sound: str
   const external = tabs.includes('external') ? plugins : []
   const missing = isPluginSound(sound) && !external.some((plugin) => pluginSound(plugin.id) === sound)
   return (
-    <select aria-label={t('chooseSound')} value={sound} onChange={(e) => onChange(e.target.value)}>
-      {own && CATEGORIES.map((category) => (
+    <select aria-label={label ?? t('chooseSound')} value={sound} onChange={(e) => onChange(e.target.value)}>
+      {own && kits && (
+        <optgroup label={t('kits')}>
+          {KITS.map((kit) => <option key={kit.id} value={kit.id}>{kit.name}</option>)}
+        </optgroup>
+      )}
+      {own && !kits && CATEGORIES.map((category) => (
         <optgroup key={category} label={t(category)}>
           {INSTRUMENTS.filter((instrument) => instrument.category === category).map((instrument) => (
             <option key={instrument.id} value={instrument.id}>{instrument.name}</option>
@@ -87,6 +95,7 @@ function heldSteps(track: GrooveTrack, length: number): Set<number> {
 function GrooveBar() {
   const t = useT()
   const groove = useStore((s) => s.groove)
+  const kitEditor = useStore((s) => s.pluginEditors.includes('groove:drums'))
   const selected = useStore((s) => s.grooveTrack)
   const picked = useStore((s) => s.grooveStep)
   const page = useStore((s) => s.groovePage)
@@ -102,12 +111,14 @@ function GrooveBar() {
           ))}
         </div>
       </div>
-      <label className="seq-field">
+      <div className="seq-field">
         <span>{t('grooveKit')}</span>
-        <select value={groove.kit} onChange={(e) => setGrooveKit(e.target.value)}>
-          {KITS.map((kit) => <option key={kit.id} value={kit.id}>{kit.name}</option>)}
-        </select>
-      </label>
+        <SoundSelect kits label={t('grooveKit')} sound={groove.kit} onChange={setGrooveKit} />
+        <PluginWarning sound={groove.kit} />
+        {kitEditor && (
+          <button type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')} onClick={() => openPluginEditor('groove:drums')}>⧉</button>
+        )}
+      </div>
       {pages > 1 && (
         <div className="seq-field seq-page">
           <span>{t('groovePads')}</span>
