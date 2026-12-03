@@ -4,7 +4,7 @@ import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { newGroove, validateGroove, type Groove } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
-import { isLibrary, validPluginStates, type Library, type PluginFailure, type PluginInfo, type PluginStates } from '../core/plugins'
+import { isLibrary, isPluginSound, validPluginStates, type KnobParam, type Library, type PluginFailure, type PluginInfo, type PluginKnobs, type PluginStates } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
@@ -62,6 +62,11 @@ export interface State {
   pluginFailures: Record<string, PluginFailure>
   /** Each engine channel's plugin state, so a layer opens its plugin with the sound it was left with. */
   pluginStates: PluginStates
+  /**
+   * Each open plugin channel's selected program and the parameter on each knob, for the screen. Never persisted: the
+   * values live in the plugin, and so in `pluginStates`.
+   */
+  pluginParams: Record<string, PluginKnobs>
 
   key: number
   scale: ScaleId
@@ -152,7 +157,8 @@ export interface State {
   activeKeys: number[]
   activePads: number[]
   padPressure: number
-  lcd: { big: string; sub: string }
+  /** `label` names what `big` shows when the MPK's one headline row needs it, such as a plugin parameter. */
+  lcd: { big: string; sub: string; label?: string }
   tip: Tip
   lessonsDone: Record<string, boolean>
   lessonId: string | null
@@ -203,6 +209,7 @@ const initial: State = {
   pluginsOpen: [],
   pluginFailures: {},
   pluginStates: {},
+  pluginParams: {},
   key: 0,
   scale: 'Maj',
   nonScale: 'Trans',
@@ -445,9 +452,30 @@ export function grooveSynthIndex(state: Pick<State, 'groove' | 'grooveTrack'>): 
   return tracks[state.grooveTrack]?.kind === 'synth' ? state.grooveTrack : tracks.findIndex((track) => track.kind === 'synth')
 }
 
-/** What a knob shows: the armed layer's value (in Groove, the synth track's), or the shared pad volume. */
+/** The engine channel the knobs (all but the pad volume) act on: the armed layer, or in Groove the synth track. */
+function knobChannel(state: State): { channelId: string; sound: string } | null {
+  if (state.view === 'groove') {
+    const track = state.groove.tracks[grooveSynthIndex(state)]
+    return track ? { channelId: `groove:${track.id}`, sound: track.sound } : null
+  }
+  const track = armedTrack(state)
+  return { channelId: track.id, sound: track.sound }
+}
+
+/** The plugin parameter a knob drives on the layer the knobs act on, when that layer plays a plugin that maps it. */
+export function pluginKnob(state: State, index: number): { channelId: string; param: KnobParam } | null {
+  if (index === PADS_VOLUME_KNOB) return null
+  const target = knobChannel(state)
+  if (!target || !isPluginSound(target.sound)) return null
+  const param = state.pluginParams[target.channelId]?.knobs[index]
+  return param ? { channelId: target.channelId, param } : null
+}
+
+/** What a knob shows: the armed layer's value (in Groove, the synth track's), its plugin parameter's, or the shared pad volume. */
 export function knobValue(state: State, index: number): number {
   if (index === PADS_VOLUME_KNOB) return state.knobs[index]
+  const plugin = pluginKnob(state, index)
+  if (plugin) return plugin.param.value
   if (state.view === 'groove') {
     const track = state.groove.tracks[grooveSynthIndex(state)]
     return (track?.knobs ?? state.knobs)[index]

@@ -1,6 +1,6 @@
 import { Engine, encodeWav } from '../audio/engine'
 import { banksFor, loadBanks } from '../audio/samples'
-import { isPluginSound, soundChoices, validPluginStates } from '../core/plugins'
+import { isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
@@ -19,9 +19,9 @@ import { DISPLAY } from '../core/display'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { padPlayOf, stepBarOf } from './padLook'
-import { attachPlugins, capturePluginStates, pluginChannels, reopenPlugins } from './plugins'
+import { attachPlugins, capturePluginStates, pluginChannels, reopenPlugins, setPluginParam } from './plugins'
 import {
-  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, set, updateTrack, useStore, withSound,
+  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, pluginKnob, set, updateTrack, useStore, withSound,
   type PortInfo, type State, type View,
 } from './store'
 
@@ -92,6 +92,18 @@ const grooveChannel = (track: GrooveTrack) => `groove:${track.id}`
 const isTrackMuted = (state: Pick<State, 'soloTrackId'>, track: Track) =>
   state.soloTrackId ? track.id !== state.soloTrackId : track.muted
 
+const REVERB_KNOB = KNOBS.indexOf('reverb')
+const DELAY_KNOB = KNOBS.indexOf('delay')
+
+/**
+ * A channel's reverb and delay sends. On a plugin with a reverb or delay of its own the knob drives that instead, and
+ * the app's send for it stays off so the effect is not doubled.
+ */
+function sendsOf(state: State, channelId: string, sound: string, reverb: number, delay: number): [number, number] {
+  const mapped = isPluginSound(sound) ? state.pluginParams[channelId]?.knobs : undefined
+  return [mapped?.[REVERB_KNOB] ? 0 : reverb * 0.9, mapped?.[DELAY_KNOB] ? 0 : delay * 0.7]
+}
+
 function applyMix(target: Engine, state: State) {
   for (const track of state.tracks) {
     const muted = isTrackMuted(state, track)
@@ -103,7 +115,7 @@ function applyMix(target: Engine, state: State) {
     }
     const [tone, resonance, attack, release, reverb, delay, volume] = layerKnobs(state, track)
     target.setVolume(track.id, muted ? 0 : track.volume * volume * 1.25)
-    target.setSends(track.id, reverb * 0.9, delay * 0.7)
+    target.setSends(track.id, ...sendsOf(state, track.id, track.sound, reverb, delay))
     target.setShape(track.id, { tone, resonance, attack, release })
   }
   // The Groove view's tracks have channels of their own, so its knobs never touch the loop's layers.
@@ -113,7 +125,7 @@ function applyMix(target: Engine, state: State) {
     if (track.kind !== 'synth') continue
     const [tone, resonance, attack, release, reverb, delay, volume] = track.knobs ?? state.knobs
     target.setVolume(grooveChannel(track), volume)
-    target.setSends(grooveChannel(track), reverb * 0.9, delay * 0.7)
+    target.setSends(grooveChannel(track), ...sendsOf(state, grooveChannel(track), track.sound, reverb, delay))
     target.setShape(grooveChannel(track), { tone, resonance, attack, release })
   }
   target.setTempo(state.bpm)
@@ -122,6 +134,12 @@ function applyMix(target: Engine, state: State) {
 export function refreshMix() {
   if (engine) applyMix(engine, get())
 }
+
+/** Which channels have their Reverb or Delay knob on a plugin parameter: when that changes, so do their sends. */
+const sendMapping = (state: State) =>
+  Object.entries(state.pluginParams)
+    .map(([channelId, plugin]) => `${channelId}:${plugin.knobs[REVERB_KNOB] ? 'r' : ''}${plugin.knobs[DELAY_KNOB] ? 'd' : ''}`)
+    .join(' ')
 
 export function toggleSolo(trackId: string) {
   set((state) => ({ soloTrackId: state.soloTrackId === trackId ? null : trackId }))
@@ -991,10 +1009,56 @@ export function padPressure(index: number | null, value: number) {
   set({ padPressure: value })
 }
 
-/** Turns a knob. Every knob but the pad volume acts on the armed layer only. */
+/** The plugin's own text for a parameter's value, or a percentage when it gives none. */
+const paramText = (param: KnobParam) => param.text || `${Math.round(param.value * 100)}%`
+
+/**
+ * The knob last turned on a plugin parameter and where it was turned to, before quantizing. A stepped parameter
+ * (a waveform, an octave) moves only every few small turns; quantizing each turn from the shown value would stick.
+ */
+let knobTurn: { channelId: string; id: number; value: number } | null = null
+/** The screen line naming the plugin parameter last turned, so its text can follow when the plugin sends it. */
+let knobScreen: { channelId: string; id: number; sub: string } | null = null
+
+/** Where a knob stands for a relative turn: on a plugin parameter, where it was last turned to when that is still so. */
+export function knobPosition(index: number): number {
+  const state = get()
+  const plugin = pluginKnob(state, index)
+  if (plugin && knobTurn && knobTurn.channelId === plugin.channelId && knobTurn.id === plugin.param.id) {
+    if (Math.abs(quantizeParam(knobTurn.value, plugin.param.steps) - plugin.param.value) < 1e-6) return knobTurn.value
+  }
+  return knobValue(state, index)
+}
+
+/** The name the screen gives the layer the knobs act on: Layer N, or in Groove the synth track. */
+function knobTargetName(state: State): string {
+  if (state.view === 'groove') return grooveTrackName(state, grooveSynthIndex(state))
+  return `${STRINGS[state.lang].layer} ${state.tracks.filter((t) => t.kind === 'keys').indexOf(armedTrack(state)) + 1}`
+}
+
+function turnPluginKnob(state: State, channelId: string, param: KnobParam, position: number) {
+  knobTurn = { channelId, id: param.id, value: position }
+  const value = quantizeParam(position, param.steps)
+  // Echoes come back rounded to six decimals: within that, a stepped parameter is already on this step.
+  if (Math.abs(value - param.value) > 1e-6) setPluginParam(channelId, param.id, value)
+  const sub = `${knobTargetName(state)} · ${param.title || param.shortTitle}`
+  knobScreen = { channelId, id: param.id, sub }
+  set({ lcd: { big: paramText({ ...param, value }), sub, label: paramLabel(param) } })
+}
+
+/**
+ * Turns a knob. Every knob but the pad volume acts on the armed layer only; on a layer playing a plugin, a knob the
+ * plugin maps (`knobParams`) sets that plugin parameter instead of the layer's own value.
+ */
 export function setKnob(index: number, value: number) {
   const clamped = Math.min(1, Math.max(0, value))
   const state = get()
+  const plugin = pluginKnob(state, index)
+  if (plugin) {
+    turnPluginKnob(state, plugin.channelId, plugin.param, clamped)
+    signal('knob')
+    return
+  }
   const label = KNOB_LABELS[KNOBS[index]][state.lang]
   if (index !== PADS_VOLUME_KNOB && state.view === 'groove') {
     const synth = grooveSynthIndex(state)
@@ -1015,9 +1079,21 @@ export function setKnob(index: number, value: number) {
   signal('knob')
 }
 
+/** Puts a knob back to its default: the plugin's own default for a plugin parameter. */
 export function resetKnob(index: number) {
-  setKnob(index, DEFAULT_KNOBS[index])
+  setKnob(index, pluginKnob(get(), index)?.param.default ?? DEFAULT_KNOBS[index])
 }
+
+useStore.subscribe((state, previous) => {
+  if (state.pluginParams === previous.pluginParams) return
+  if (sendMapping(state) !== sendMapping(previous)) refreshMix()
+  // The screen shows the plugin's text for the value a knob just set once the plugin has said what it is.
+  const screen = knobScreen
+  if (screen && state.lcd.sub === screen.sub) {
+    const param = state.pluginParams[screen.channelId]?.knobs.find((knob) => knob?.id === screen.id)
+    if (param && paramText(param) !== state.lcd.big) set({ lcd: { ...state.lcd, big: paramText(param) } })
+  }
+})
 
 export function setOctave(octave: number) {
   set({ octave: Math.min(4, Math.max(-4, octave)) })
@@ -1540,7 +1616,7 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
       return padPressure(resolved.index, resolved.value / 127)
     case 'knob':
       // Relative knobs report how fast they turn; a slow turn is fine control, a fast one sweeps.
-      return setKnob(resolved.index, resolved.relative ? knobValue(state, resolved.index) + resolved.value * 0.012 : resolved.value / 127)
+      return setKnob(resolved.index, resolved.relative ? knobPosition(resolved.index) + resolved.value * 0.012 : resolved.value / 127)
     case 'action':
       return runAction((deviceShift && SHIFTED[resolved.id]) || resolved.id)
     case 'shift':

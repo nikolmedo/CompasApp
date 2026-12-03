@@ -2,13 +2,14 @@ import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { KNOB_LABELS, SHIFT_PADS, STRINGS, useT } from '../i18n/strings'
 import { CHORD_TYPES, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type ScaleId } from '../core/theory'
 import { padNameOf } from '../audio/sounds'
-import { audio, grooveTrackName, keyDown, keyUp, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar } from '../state/performer'
+import { audio, grooveTrackName, keyDown, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar } from '../state/performer'
 import { padPlayOf, stepBarOf } from '../state/padLook'
-import { armedTrack, drumTrack, grooveSynthIndex, KNOBS, knobValue, loopBeats, set, useStore } from '../state/store'
+import { armedTrack, drumTrack, grooveSynthIndex, KNOBS, knobValue, loopBeats, pluginKnob, set, useStore } from '../state/store'
 import { useDeviceOwnsKey, useDeviceOwnsKeys } from './hardware'
 import { Info } from './Info'
 import { usePadColors, usePadNames } from './pads'
 import { CHORD_ROLE_COLORS, cssColor } from '../core/display'
+import { paramLabel } from '../core/plugins'
 
 const LOW = 48
 const HIGH = 72
@@ -240,9 +241,12 @@ function KnobsTarget() {
 function Knob({ index }: { index: number }) {
   const value = useStore((s) => knobValue(s, index))
   const lang = useStore((s) => s.lang)
+  // On a layer playing a plugin, the knob may drive one of its parameters: its name and the plugin's text show then.
+  const param = useStore((s) => pluginKnob(s, index)?.param ?? null)
   const drag = useRef<{ y: number; value: number } | null>(null)
-  const label = KNOB_LABELS[KNOBS[index]][lang]
+  const label = param ? paramLabel(param) : KNOB_LABELS[KNOBS[index]][lang]
   const percent = Math.round(value * 100)
+  const shown = param?.text || `${percent}%`
   return (
     <div className="knob-cell">
       <div
@@ -253,11 +257,12 @@ function Knob({ index }: { index: number }) {
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        title={`${label}: ${percent}%`}
+        aria-valuetext={shown}
+        title={`${param ? param.title || label : label}: ${shown}`}
         style={{ '--turn': `${-135 + value * 270}deg` } as React.CSSProperties}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId)
-          drag.current = { y: event.clientY, value }
+          drag.current = { y: event.clientY, value: knobPosition(index) }
         }}
         onPointerMove={(event) => {
           if (drag.current) setKnob(index, drag.current.value + (drag.current.y - event.clientY) / 160)
@@ -265,20 +270,20 @@ function Knob({ index }: { index: number }) {
         onPointerUp={() => (drag.current = null)}
         onPointerCancel={() => (drag.current = null)}
         onDoubleClick={() => resetKnob(index)}
-        onWheel={(event) => setKnob(index, value - Math.sign(event.deltaY) * 0.04)}
+        onWheel={(event) => setKnob(index, knobPosition(index) - Math.sign(event.deltaY) * 0.04)}
         onKeyDown={(event) => {
           if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
             event.preventDefault()
-            setKnob(index, value + 0.05)
+            setKnob(index, knobPosition(index) + 0.05)
           } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
             event.preventDefault()
-            setKnob(index, value - 0.05)
+            setKnob(index, knobPosition(index) - 0.05)
           }
         }}
       >
         <i />
       </div>
-      <small>{label}</small>
+      <small className={param ? 'param' : undefined}>{label}</small>
     </div>
   )
 }

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { kitById, padColorsOf, padNames, recommendedKnobs, soundName } from '../audio/sounds'
 import { PAD_KIND_COLORS } from './display'
-import { drumNote, failureMessage, keepPluginStates, MAX_STATE_CHARS, pluginStateFor, validPluginStates, withPluginState, isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound, soundChoices } from './plugins'
+import {
+  drumNote, ECHO_WINDOW_MS, failureMessage, isEditableParam, keepPluginStates, knobParams, knobSummary, MAX_STATE_CHARS, paramLabel, pluginStateFor, quantizeParam, staleEcho, validPluginStates, withParamValue, withPluginState,
+  isLibrary, isPluginSound, openingTab, pickerTabs, pluginIdOf, pluginOf, pluginSound, soundChoices, type KnobParam, type PluginParam,
+} from './plugins'
 
 const PIANO = 'A77EA27C1F184322BBD2AD9373A2B7A0'
 
@@ -156,5 +159,89 @@ describe('plugin states per layer', () => {
     }
     expect(validPluginStates(raw)).toEqual({ keys1: { sound: piano, state: 'AAAA' } })
     for (const bad of [null, 'text', [], 42]) expect(validPluginStates(bad)).toEqual({})
+  })
+})
+
+describe('plugin parameters on the knobs', () => {
+  let nextId = 0
+  const param = (title: string, over: Partial<PluginParam> = {}): PluginParam => ({
+    id: nextId++, title, shortTitle: '', units: '', steps: 0, default: 0.5, value: 0.5, text: '50',
+    automate: true, hidden: false, readOnly: false, program: false, list: false, bypass: false, ...over,
+  })
+  const titles = (knobs: (PluginParam | KnobParam | null)[]) => knobs.map((knob) => knob?.title ?? null)
+
+  it('counts only parameters a user may edit', () => {
+    expect(isEditableParam(param('Cutoff'))).toBe(true)
+    for (const over of [{ automate: false }, { hidden: true }, { readOnly: true }, { program: true }, { bypass: true }]) {
+      expect(isEditableParam(param('Cutoff', over)), JSON.stringify(over)).toBe(false)
+    }
+    // A list (a waveform choice) is still a knob: it steps through its entries.
+    expect(isEditableParam(param('Wave', { list: true, steps: 3 }))).toBe(true)
+  })
+
+  it('puts the first four editable parameters, in plugin order, on Tone, Resonance, Attack and Release', () => {
+    const params = [
+      param('Program', { program: true }), param('Bypass', { bypass: true }), param('Meter', { readOnly: true }), param('Hidden', { hidden: true }),
+      param('Envelope Decay'), param('Envelope Release'), param('Hardness'), param('Velocity to Hardness'), param('Muffling Filter'),
+    ]
+    expect(titles(knobParams(params))).toEqual(['Envelope Decay', 'Envelope Release', 'Hardness', 'Velocity to Hardness', null, null, null, null])
+  })
+
+  it('puts a reverb and a delay parameter on the Reverb and Delay knobs, matched by title or short title', () => {
+    const params = [param('Cutoff'), param('Resonance'), param('FX Mix', { shortTitle: 'Room' }), param('Attack'), param('Echo Time'), param('Delay Feedback'), param('Hall Reverb')]
+    const knobs = knobParams(params)
+    expect(titles(knobs)).toEqual(['Cutoff', 'Resonance', 'Attack', 'Delay Feedback', 'FX Mix', 'Echo Time', null, null])
+    // A reverb parameter the user may not edit is not taken.
+    expect(titles(knobParams([param('Reverb', { readOnly: true }), param('Delay', { hidden: true })]))).toEqual([null, null, null, null, null, null, null, null])
+    expect(titles(knobParams([param('Verb Size'), param('ECHO')])).slice(4, 6)).toEqual(['Verb Size', 'ECHO'])
+  })
+
+  it('leaves the knobs a plugin has no parameter for, and the volume knobs, to the app', () => {
+    expect(titles(knobParams([param('Volume'), param('Tune')]))).toEqual(['Volume', 'Tune', null, null, null, null, null, null])
+    expect(knobParams([])).toEqual([null, null, null, null, null, null, null, null])
+  })
+
+  it('sums the knobs and the program up for the screen with only what it shows', () => {
+    const cutoff = param('Cutoff', { shortTitle: 'Cut', steps: 0, default: 0.25, value: 0.75, text: '1.2 kHz' })
+    expect(knobSummary('Bright Piano', [cutoff])).toEqual({
+      program: 'Bright Piano',
+      knobs: [{ id: cutoff.id, title: 'Cutoff', shortTitle: 'Cut', steps: 0, default: 0.25, value: 0.75, text: '1.2 kHz' }, null, null, null, null, null, null, null],
+    })
+  })
+
+  it('names a knob by the parameter title without its section, the short title only when there is no title', () => {
+    // Studio Instrument Collection: every macro has the short title "Keys - M".
+    expect(paramLabel({ title: 'Keys - Macro 1', shortTitle: 'Keys - M' })).toBe('Macro 1')
+    expect(paramLabel({ title: 'Envelope Decay', shortTitle: '' })).toBe('Envelope Decay')
+    expect(paramLabel({ title: 'Pre-Delay', shortTitle: 'PreDly' })).toBe('Pre-Delay')
+    expect(paramLabel({ title: '', shortTitle: 'Cut' })).toBe('Cut')
+  })
+
+  it('quantizes a value to the parameter steps, so a stepped parameter lands on its entries', () => {
+    expect(quantizeParam(0.3, 0)).toBe(0.3)
+    expect(quantizeParam(0.3, 2)).toBe(0.5)
+    expect(quantizeParam(0.2, 2)).toBe(0)
+    expect(quantizeParam(0.9, 1)).toBe(1)
+    expect(quantizeParam(1.4, 4)).toBe(1)
+    expect(quantizeParam(-0.2, 0)).toBe(0)
+  })
+
+  it('updates one parameter of a list, leaving the list as it was when the id is unknown', () => {
+    const list = [param('A'), param('B')]
+    const next = withParamValue(list, list[1].id, 0.9, '90')
+    expect(next[1]).toMatchObject({ title: 'B', value: 0.9, text: '90' })
+    expect(next[0]).toBe(list[0])
+    expect(list[1].value).toBe(0.5)
+    expect(withParamValue(list, 999, 0.1, '')).toBe(list)
+  })
+
+  it('tells an echo of an older value from the one just sent', () => {
+    const sent = { value: 0.5, at: 1000 }
+    expect(staleEcho(sent, 0.4, 1100)).toBe(true)
+    expect(staleEcho(sent, 0.5, 1100)).toBe(false)
+    expect(staleEcho(sent, 0.5000004, 1100)).toBe(false)
+    // Long after the last send, a different value is the plugin's own edit.
+    expect(staleEcho(sent, 0.4, 1000 + ECHO_WINDOW_MS + 1)).toBe(false)
+    expect(staleEcho(undefined, 0.4, 1100)).toBe(false)
   })
 })

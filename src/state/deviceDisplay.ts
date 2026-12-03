@@ -30,7 +30,7 @@ function rowsFor(state: State): DisplayRow[] {
     recording: state.recording,
     countingIn: state.countingIn,
     playing: state.playing,
-    headline: state.lcd.big,
+    headline: state.lcd.label ? `${state.lcd.label} ${state.lcd.big}` : state.lcd.big,
     sound: soundName(armedTrack(state).sound, state.plugins),
     bpm: state.bpm,
     keyName: NOTE_NAMES[state.key],

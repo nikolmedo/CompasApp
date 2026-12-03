@@ -289,6 +289,7 @@ function commandFor(inst, message) {
   if (!message || typeof message !== 'object') return null
   // The tempo is the helper's own, shared by its instances; plugins read it for tempo-synced effects and arps.
   if (message.t === 'tempo') return finite(message.bpm, 20, 400) ? `tempo ${message.bpm.toFixed(3)}` : null
+  if (message.t === 'params') return `params ${inst}`
   const frame = Math.round(message.frame)
   if (!finite(frame, 0, Number.MAX_SAFE_INTEGER)) return null
   switch (message.t) {
@@ -304,9 +305,67 @@ function commandFor(inst, message) {
         : null
     case 'alloff':
       return `alloff ${inst} ${frame}`
+    case 'param':
+      return isParamId(message.id) && finite(message.value, 0, 1) ? `param ${inst} ${frame} ${message.id} ${message.value.toFixed(6)}` : null
     default:
       return null
   }
 }
 
-module.exports = { MAX_RENDER_FRAMES, MAX_STATE_CHARS, isState, commandFor, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess, CrashGuard }
+/** A VST3 ParamID: an unsigned 32-bit integer. */
+const isParamId = (value) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff
+
+/** Most parameters handed to the page, as the helper's own cap: a large sampler has thousands. */
+const MAX_PARAMS = 512
+/** Longest plugin text handed to the page, in characters, as the helper's own cap. */
+const MAX_PARAM_TEXT = 64
+const MAX_STEPS = 1e6
+
+const text = (value) => (typeof value === 'string' ? Array.from(value).slice(0, MAX_PARAM_TEXT).join('') : '')
+const unit = (value) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0)
+
+function paramEntry(raw) {
+  if (!raw || typeof raw !== 'object' || !isParamId(raw.id)) return null
+  return {
+    id: raw.id,
+    title: text(raw.title),
+    shortTitle: text(raw.shortTitle),
+    units: text(raw.units),
+    steps: Number.isInteger(raw.steps) ? Math.min(MAX_STEPS, Math.max(0, raw.steps)) : 0,
+    default: unit(raw.default),
+    value: unit(raw.value),
+    text: text(raw.text),
+    automate: raw.automate === true,
+    hidden: raw.hidden === true,
+    readOnly: raw.readOnly === true,
+    program: raw.program === true,
+    list: raw.list === true,
+    bypass: raw.bypass === true,
+  }
+}
+
+/**
+ * A helper event about parameters (`params`, `param`, `paramsChanged`) as the page receives it, or null for any other
+ * event and a malformed one. The helper runs third-party code, so only known fields of known types reach the page:
+ * strings cut short, numbers clamped, flags as booleans, the list capped.
+ */
+function paramEvent(event) {
+  if (!event || typeof event !== 'object' || !Number.isInteger(event.inst)) return null
+  const { inst } = event
+  switch (event.event) {
+    case 'params': {
+      if (!Array.isArray(event.params)) return null
+      const params = event.params.slice(0, MAX_PARAMS).map(paramEntry).filter(Boolean)
+      const count = Number.isInteger(event.count) && event.count >= 0 ? event.count : params.length
+      return { type: 'params', inst, program: typeof event.program === 'string' ? text(event.program) : null, count, params }
+    }
+    case 'param':
+      return isParamId(event.id) ? { type: 'param', inst, id: event.id, value: unit(event.value), text: text(event.text) } : null
+    case 'paramsChanged':
+      return { type: 'paramsChanged', inst }
+    default:
+      return null
+  }
+}
+
+module.exports = { MAX_RENDER_FRAMES, MAX_STATE_CHARS, isState, commandFor, paramEvent, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess, CrashGuard }

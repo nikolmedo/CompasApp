@@ -2,8 +2,9 @@
 //   node native/test/params.cjs <compas-vst-host> <mda.vst3>
 // `params` lists the plugin's parameters with titles, defaults, values and the plugin's own display text, and names
 // the selected program. `param` reaches the controller (read back by `params`) and the processor (its state changes),
-// marks the state changed, puts a default back exactly, and ignores unknown ids and values outside 0..1. Choosing
-// another program names it and is reported as paramsChanged.
+// marks the state changed, is sent back as a `param` event with the value and the plugin's text for it, puts a default
+// back exactly, and ignores unknown ids and values outside 0..1. Choosing another program names it and is reported as
+// paramsChanged.
 const assert = require('node:assert/strict')
 const { HostProcess, scanModule } = require('../../electron/vst.cjs')
 
@@ -79,24 +80,33 @@ async function main() {
   const value = Math.abs(target.value - 0.25) > 0.2 ? 0.25 : 0.75
   const original = await stateOf()
 
+  const echoOf = (id) => next((event) => event.event === 'param' && event.inst === INST && event.id === id)
   host.send(`param ${INST} ${frame} ${target.id} ${value}`)
   await render()
   await next((event) => event.event === 'changed' && event.inst === INST)
+  const echo = await echoOf(target.id)
   const moved = (await params()).params.find((param) => param.id === target.id)
   assert.ok(close(moved.value, value), `the controller reads back ${value}, got ${moved.value}`)
   assert.notEqual(moved.text, target.text, `the display text follows the value (${target.text} -> ${moved.text})`)
+  // The app shows the plugin's text for a value it set from this echo: the commanded value and the new text.
+  assert.ok(close(echo.value, value), `the echo carries ${value}, got ${echo.value}`)
+  assert.equal(echo.text, moved.text, 'the echo carries the text for the new value')
   assert.notEqual(await stateOf(), original, 'the processor took the value: the state changed')
 
   // Reset to the plugin's default.
   host.send(`param ${INST} ${frame} ${target.id} ${target.default}`)
   await render()
   await next((event) => event.event === 'changed' && event.inst === INST)
+  const resetEcho = await echoOf(target.id)
   const reset = (await params()).params.find((param) => param.id === target.id)
   assert.ok(close(reset.value, target.default), `reset reads back the default ${target.default}, got ${reset.value}`)
+  assert.equal(resetEcho.text, reset.text, 'the reset is echoed with the default text')
 
   // Ignored: an unknown id, values outside 0..1, garbage. Nothing changes and no change is reported.
   await stateOf()
   const before = changes()
+  const echoes = () => events.filter((event) => event.event === 'param' && event.inst === INST).length
+  const echoesBefore = echoes()
   const unknown = Math.max(...first.params.map((param) => param.id)) + 1
   for (const line of [`${unknown} 0.5`, `${target.id} 1.5`, `${target.id} -0.1`, `${target.id} nan`, `${target.id} x`, `${target.id}`]) {
     host.send(`param ${INST} ${frame} ${line}`)
@@ -105,6 +115,7 @@ async function main() {
   const after = (await params()).params.find((param) => param.id === target.id)
   assert.ok(close(after.value, target.default), `ignored commands leave the value at ${target.default}, got ${after.value}`)
   assert.equal(changes(), before, 'ignored commands report no change')
+  assert.equal(echoes(), echoesBefore, 'ignored commands are not echoed')
 
   // Choosing another program names it.
   const steps = programParam.steps

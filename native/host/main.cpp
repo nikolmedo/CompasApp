@@ -36,7 +36,9 @@
 //                                                             Collection reports its values so about a second after
 //                                                             loading). Sent at most once per 30 ms for an instance,
 //                                                             always with the latest value, the text read from the
-//                                                             plugin when sent. Not sent for `param`.
+//                                                             plugin when sent. Also sent once for every `param` the
+//                                                             helper takes, with the value as commanded and the
+//                                                             plugin's text for it; not for an ignored `param`.
 //   {"event":"paramsChanged","inst":n}                        the plugin changed many values or the names (a preset):
 //                                                             ask `params` again.
 // `frame` is the sample position on the app's audio clock. Notes and controllers wait until the render that
@@ -808,7 +810,8 @@ void readParams (uint32 id)
 /**
  * Sets a parameter from the app: the processor gets it at `frame` like a controller, and the controller now, so the
  * plugin's window follows. A value the host sets never comes back through performEdit, so the state is marked changed
- * here for the app to read and keep it.
+ * here for the app to read and keep it, and the value is sent back as a `param` event with the plugin's text for it:
+ * the app has no other way to show what the plugin calls the new value.
  */
 void setParam (const std::shared_ptr<Instance>& inst, int64_t frame, ParamID param, ParamValue value)
 {
@@ -821,6 +824,9 @@ void setParam (const std::shared_ptr<Instance>& inst, int64_t frame, ParamID par
 			return;
 		inst->controller->setParamNormalized (param, value);
 		inst->handler.markChanged ();
+		// The value as commanded, not read back: the app tells this echo from older ones by it.
+		emit ("{\"event\":\"param\",\"inst\":" + std::to_string (inst->id) + ",\"id\":" + std::to_string (param) +
+		      ",\"value\":" + jsonUnit (value) + ",\"text\":" + jsonString (paramText (*inst->controller, param, value)) + "}");
 	});
 }
 

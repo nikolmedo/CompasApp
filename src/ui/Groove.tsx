@@ -20,16 +20,31 @@ const STEPS_PER_BEAT = 4
  * A synth track's instrument, or with `kits` the Groove kit, from the libraries the setting shows. A sound from a
  * hidden library stays listed while chosen.
  */
-function SoundSelect({ sound, onChange, kits = false, label }: { sound: string; onChange: (sound: string) => void; kits?: boolean; label?: string }) {
+function SoundSelect({ sound, onChange, kits = false, label, channelId }: {
+  sound: string
+  onChange: (sound: string) => void
+  kits?: boolean
+  label?: string
+  /** The engine channel playing the sound, whose plugin may name its selected program. */
+  channelId: string
+}) {
   const t = useT()
   const library = useStore((s) => s.library)
   const plugins = useStore((s) => s.plugins)
+  const program = useStore((s) => (isPluginSound(sound) ? s.pluginParams[channelId]?.program ?? null : null))
+  // The chosen plugin's entry carries its selected program, as the loop's layers show it.
+  const withProgram = (value: string, name: string) => (program && value === sound ? `${name} · ${program}` : name)
   const tabs = pickerTabs(library, plugins.length)
   const own = tabs.includes('own') || !isPluginSound(sound)
   const external = tabs.includes('external') ? plugins : []
   const missing = isPluginSound(sound) && !external.some((plugin) => pluginSound(plugin.id) === sound)
   return (
-    <select aria-label={label ?? t('chooseSound')} value={sound} onChange={(e) => onChange(e.target.value)}>
+    <select
+      aria-label={label ?? t('chooseSound')}
+      value={sound}
+      title={program ? withProgram(sound, soundName(sound, plugins, t('pluginUnknown'))) : undefined}
+      onChange={(e) => onChange(e.target.value)}
+    >
       {own && kits && (
         <optgroup label={t('kits')}>
           {KITS.map((kit) => <option key={kit.id} value={kit.id}>{kit.name}</option>)}
@@ -44,8 +59,8 @@ function SoundSelect({ sound, onChange, kits = false, label }: { sound: string; 
       ))}
       {(external.length > 0 || missing) && (
         <optgroup label={t('libraryExternal')}>
-          {external.map((plugin) => <option key={plugin.id} value={pluginSound(plugin.id)}>{plugin.name}</option>)}
-          {missing && <option value={sound}>{soundName(sound, plugins, t('pluginUnknown'))}</option>}
+          {external.map((plugin) => <option key={plugin.id} value={pluginSound(plugin.id)}>{withProgram(pluginSound(plugin.id), plugin.name)}</option>)}
+          {missing && <option value={sound}>{withProgram(sound, soundName(sound, plugins, t('pluginUnknown')))}</option>}
         </optgroup>
       )}
     </select>
@@ -111,7 +126,7 @@ function GrooveBar() {
       </div>
       <div className="seq-field">
         <span>{t('grooveKit')}</span>
-        <SoundSelect kits label={t('grooveKit')} sound={groove.kit} onChange={setGrooveKit} />
+        <SoundSelect kits label={t('grooveKit')} sound={groove.kit} channelId="groove:drums" onChange={setGrooveKit} />
         <PluginWarning sound={groove.kit} />
         <PluginEditorButton channelId="groove:drums" sound={groove.kit} />
       </div>
@@ -214,7 +229,7 @@ export function Groove() {
                       </select>
                     ) : (
                       <>
-                        <SoundSelect sound={track.sound} onChange={(sound) => selectGrooveSound(index, sound)} />
+                        <SoundSelect sound={track.sound} channelId={`groove:${track.id}`} onChange={(sound) => selectGrooveSound(index, sound)} />
                         <PluginWarning sound={track.sound} />
                         <PluginEditorButton channelId={`groove:${track.id}`} sound={track.sound} />
                       </>
