@@ -61,7 +61,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('triangle', 0.7), osc('sine', 0.25, 12), osc('sawtooth', 0.08, 0, 4)],
     filter: { cutoff: 900, envAmount: 3200, decay: 0.6, q: 0.6 },
     amp: { attack: 0.004, decay: 1.6, sustain: 0.12, release: 0.35 },
-    sampled: { gain: 1.0, release: 0.45 },
+    sampled: { gain: 1.4, release: 0.45 },
   },
   {
     id: 'epiano', name: 'Electric Piano', category: 'keys', octave: 0,
@@ -114,7 +114,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sawtooth', 0.4, 0, -8), osc('sawtooth', 0.4, 0, 8), osc('sawtooth', 0.2, 12, 3)],
     filter: { cutoff: 2200, envAmount: 600, decay: 0.8, q: 0.5 },
     amp: { attack: 0.18, decay: 0.4, sustain: 0.9, release: 0.6 },
-    sampled: { gain: 0.9, release: 0.5 },
+    sampled: { gain: 3.5, release: 0.5 },
     vibrato: 5,
   },
   {
@@ -147,7 +147,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     fm: { ratio: 4, index: 1.1, decay: 0.35 },
     filter: { cutoff: 5200, envAmount: 0, decay: 0.5, q: 0.3 },
     amp: { attack: 0.003, decay: 2.2, sustain: 0.04, release: 0.9 },
-    sampled: { gain: 1.0, release: 0.7 },
+    sampled: { gain: 0.8, release: 0.7 },
     vibrato: 6,
   },
   {
@@ -182,7 +182,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sine', 0.95), osc('triangle', 0.35), osc('sawtooth', 0.07)],
     filter: { cutoff: 360, envAmount: 1100, decay: 0.1, q: 0.7 },
     amp: { attack: 0.004, decay: 0.6, sustain: 0.14, release: 0.14 },
-    sampled: { gain: 1.2, release: 0.25 },
+    sampled: { gain: 2.0, release: 0.25 },
     pitchDrop: [0.6, 0.04],
   },
   {
@@ -211,7 +211,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sine', 0.8), osc('triangle', 0.18, 12)],
     filter: { cutoff: 2600, envAmount: 600, decay: 0.2, q: 0.5 },
     amp: { attack: 0.07, decay: 0.3, sustain: 0.85, release: 0.15 },
-    sampled: { gain: 0.9, release: 0.25 },
+    sampled: { gain: 1.4, release: 0.25 },
     vibrato: 7, breath: [2400, 1.2, 0.35],
   },
   {
@@ -226,7 +226,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sawtooth', 0.5), osc('square', 0.22, 0, 6)],
     filter: { cutoff: 1100, envAmount: 1600, decay: 0.25, q: 1.6 },
     amp: { attack: 0.035, decay: 0.3, sustain: 0.8, release: 0.12 },
-    sampled: { gain: 0.9, release: 0.2 },
+    sampled: { gain: 0.8, release: 0.2 },
     vibrato: 10, drive: 0.3, breath: [3000, 1.5, 0.2],
   },
   {
@@ -234,7 +234,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('square', 0.55), osc('sine', 0.2, 19)],
     filter: { cutoff: 1500, envAmount: 500, decay: 0.2, q: 0.8 },
     amp: { attack: 0.05, decay: 0.3, sustain: 0.85, release: 0.1 },
-    sampled: { gain: 0.9, release: 0.2 },
+    sampled: { gain: 1.0, release: 0.2 },
     vibrato: 3, breath: [2000, 1, 0.12],
   },
   {
@@ -242,7 +242,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sawtooth', 0.55), osc('sawtooth', 0.2, 12, 4)],
     filter: { cutoff: 900, envAmount: 3400, decay: 0.12, q: 1.2 },
     amp: { attack: 0.025, decay: 0.25, sustain: 0.78, release: 0.1 },
-    sampled: { gain: 0.85, release: 0.2 },
+    sampled: { gain: 1.05, release: 0.2 },
     vibrato: 6, drive: 0.2, pitchDrop: [-0.6, 0.05],
   },
   {
@@ -359,7 +359,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     oscs: [osc('sawtooth', 0.45), osc('square', 0.2, 12, 3)],
     filter: { cutoff: 2600, envAmount: 5200, decay: 0.12, q: 1.4 },
     amp: { attack: 0.001, decay: 0.9, sustain: 0.0, release: 0.2 },
-    sampled: { gain: 0.9, release: 0.3 },
+    sampled: { gain: 1.1, release: 0.3 },
   },
   {
     id: 'wahguitar', name: 'Wah Guitar', category: 'guitar', octave: -1,
@@ -435,7 +435,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     fm: { ratio: 4, index: 0.6, decay: 0.12 },
     filter: { cutoff: 3000, envAmount: 0, decay: 0.3, q: 0.3 },
     amp: { attack: 0.002, decay: 0.7, sustain: 0, release: 0.3 },
-    sampled: { gain: 1.0, release: 0.4 },
+    sampled: { gain: 1.6, release: 0.4 },
   },
   {
     id: 'glockenspiel', name: 'Glockenspiel', category: 'keys', octave: 1,
@@ -443,7 +443,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     fm: { ratio: 2.8, index: 1.5, decay: 0.4 },
     filter: { cutoff: 9000, envAmount: 0, decay: 0.5, q: 0.3 },
     amp: { attack: 0.001, decay: 1.8, sustain: 0, release: 0.8 },
-    sampled: { gain: 0.8, release: 0.6 },
+    sampled: { gain: 2.0, release: 0.6 },
   },
   {
     id: 'kalimba', name: 'Kalimba', category: 'keys', octave: 0,
@@ -451,21 +451,21 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     fm: { ratio: 5.4, index: 0.8, decay: 0.08 },
     filter: { cutoff: 3500, envAmount: 0, decay: 0.3, q: 0.3 },
     amp: { attack: 0.002, decay: 1.1, sustain: 0, release: 0.4 },
-    sampled: { gain: 1.0, release: 0.4 },
+    sampled: { gain: 2.2, release: 0.4 },
   },
   {
     id: 'harp', name: 'Concert Harp', category: 'pad', octave: 0,
     oscs: [osc('triangle', 0.7), osc('sine', 0.2, 12)],
     filter: { cutoff: 1800, envAmount: 2400, decay: 0.3, q: 0.6 },
     amp: { attack: 0.002, decay: 1.8, sustain: 0, release: 0.8 },
-    sampled: { gain: 1.0, release: 0.9 },
+    sampled: { gain: 2.4, release: 0.9 },
   },
   {
     id: 'pizzicato', name: 'Pizzicato Strings', category: 'pad', octave: 0,
     oscs: [osc('sawtooth', 0.4), osc('triangle', 0.4)],
     filter: { cutoff: 700, envAmount: 2600, decay: 0.12, q: 0.8 },
     amp: { attack: 0.002, decay: 0.35, sustain: 0, release: 0.15 },
-    sampled: { gain: 1.0, release: 0.2 },
+    sampled: { gain: 1.6, release: 0.2 },
   },
   {
     id: 'frenchhorn', name: 'French Horn', category: 'winds', octave: -1,
@@ -473,7 +473,7 @@ export const INSTRUMENTS: InstrumentSpec[] = [
     filter: { cutoff: 700, envAmount: 900, decay: 0.3, q: 0.7 },
     amp: { attack: 0.06, decay: 0.3, sustain: 0.85, release: 0.25 },
     vibrato: 3,
-    sampled: { gain: 0.9, release: 0.3 },
+    sampled: { gain: 0.7, release: 0.3 },
   },
 ]
 
