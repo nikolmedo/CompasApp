@@ -198,7 +198,14 @@ function registerPlugins(fromApp) {
   ipcMain.handle('plugins:editor', (event, inst) => {
     if (fromApp(event) && ownInstance(event, inst)) host?.send(`editor ${inst}`)
   })
-  app.on('will-quit', () => host?.quit())
+  // Hold the quit until the helper is gone, so no plugin process is left behind.
+  let released = false
+  app.on('will-quit', (event) => {
+    if (released || !host?.alive) return
+    event.preventDefault()
+    released = true
+    void host.quit().then(() => app.quit())
+  })
 }
 
 module.exports = { registerPlugins }

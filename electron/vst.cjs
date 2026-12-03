@@ -200,9 +200,24 @@ class HostProcess {
     if (this.alive && !/[\r\n]/.test(line)) this.child.stdin.write(line + '\n')
   }
 
-  quit() {
+  /**
+   * Asks the helper to unload its plugins and exit, and kills it when it is still running after `graceMs`: a plugin
+   * that hangs on unload must not outlive the app (an update replaces the helper's file on quit).
+   */
+  quit(graceMs = 2000) {
+    if (!this.alive) return Promise.resolve()
     this.send('quit')
     this.child.stdin.end()
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.kill()
+        resolve()
+      }, graceMs)
+      this.child.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
   }
 
   kill() {
