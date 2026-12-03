@@ -281,6 +281,8 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .knobs-target b { color: var(--text, inherit); font-weight: 600; }
 .knob-cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .knob-cell small { font-size: 9.5px; font-stretch: 72%; text-transform: uppercase; letter-spacing: .05em; color: var(--mute); white-space: nowrap; }
+/* A plugin names its own parameters, often longer than a knob is wide; the full name is in the knob's tooltip. */
+.knob-cell small.param { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .knob { width: 42px; height: 42px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #4a4d58, #1a1b20 70%); box-shadow: 0 3px 6px #0009, inset 0 1px 0 #ffffff26; cursor: ns-resize; touch-action: none; rotate: var(--turn); }
 .knob i { display: block; width: 3px; height: 13px; margin: 3px auto 0; border-radius: 2px; background: var(--ink); }
 .shift-hint { margin-top: 10px; color: var(--orange); font-size: 12.5px; }

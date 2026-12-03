@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import vst from './vst.cjs'
 
-const { commandFor, isState, MAX_STATE_CHARS, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, MAX_RENDER_FRAMES } = vst
+const { commandFor, paramEvent, isState, MAX_STATE_CHARS, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, MAX_RENDER_FRAMES } = vst
 
 /** A fake file system: paths ending in / are folders, others are files with a size and modification time. */
 function fakeFs(tree: Record<string, { size: number; mtimeMs: number } | 'dir'>) {
@@ -197,6 +197,83 @@ describe('commandFor', () => {
     expect(commandFor(3, 'quit')).toBeNull()
     expect(commandFor(3, { t: 'tempo', bpm: 1000 })).toBeNull()
     expect(commandFor(3, { t: 'render', frame: 0, frames: MAX_RENDER_FRAMES + 1 })).toBeNull()
+  })
+
+  it('sets a plugin parameter by integer id to a value in 0..1, and asks for the list without a frame', () => {
+    expect(commandFor(3, { t: 'param', frame: 2048.4, id: 4294967295, value: 0.25 })).toBe('param 3 2048 4294967295 0.250000')
+    expect(commandFor(3, { t: 'param', frame: 0, id: 0, value: 1 })).toBe('param 3 0 0 1.000000')
+    expect(commandFor(3, { t: 'params' })).toBe('params 3')
+    expect(commandFor(3, { t: 'params', frame: 'x' })).toBe('params 3')
+  })
+
+  it('refuses a parameter that is not an integer id in range or a value outside 0..1', () => {
+    for (const bad of [
+      { t: 'param', frame: 0, id: -1, value: 0.5 },
+      { t: 'param', frame: 0, id: 4294967296, value: 0.5 },
+      { t: 'param', frame: 0, id: 1.5, value: 0.5 },
+      { t: 'param', frame: 0, id: '7', value: 0.5 },
+      { t: 'param', frame: 0, id: '7\nquit', value: 0.5 },
+      { t: 'param', frame: 0, id: Number.NaN, value: 0.5 },
+      { t: 'param', frame: 0, value: 0.5 },
+      { t: 'param', frame: 0, id: 7, value: 1.5 },
+      { t: 'param', frame: 0, id: 7, value: -0.1 },
+      { t: 'param', frame: 0, id: 7, value: Number.NaN },
+      { t: 'param', frame: 0, id: 7, value: Infinity },
+      { t: 'param', frame: 0, id: 7, value: '0.5' },
+      { t: 'param', frame: 0, id: 7 },
+      { t: 'param', frame: -1, id: 7, value: 0.5 },
+      { t: 'param', id: 7, value: 0.5 },
+    ]) {
+      expect(commandFor(3, bad), JSON.stringify(bad)).toBeNull()
+    }
+  })
+})
+
+describe('paramEvent', () => {
+  const entry = (over: object = {}) => ({
+    id: 12, title: 'Cutoff', shortTitle: 'Cut', units: 'Hz', steps: 0, default: 0.5, value: 0.25, text: '440',
+    automate: true, hidden: false, readOnly: false, program: false, list: false, bypass: false, ...over,
+  })
+
+  it('passes a parameter list on with only the fields the page reads', () => {
+    expect(paramEvent({ event: 'params', inst: 4, program: 'Init', count: 1, params: [{ ...entry(), extra: 'x' }] })).toEqual({
+      type: 'params', inst: 4, program: 'Init', count: 1, params: [entry()],
+    })
+    expect(paramEvent({ event: 'params', inst: 4, program: null, count: 0, params: [] })).toEqual({ type: 'params', inst: 4, program: null, count: 0, params: [] })
+    expect(paramEvent({ event: 'param', inst: 4, id: 12, value: 0.5, text: '1 kHz' })).toEqual({ type: 'param', inst: 4, id: 12, value: 0.5, text: '1 kHz' })
+    expect(paramEvent({ event: 'paramsChanged', inst: 4 })).toEqual({ type: 'paramsChanged', inst: 4 })
+  })
+
+  it('cuts strings, clamps numbers and keeps booleans as booleans', () => {
+    const long = 'é'.repeat(100)
+    const [param] = paramEvent({
+      event: 'params', inst: 4, program: long, count: 1,
+      params: [entry({ title: long, shortTitle: 7, units: null, text: long, steps: 2e6, default: 2, value: -1, automate: 'yes', hidden: 1, readOnly: true })],
+    }).params
+    expect(param.title).toBe('é'.repeat(64))
+    expect(param).toMatchObject({ shortTitle: '', units: '', steps: 1e6, default: 1, value: 0, automate: false, hidden: false, readOnly: true })
+    expect(paramEvent({ event: 'params', inst: 4, program: long, count: 1, params: [] }).program).toBe('é'.repeat(64))
+    expect(paramEvent({ event: 'params', inst: 4, program: 5, count: 1, params: [] }).program).toBeNull()
+    expect(paramEvent({ event: 'param', inst: 4, id: 12, value: Number.NaN, text: 3 })).toEqual({ type: 'param', inst: 4, id: 12, value: 0, text: '' })
+    expect(paramEvent({ event: 'params', inst: 4, program: null, count: 1, params: [entry({ steps: 2.5, default: Infinity })] }).params[0]).toMatchObject({ steps: 0, default: 0 })
+  })
+
+  it('keeps at most 512 parameters and drops entries without a valid id', () => {
+    const params = Array.from({ length: 600 }, (_, id) => entry({ id }))
+    const event = paramEvent({ event: 'params', inst: 4, program: null, count: 2000, params })
+    expect(event.params).toHaveLength(512)
+    expect(event.count).toBe(2000)
+    const ids = paramEvent({ event: 'params', inst: 4, program: null, count: 4, params: [entry({ id: -1 }), entry({ id: 1.5 }), entry({ id: '3' }), entry({ id: 3 }), null] }).params
+    expect(ids.map((param: { id: number }) => param.id)).toEqual([3])
+  })
+
+  it('refuses events it does not know and malformed ones', () => {
+    expect(paramEvent({ event: 'state', inst: 4, state: 'AAAA' })).toBeNull()
+    expect(paramEvent({ event: 'param', inst: 4, id: 4294967296, value: 0.5, text: '' })).toBeNull()
+    expect(paramEvent({ event: 'param', inst: 4, value: 0.5, text: '' })).toBeNull()
+    expect(paramEvent({ event: 'params', inst: 4, program: null, count: 1, params: 'x' })).toBeNull()
+    expect(paramEvent({ event: 'params', inst: 4.5, program: null, count: 0, params: [] })).toBeNull()
+    expect(paramEvent(null)).toBeNull()
   })
 })
 

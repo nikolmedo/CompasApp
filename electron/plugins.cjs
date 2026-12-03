@@ -4,7 +4,7 @@ const { app, dialog, ipcMain, MessageChannelMain, BrowserWindow } = require('ele
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { commandFor, CrashGuard, defaultFolders, finite, isState, MAX_RENDER_FRAMES, scanFolders, scanModule, HostProcess } = require('./vst.cjs')
+const { commandFor, CrashGuard, defaultFolders, finite, isState, MAX_RENDER_FRAMES, paramEvent, scanFolders, scanModule, HostProcess } = require('./vst.cjs')
 
 const CLASS_ID = /^[0-9A-F]{32}$/
 const LOAD_TIMEOUT_MS = 30_000
@@ -163,7 +163,12 @@ function getHost() {
       } else if (event.event === 'state') {
         settleState(entry, isState(event.state) ? event.state : null)
       } else if (event.event === 'changed' || event.event === 'editorClosed') {
+        // A knob edit (`param`) is reported as `changed` too, so it reaches the layer's saved state this way.
         pushStateSoon(event.inst)
+      } else if (event.event === 'params' || event.event === 'param' || event.event === 'paramsChanged') {
+        // Parameter names and values go only to the page that owns the instance, checked like everything from the helper.
+        const payload = paramEvent(event)
+        if (payload && !entry.sender.isDestroyed()) entry.sender.send('plugins:event', payload)
       }
     },
     onAudio: ({ inst, frame, left, right }) => {

@@ -172,7 +172,10 @@ function SoundPicker({ track }: { track: Track }) {
   const tabs = pickerTabs(library, plugins.length)
   const [tab, setTab] = useState<SoundTab>(() => openingTab(tabs, track.sound))
   const shown = tabs.includes(tab) ? tab : tabs[0]
-  const current = drums && !isPluginSound(track.sound) ? kitById(track.sound).name : soundName(track.sound, plugins, t('pluginUnknown'))
+  // A plugin that names its selected program (preset) shows it beside its own name.
+  const program = useStore((s) => (isPluginSound(track.sound) ? s.pluginParams[track.id]?.program ?? null : null))
+  const named = drums && !isPluginSound(track.sound) ? kitById(track.sound).name : soundName(track.sound, plugins, t('pluginUnknown'))
+  const current = program ? `${named} · ${program}` : named
   // Choosing is silent: the next note played is the preview.
   const choose = (sound: string) => selectSound(track.id, sound)
   const groups =

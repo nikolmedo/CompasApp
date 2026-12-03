@@ -1,4 +1,4 @@
-import { pluginIdOf } from '../core/plugins'
+import { pluginIdOf, staleEcho, withParamValue, type PluginParam } from '../core/plugins'
 
 /** How far ahead of the playhead plugin audio is asked for, in frames: the latency of live notes on a plugin. */
 const LEAD_FRAMES = 2048
@@ -22,8 +22,17 @@ export interface PluginBridge {
   onEvent(listener: (event: PluginEvent) => void): () => void
 }
 
-/** `stopped`: the host exited and took every instance with it. `state`: an instance's plugin changed its sound. */
-export type PluginEvent = { type: 'stopped' } | { type: 'state'; inst: number; state: string }
+/**
+ * `stopped`: the host exited and took every instance with it. `state`: an instance's plugin changed its sound.
+ * `params`: an instance's parameters and selected program, as asked. `param`: one value changed, by the plugin itself
+ * or as the echo of one the app set. `paramsChanged`: many changed (a preset), ask for the list again.
+ */
+export type PluginEvent =
+  | { type: 'stopped' }
+  | { type: 'state'; inst: number; state: string }
+  | { type: 'params'; inst: number; program: string | null; count: number; params: PluginParam[] }
+  | { type: 'param'; inst: number; id: number; value: number; text: string }
+  | { type: 'paramsChanged'; inst: number }
 
 export interface PluginSnapshot {
   available: boolean
@@ -72,6 +81,11 @@ class PluginChannel {
   inst: number | null = null
   editor = false
   closed = false
+  /** The plugin's parameters as last listed and updated since; null until the first list arrives. */
+  params: PluginParam[] | null = null
+  program: string | null = null
+  /** Parameter id -> the last value the app set and when, to drop echoes of older ones. */
+  readonly sent = new Map<number, { value: number; at: number }>()
 
   constructor(readonly ctx: AudioContext, readonly sound: string, output: AudioNode) {
     this.node = new AudioWorkletNode(ctx, 'compas-plugin-stream', {
@@ -98,6 +112,17 @@ class PluginChannel {
     onReady()
     const port = await portFor(reply.inst)
     this.node.port.postMessage({ t: 'link' }, [port])
+    // After the load and any restored state: the values the plugin plays with now.
+    this.askParams()
+  }
+
+  askParams() {
+    this.node.port.postMessage({ t: 'params' })
+  }
+
+  /** Sets a parameter now: the knobs are live, like a key played. */
+  param(id: number, value: number) {
+    this.node.port.postMessage({ t: 'param', frame: this.frame(this.ctx.currentTime), id, value })
   }
 
   private frame(time: number) {
@@ -152,6 +177,8 @@ export class PluginRack {
     private stateFor: (channelId: string, sound: string) => string | undefined = () => undefined,
     /** Told a channel's plugin state whenever the plugin changes it, or the app asks (`captureStates`). */
     private onState: (channelId: string, sound: string, state: string) => void = () => {},
+    /** Told a channel whose parameter list or program changed, or that no longer has a plugin (`paramsOf`). */
+    private onParams: (channelId: string) => void = () => {},
   ) {
     bridge.onEvent((event) => {
       // The host stopped (a plugin crashed it): every instance is gone, so each channel opens again when used,
@@ -159,8 +186,54 @@ export class PluginRack {
       if (event.type === 'stopped') this.reset()
       else if (event.type === 'state') {
         for (const [channelId, channel] of this.channels) if (channel.inst === event.inst && !channel.closed) this.onState(channelId, channel.sound, event.state)
-      }
+      } else this.paramEvent(event)
     })
+  }
+
+  private paramEvent(event: Extract<PluginEvent, { type: 'params' | 'param' | 'paramsChanged' }>) {
+    const found = [...this.channels].find(([, channel]) => channel.inst === event.inst && !channel.closed)
+    if (!found) return
+    const [channelId, channel] = found
+    if (event.type === 'paramsChanged') {
+      channel.askParams()
+      return
+    }
+    if (event.type === 'params') {
+      channel.params = event.params
+      channel.program = event.program
+    } else {
+      if (!channel.params) return
+      // While a knob turns faster than the echoes come back, keep the newest value set but show the latest text.
+      const current = channel.params.find((param) => param.id === event.id)
+      const stale = current !== undefined && staleEcho(channel.sent.get(event.id), event.value, performance.now())
+      channel.params = withParamValue(channel.params, event.id, stale ? current.value : event.value, event.text)
+      // Another program chosen in the plugin's window: its name and values come with a new list.
+      if (channel.params.find((param) => param.id === event.id)?.program) channel.askParams()
+    }
+    this.onParams(channelId)
+  }
+
+  /** A channel's plugin parameters and selected program, null while it has no plugin open or no list yet. */
+  paramsOf(channelId: string): { program: string | null; params: PluginParam[] } | null {
+    const channel = this.channels.get(channelId)
+    return channel?.params && !channel.closed ? { program: channel.program, params: channel.params } : null
+  }
+
+  /** Sets a parameter of a channel's plugin, from a knob. The plugin's text for it comes back as a `param` event. */
+  param(channelId: string, id: number, value: number) {
+    const channel = this.channels.get(channelId)
+    if (!channel?.params || channel.inst === null || channel.closed) return
+    channel.sent.set(id, { value, at: performance.now() })
+    channel.params = withParamValue(channel.params, id, value, channel.params.find((param) => param.id === id)?.text ?? '')
+    channel.param(id, value)
+    this.onParams(channelId)
+  }
+
+  /** Closes a channel's instance; its parameters go with it. */
+  private drop(channelId: string) {
+    this.channels.get(channelId)?.close(this.bridge)
+    this.channels.delete(channelId)
+    this.onParams(channelId)
   }
 
   private ensure(channelId: string, sound: string): Promise<PluginChannel | null> {
@@ -177,8 +250,7 @@ export class PluginRack {
 
   private async create(channelId: string, sound: string): Promise<PluginChannel | null> {
     const id = pluginIdOf(sound)
-    this.channels.get(channelId)?.close(this.bridge)
-    this.channels.delete(channelId)
+    if (this.channels.has(channelId)) this.drop(channelId)
     if (!id || performance.now() - (this.failedAt.get(sound) ?? -Infinity) < RETRY_AFTER_MS) return null
     try {
       await loadWorklet(this.ctx)
@@ -200,10 +272,7 @@ export class PluginRack {
         this.reportEditors()
       },
       (error) => {
-        if (this.channels.get(channelId) === channel) {
-          channel.close(this.bridge)
-          this.channels.delete(channelId)
-        }
+        if (this.channels.get(channelId) === channel) this.drop(channelId)
         this.failedAt.set(sound, performance.now())
         this.onOpened(sound, error)
         this.reportEditors()
@@ -214,12 +283,7 @@ export class PluginRack {
 
   /** Opens and closes instances so that exactly the channels in `sounds` (channel id -> plugin sound) have one. */
   sync(sounds: ReadonlyMap<string, string>) {
-    for (const [channelId, channel] of this.channels) {
-      if (sounds.get(channelId) !== channel.sound) {
-        channel.close(this.bridge)
-        this.channels.delete(channelId)
-      }
-    }
+    for (const [channelId, channel] of this.channels) if (sounds.get(channelId) !== channel.sound) this.drop(channelId)
     for (const [channelId, waiting] of this.pending) if (sounds.get(channelId) !== waiting.sound) this.pending.delete(channelId)
     this.reportEditors()
     for (const [channelId, sound] of sounds) void this.ensure(channelId, sound)
@@ -247,8 +311,7 @@ export class PluginRack {
 
   /** Closes every instance and opens the channels in `sounds` again, each from its current state (a song was opened). */
   reopen(sounds: ReadonlyMap<string, string>) {
-    for (const channel of this.channels.values()) channel.close(this.bridge)
-    this.channels.clear()
+    for (const channelId of [...this.channels.keys()]) this.drop(channelId)
     this.pending.clear()
     this.sync(sounds)
   }
@@ -302,11 +365,10 @@ export class PluginRack {
   }
 
   private reset() {
-    for (const channel of this.channels.values()) {
+    for (const [channelId, channel] of [...this.channels]) {
       channel.inst = null
-      channel.close(this.bridge)
+      this.drop(channelId)
     }
-    this.channels.clear()
     this.pending.clear()
     this.reportEditors()
   }

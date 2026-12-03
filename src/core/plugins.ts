@@ -125,3 +125,104 @@ export function validPluginStates(raw: unknown): PluginStates {
   }
   return states
 }
+
+/** One parameter of a plugin instance, as the helper's `params` lists it (checked by electron/vst.cjs `paramEvent`). */
+export interface PluginParam {
+  id: number
+  title: string
+  shortTitle: string
+  units: string
+  /** 0 for a continuous parameter, else the number of steps between its first and last value. */
+  steps: number
+  default: number
+  value: number
+  /** The plugin's own display text for the current value. */
+  text: string
+  automate: boolean
+  hidden: boolean
+  readOnly: boolean
+  program: boolean
+  list: boolean
+  bypass: boolean
+}
+
+/** What the knobs and the screen show of a parameter on a knob. */
+export type KnobParam = Pick<PluginParam, 'id' | 'title' | 'shortTitle' | 'steps' | 'default' | 'value' | 'text'>
+
+/** A channel's plugin as the knobs and the layer name see it: its selected program and the parameter on each knob. */
+export interface PluginKnobs {
+  program: string | null
+  knobs: (KnobParam | null)[]
+}
+
+/** Parameters the knobs may take: ones the plugin lets a host automate, that it shows, and that are not its program or bypass. */
+export const isEditableParam = (param: PluginParam) => param.automate && !param.hidden && !param.readOnly && !param.program && !param.bypass
+
+// Knob positions, as KNOBS in state/store.ts orders them.
+const KNOB_COUNT = 8
+const PLUGIN_KNOBS = 4
+const REVERB_KNOB = 4
+const DELAY_KNOB = 5
+const REVERB_TITLE = /reverb|verb|room/i
+const DELAY_TITLE = /delay|echo/i
+
+/**
+ * The parameter each knob drives on a plugin, by knob index, or null where the knob keeps its app meaning. Tone,
+ * Resonance, Attack and Release act only on the app's own voices, so on a plugin they take its first four editable
+ * parameters in the plugin's order. Reverb and Delay take the plugin's own reverb or delay when it has one, so the
+ * effect is not doubled by the app's send. The volume knobs always stay the app's.
+ */
+export function knobParams(params: readonly PluginParam[]): (PluginParam | null)[] {
+  const editable = params.filter(isEditableParam)
+  const titled = (pattern: RegExp) => editable.find((param) => pattern.test(param.title) || pattern.test(param.shortTitle)) ?? null
+  const reverb = titled(REVERB_TITLE)
+  const delay = titled(DELAY_TITLE)
+  // A parameter on the Reverb or Delay knob is not also one of the first four, so no two knobs fight over it.
+  const rest = editable.filter((param) => param !== reverb && param !== delay)
+  const knobs: (PluginParam | null)[] = Array.from({ length: KNOB_COUNT }, (_, index) => (index < PLUGIN_KNOBS ? rest[index] ?? null : null))
+  knobs[REVERB_KNOB] = reverb
+  knobs[DELAY_KNOB] = delay
+  return knobs
+}
+
+export function knobSummary(program: string | null, params: readonly PluginParam[]): PluginKnobs {
+  return {
+    program,
+    knobs: knobParams(params).map((param) =>
+      param && { id: param.id, title: param.title, shortTitle: param.shortTitle, steps: param.steps, default: param.default, value: param.value, text: param.text },
+    ),
+  }
+}
+
+/**
+ * A knob's name for a parameter. Plugins put a section before every control's title ("Keys - Macro 1") and often cut
+ * the short title to the same few letters for all of them ("Keys - M"), so the title without its section is clearer.
+ */
+export function paramLabel(param: Pick<PluginParam, 'title' | 'shortTitle'>): string {
+  const title = param.title.trim()
+  return title.replace(/^[^-–]{1,24}\s[-–]\s+/, '') || title || param.shortTitle.trim()
+}
+
+/** A value on one of a stepped parameter's entries, so a turn neither sticks between two nor skips one. */
+export function quantizeParam(value: number, steps: number): number {
+  const clamped = Math.min(1, Math.max(0, value))
+  return steps > 0 ? Math.round(clamped * steps) / steps : clamped
+}
+
+/** The list with one parameter's value and text replaced; the same list when the plugin has no such parameter. */
+export function withParamValue(params: readonly PluginParam[], id: number, value: number, text: string): PluginParam[] {
+  const index = params.findIndex((param) => param.id === id)
+  if (index < 0) return params as PluginParam[]
+  return params.map((param, i) => (i === index ? { ...param, value, text } : param))
+}
+
+/** How long after the app sets a parameter an echo with another value counts as one of an older setting. */
+export const ECHO_WINDOW_MS = 1000
+
+/**
+ * The helper echoes every value the app sets. While a knob turns, echoes of older values arrive after newer ones were
+ * sent; applying them would pull the knob back. One that differs from the last value sent shortly before is dropped.
+ */
+export function staleEcho(sent: { value: number; at: number } | undefined, value: number, now: number): boolean {
+  return !!sent && now - sent.at <= ECHO_WINDOW_MS && Math.abs(value - sent.value) > 1e-6
+}

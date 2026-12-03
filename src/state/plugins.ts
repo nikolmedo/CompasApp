@@ -1,6 +1,6 @@
 import type { Engine } from '../audio/engine'
 import { PluginRack, type PluginBridge, type PluginSnapshot } from '../audio/pluginRack'
-import { failureMessage, isPluginSound, keepPluginStates, pluginStateFor, withPluginState } from '../core/plugins'
+import { failureMessage, isPluginSound, keepPluginStates, knobSummary, pluginStateFor, withPluginState, type PluginKnobs } from '../core/plugins'
 import { get, set, useStore, type State } from './store'
 
 const bridge = (): PluginBridge | undefined => (typeof window !== 'undefined' ? window.compas?.plugins : undefined)
@@ -40,6 +40,54 @@ export function pluginChannels(state: Pick<State, 'tracks' | 'groove'>): Map<str
 
 let rack: PluginRack | null = null
 
+/**
+ * How often the store hears of plugin parameter changes at most. A plugin can send dozens at once (Studio Instrument
+ * Collection reports about 60 values a second after it loads), and each store write re-renders the knobs.
+ */
+const PARAMS_FLUSH_MS = 50
+const paramsDirty = new Set<string>()
+let paramsTimer: ReturnType<typeof setTimeout> | undefined
+
+const sameKnobs = (a: PluginKnobs | undefined, b: PluginKnobs) => JSON.stringify(a) === JSON.stringify(b)
+
+function paramsChanged(channelId: string) {
+  paramsDirty.add(channelId)
+  paramsTimer ??= setTimeout(flushParams, PARAMS_FLUSH_MS)
+}
+
+/** Writes the knob summary of every channel that changed, and only when what the screen shows changed. */
+function flushParams() {
+  paramsTimer = undefined
+  const current = get().pluginParams
+  let next = current
+  for (const channelId of paramsDirty) {
+    const list = rack?.paramsOf(channelId)
+    if (!list) {
+      if (channelId in next) {
+        const { [channelId]: _, ...others } = next
+        next = others
+      }
+      continue
+    }
+    const summary = knobSummary(list.program, list.params)
+    if (!sameKnobs(next[channelId], summary)) next = { ...next, [channelId]: summary }
+  }
+  paramsDirty.clear()
+  if (next !== current) set({ pluginParams: next })
+}
+
+/**
+ * Sets a parameter of a channel's plugin from a knob. The store takes the value at once, so the next turn of a fast
+ * knob starts from it; the plugin's text for it follows with the helper's echo.
+ */
+export function setPluginParam(channelId: string, id: number, value: number) {
+  rack?.param(channelId, id, value)
+  const summary = get().pluginParams[channelId]
+  if (!summary) return
+  const knobs = summary.knobs.map((knob) => (knob && knob.id === id ? { ...knob, value } : knob))
+  set({ pluginParams: { ...get().pluginParams, [channelId]: { ...summary, knobs } } })
+}
+
 /** Gives the live engine its plugin rack, in the desktop app only, and keeps it in step with the tracks. */
 export function attachPlugins(engine: Engine, ctx: AudioContext) {
   const plugins = bridge()
@@ -59,6 +107,7 @@ export function attachPlugins(engine: Engine, ctx: AudioContext) {
       if (pluginChannels(get()).get(channelId) !== sound || pluginStateFor(get().pluginStates, channelId, sound) === state) return
       set({ pluginStates: withPluginState(get().pluginStates, channelId, sound, state) })
     },
+    paramsChanged,
   )
   engine.plugins = rack
   rack.sync(pluginChannels(get()))
