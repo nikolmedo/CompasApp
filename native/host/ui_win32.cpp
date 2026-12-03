@@ -88,7 +88,16 @@ public:
 			return;
 		if (IsIconic (hwnd))
 			ShowWindow (hwnd, SW_RESTORE);
-		SetForegroundWindow (hwnd);
+		// The helper is a background process, so Windows refuses SetForegroundWindow while the app's window has the
+		// focus: the first editor of a session opened behind the app and a second click did nothing. Raising it
+		// through the topmost band brings it above the app without taking the foreground.
+		SetWindowPos (hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+		SetWindowPos (hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+		if (!SetForegroundWindow (hwnd))
+		{
+			FLASHWINFO flash { sizeof (FLASHWINFO), hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0 };
+			FlashWindowEx (&flash);
+		}
 	}
 
 	/** Detaches the plugin's view and destroys the window; `notify` tells the host the user closed it. */
