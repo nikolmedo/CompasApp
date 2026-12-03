@@ -1,6 +1,6 @@
 import { Engine, encodeWav } from '../audio/engine'
 import { banksFor, loadBanks } from '../audio/samples'
-import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs } from '../audio/sounds'
+import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { suggest, type PlayedNote } from '../core/coach'
@@ -17,6 +17,7 @@ import { DISPLAY } from '../core/display'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { padPlayOf, stepBarOf } from './padLook'
+import { attachPlugins } from './plugins'
 import {
   armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, set, updateTrack, useStore, withSound,
   type PortInfo, type State, type View,
@@ -49,6 +50,7 @@ export function audio(): Engine {
   if (!engine) {
     ctx = new AudioContext({ latencyHint: 'interactive' })
     engine = new Engine(ctx)
+    attachPlugins(engine, ctx)
     applyMix(engine, get())
     void loadBanks(banksInUse(get()))
     setInterval(tick, 25)
@@ -1441,7 +1443,7 @@ function armNextLayer() {
   const state = get()
   const layers = state.tracks.filter((track) => track.kind === 'keys')
   const next = layers[(layers.findIndex((track) => track.id === state.armed) + 1) % layers.length]
-  set({ armed: next.id, lcd: { big: instrumentById(next.sound).name, sub: '' } })
+  set({ armed: next.id, lcd: { big: soundName(next.sound, state.plugins), sub: '' } })
 }
 
 /** SHIFT turns four transport buttons into the function printed under them. */

@@ -1,6 +1,8 @@
+import { isPluginSound } from '../core/plugins'
 import { pickZone } from '../core/samples'
 import { midiToFreq } from '../core/theory'
 import { bankReady, loadBank, sampleBank, sampleBuffer } from './samples'
+import type { PluginRack } from './pluginRack'
 import { instrumentById, kitById, type DrumSpec, type InstrumentSpec, type KitSpec } from './sounds'
 
 /** Per-channel sound shaping driven by the knobs. All values are 0-1 with 0.5 neutral where it applies. */
@@ -101,6 +103,8 @@ export class Engine {
 
   /** Stops all future/in-flight scheduled audio belonging to `group` (e.g. lesson demos and clicks). */
   cancelGroup(group: string) {
+    // Plugin notes run in the plugin host and cannot be told apart by group: all of them stop.
+    this.plugins?.allOff(this.ctx.currentTime)
     const set = this.groups.get(group)
     if (!set) return
     for (const node of set) {
@@ -113,6 +117,15 @@ export class Engine {
     }
     set.clear()
   }
+
+  /**
+   * VST3 instruments, on the live engine in the desktop app only. A sound id that names a plugin (`vst3:<id>`)
+   * plays there; without a rack (exporting, or a plain browser) it is silent.
+   */
+  plugins: PluginRack | null = null
+
+  /** Where a channel's sound enters the mix, for plugin audio. */
+  channelInput = (channelId: string): AudioNode => this.channel(channelId).input
 
   constructor(readonly ctx: BaseAudioContext) {
     const compressor = ctx.createDynamicsCompressor()
@@ -515,6 +528,10 @@ export class Engine {
 
   /** Starts a held note (live playing). `key` identifies it for noteOff. */
   noteOn(channelId: string, instrumentId: string, note: number, velocity: number) {
+    if (isPluginSound(instrumentId)) {
+      this.plugins?.noteOn(channelId, instrumentId, note, velocity, this.ctx.currentTime)
+      return
+    }
     const key = `${channelId}:${note}`
     const previous = this.live.get(key)
     if (previous) this.releaseVoice(previous, this.ctx.currentTime)
@@ -523,6 +540,8 @@ export class Engine {
   }
 
   noteOff(channelId: string, note: number) {
+    // Plugins get every release; the sustain pedal reaches them as controller 64 and they hold notes themselves.
+    this.plugins?.noteOff(channelId, note, this.ctx.currentTime)
     const key = `${channelId}:${note}`
     if (this.sustainOn) {
       this.sustained.add(key)
@@ -535,12 +554,17 @@ export class Engine {
 
   /** Plays a note of known length at an exact time (loop playback, arpeggiator, demos). */
   playNote(channelId: string, instrumentId: string, note: number, velocity: number, time: number, seconds: number, group?: string) {
+    if (isPluginSound(instrumentId)) {
+      this.plugins?.playNote(channelId, instrumentId, note, velocity, time, seconds)
+      return
+    }
     const voice = this.startVoice(channelId, instrumentById(instrumentId), note, velocity, time)
     for (const osc of voice.oscs) this.trackNode(group, osc)
     this.releaseVoice(voice, time + Math.max(0.03, seconds))
   }
 
   setSustain(on: boolean) {
+    this.plugins?.controller(64, on ? 1 : 0, this.ctx.currentTime)
     this.sustainOn = on
     if (on) return
     for (const key of this.sustained) {
@@ -553,6 +577,7 @@ export class Engine {
 
   /** Pitch wheel, -1..1, applied to notes that are sounding now and to new ones. */
   setBend(amount: number) {
+    this.plugins?.controller(129, (amount + 1) / 2, this.ctx.currentTime)
     this.bendCents = amount * BEND_RANGE_CENTS
     for (const voice of this.live.values()) {
       for (const { param, base } of voice.bends) param.setTargetAtTime(base + this.bendCents, this.ctx.currentTime, 0.01)
@@ -561,10 +586,12 @@ export class Engine {
 
   /** Mod wheel, 0..1: vibrato depth for notes played from now on. */
   setMod(amount: number) {
+    this.plugins?.controller(1, amount, this.ctx.currentTime)
     this.vibratoDepth = amount
   }
 
   allNotesOff() {
+    this.plugins?.allOff(this.ctx.currentTime)
     for (const voice of this.live.values()) this.releaseVoice(voice, this.ctx.currentTime)
     this.live.clear()
     this.sustained.clear()

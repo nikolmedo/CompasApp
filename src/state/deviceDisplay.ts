@@ -1,4 +1,4 @@
-import { instrumentById } from '../audio/sounds'
+import { soundName } from '../audio/sounds'
 import { BUTTON_LED, buttonLedMessage, displayRows, PAD_LIGHT_HIT, padColorMessage, transportLeds, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, type DisplayRow } from '../core/display'
 import { NOTE_NAMES } from '../core/theory'
 import { padColors as colorsFor, padContext, sameContext } from './padLook'
@@ -31,7 +31,7 @@ function rowsFor(state: State): DisplayRow[] {
     countingIn: state.countingIn,
     playing: state.playing,
     headline: state.lcd.big,
-    sound: instrumentById(armedTrack(state).sound).name,
+    sound: soundName(armedTrack(state).sound, state.plugins),
     bpm: state.bpm,
     keyName: NOTE_NAMES[state.key],
     scale: state.scale,
