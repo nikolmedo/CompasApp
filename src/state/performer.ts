@@ -998,9 +998,16 @@ export function setOctave(octave: number) {
   signal('octave')
 }
 
-/** Switches a track's sound; a layer's knobs move to that sound's recommended settings. */
+/**
+ * Switches a track's sound; a layer's knobs move to that sound's recommended settings. Choosing a layer's sound
+ * also arms it, so the knobs on screen show those settings and the next key played previews the sound.
+ */
 export function selectSound(trackId: string, sound: string) {
-  set((state) => ({ tracks: state.tracks.map((track) => (track.id === trackId ? withSound(track, sound, state.knobs) : track)) }))
+  set((state) => {
+    const tracks = state.tracks.map((track) => (track.id === trackId ? withSound(track, sound, state.knobs) : track))
+    const layer = tracks.find((track) => track.id === trackId && track.kind === 'keys')
+    return layer ? { tracks, armed: layer.id } : { tracks }
+  })
   refreshMix()
   signal('sound')
 }
@@ -1188,13 +1195,14 @@ export function setGrooveDrumPad(index: number, pad: number) {
   previewGrooveStep({ ...track, pad }, [])
 }
 
-/** A synth track's new sound brings its recommended knobs, like a loop layer's. */
+/** A synth track's new sound brings its recommended knobs, like a loop layer's, and selects the track so the knobs show them. */
 export function selectGrooveSound(index: number, sound: string) {
   const state = get()
   const track = state.groove.tracks[index]
   if (!track || track.kind !== 'synth') return
   const volume = (track.knobs ?? state.knobs)[KNOBS.indexOf('keysVolume')]
   editGroove(patchTrack(state.groove, index, { sound, knobs: [...recommendedKnobs(sound), volume] }))
+  if (state.grooveTrack !== index) set({ grooveTrack: index, grooveStep: null })
   refreshMix()
 }
 

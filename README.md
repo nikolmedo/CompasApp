@@ -51,6 +51,8 @@ Not sure where to begin? **Starter loops** fills all four layers with a beat, ch
 
 In Guided mode the app watches your loop and your playing and suggests one next step: add a bass line, turn on Scale because several notes fell outside the key, turn on the metronome or Quantize. Most tips come with a button that does it for you.
 
+The coach lives in the side panel of Play, with the arpeggiator and the project tools. The panel starts collapsed to a narrow strip of its tab names, so the loop gets the width; pick a name or the « button to open it. Turning Learn off in Setup also removes the coach's tab.
+
 ### Lessons you pass by playing
 
 Ten short lessons, from finding C to recording a full loop. Each step checks real input: note sequences, held chords, and rhythm against the click with a score and a note on whether you tend to rush or drag.
@@ -93,7 +95,7 @@ In DAW mode the controller and the app stay in sync in both directions.
 | On the MPK | In Compas |
 | --- | --- |
 | Keys, pads (both banks), pitch and mod wheels, sustain pedal | Played with velocity, bend, vibrato and sustain |
-| 8 knobs | Tone, resonance, attack, release, reverb, delay and volume of the armed layer; each layer keeps its own. Picking a sound sets the first six to that sound's recommended values. Pads volume is shared by the whole loop |
+| 8 knobs | Tone, resonance, attack, release, reverb, delay and volume of the armed layer; each layer keeps its own. Picking a sound for a layer arms it and sets the first six to that sound's recommended values. Pads volume is shared by the whole loop |
 | RECORD, OVERDUB, PLAY, UNDO | The same actions. With SHIFT: Quantize, Redo |
 | TAP TEMPO, and SHIFT + TAP | Sets the tempo, toggles the metronome |
 | LOOP | Steps the loop length: 1, 2, 4, 8 bars |

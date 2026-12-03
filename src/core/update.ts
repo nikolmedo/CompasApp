@@ -107,6 +107,25 @@ export function needsCheck(state: UpdateState, msSinceLastEvent: number): boolea
   return true
 }
 
+/**
+ * Runs `release` and then `install`, once. The installer force-kills the app shortly after it starts; a process killed
+ * while a MIDI driver is still closing its ports can hang unkillable and keep its files locked, so the old version's
+ * uninstaller fails ("uninstallFailed: 2"). Releasing first lets the app exit cleanly. A release that fails or never
+ * settles must not block the update, so it is bounded by `limitMs`.
+ */
+export async function releaseThenInstall(release: () => Promise<unknown>, install: () => unknown, limitMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, limitMs)
+  })
+  try {
+    await Promise.race([release().catch(() => undefined), limit])
+  } finally {
+    clearTimeout(timer)
+  }
+  install()
+}
+
 export function releasePageFor(version: string): string {
   return `${PAGE_PREFIX}tag/v${version.replace(/^v/i, '')}`
 }

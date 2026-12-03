@@ -6,7 +6,7 @@ import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepSt
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { assistTake, catchUp, drumSteps, firstTakeBars, magneticBeat, MAX_BARS, notesInRange, notesInWindow, placeNote, steadyTiming, quantizeBeat, duplicateNotes, removeNotes, resizeNotes, shiftNotes, snapDelta, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssColor, PAD_KIND_COLORS, PAD_LIGHT_HIT, padColorMessage, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText, transportLeds } from './display'
-import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, RELEASES_PAGE, type UpdateState } from './update'
+import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, releaseThenInstall, RELEASES_PAGE, type UpdateState } from './update'
 import { clearStep, grooveEvents, newGroove, pageSteps, patchTrack, setStepNotes, toggleHit, validateGroove, type Groove } from './groove'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
@@ -1139,6 +1139,39 @@ describe('update', () => {
 
     it('keeps the downloaded update when installing it fails, so the user can retry', () => {
       expect(nextUpdateState(downloaded, { type: 'error', message: 'installer exited' })).toEqual({ ...downloaded, error: 'installer exited' })
+    })
+  })
+
+  describe('releasing the device before installing', () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+    it('installs only after the device is released', async () => {
+      const order: string[] = []
+      let finishRelease = () => {}
+      const release = () => new Promise<void>((resolve) => {
+        finishRelease = () => {
+          order.push('released')
+          resolve()
+        }
+      })
+      const done = releaseThenInstall(release, () => order.push('install'), 1000)
+      await settle()
+      expect(order).toEqual([])
+      finishRelease()
+      await done
+      expect(order).toEqual(['released', 'install'])
+    })
+
+    it('still installs when releasing fails', async () => {
+      let installs = 0
+      await releaseThenInstall(() => Promise.reject(new Error('port busy')), () => installs++, 1000)
+      expect(installs).toBe(1)
+    })
+
+    it('installs after the time limit when releasing never finishes', async () => {
+      let installs = 0
+      await releaseThenInstall(() => new Promise(() => {}), () => installs++, 5)
+      expect(installs).toBe(1)
     })
   })
 })

@@ -33,6 +33,8 @@ export interface State {
   mode: Mode
   view: View
   panel: Panel
+  /** Whether Play's side panel (Arp, Project, Guide) is open. Collapsed until the user opens it. */
+  sidePanelOpen: boolean
   /** The Groove view's pattern: its own data, apart from the loop. */
   groove: Groove
   /** The Groove track the pads, knobs and keys work on. */
@@ -180,6 +182,7 @@ const initial: State = {
   mode: 'beginner',
   view: 'play',
   panel: 'coach',
+  sidePanelOpen: false,
   groove: defaultGroove(),
   grooveTrack: 0,
   groovePage: 0,
@@ -268,7 +271,7 @@ const PERSISTED = [
   'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'groovePage', 'showGroove', 'showLessons', 'library',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
-  'panel', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
+  'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
 ] as const satisfies readonly (keyof State)[]
 
 /**
@@ -398,6 +401,12 @@ export const drumTrack = (state: State) => state.tracks[0]
 /** The tabs the header shows: Groove and Learn can be turned off in Setup. */
 export const visibleViews = (state: Pick<State, 'showGroove' | 'showLessons'>): View[] =>
   (['play', 'groove', 'learn', 'setup'] as const).filter((view) => (view === 'groove' ? state.showGroove : view === 'learn' ? state.showLessons : true))
+
+/** The tabs of Play's side panel. Guided mode leads with the Guide; it goes away with Learn, whose lessons it points to. */
+export const sidePanels = (state: Pick<State, 'mode' | 'showLessons'>): Panel[] => {
+  const tabs: Panel[] = state.mode === 'beginner' ? ['coach', 'arp', 'song'] : ['arp', 'song', 'coach']
+  return state.showLessons ? tabs : tabs.filter((tab) => tab !== 'coach')
+}
 
 /** Turns an optional tab on or off; leaving the tab that disappears goes back to Play. */
 export function setTabShown(tab: 'groove' | 'learn', shown: boolean) {

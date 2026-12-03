@@ -1,5 +1,6 @@
-import { checkRelease, DOWNLOAD_STALL_MS, needsCheck, nextUpdateState, type UpdaterEvent } from '../core/update'
+import { checkRelease, DOWNLOAD_STALL_MS, needsCheck, nextUpdateState, releaseThenInstall, type UpdaterEvent } from '../core/update'
 import type { PluginBridge } from '../audio/pluginRack'
+import { disconnectMidi } from './performer'
 import { get, set } from './store'
 
 interface AppInfo {
@@ -59,9 +60,19 @@ export function checkForUpdates(): Promise<void> {
   return running
 }
 
-/** Quits, installs the downloaded update and starts the new version. */
+/** Closing the MIDI ports takes a few milliseconds; a driver that takes longer must not leave Restart doing nothing. */
+const RELEASE_LIMIT_MS = 2_000
+let installing = false
+
+/** Releases the MIDI ports, then quits, installs the downloaded update and starts the new version. */
 export function installUpdate() {
-  void window.compas?.installUpdate().catch(() => {})
+  const bridge = window.compas
+  if (!bridge || installing) return
+  installing = true
+  void releaseThenInstall(disconnectMidi, () => bridge.installUpdate().catch(() => {}), RELEASE_LIMIT_MS).finally(() => {
+    // Install errors come back as update events; the button must work again so the user can retry.
+    installing = false
+  })
 }
 
 /** Reads the app version, then checks shortly after launch and every few hours. Automatic checks run only in installed builds. */
