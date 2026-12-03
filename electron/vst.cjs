@@ -1,0 +1,213 @@
+// Finding VST3 plugins and talking to compas-vst-host, the helper process that loads them.
+// No Electron imports: main.cjs, the tests and native/test/smoke.cjs all use this module.
+const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const SCAN_TIMEOUT_MS = 20_000
+const MAX_FOLDER_DEPTH = 4
+const CLASS_ID = /^[0-9A-F]{32}$/
+
+/** Where VST3 installers put plugins on each platform. */
+function defaultFolders(platform, home) {
+  if (platform === 'win32') return ['C:\\Program Files\\Common Files\\VST3']
+  if (platform === 'darwin') return ['/Library/Audio/Plug-Ins/VST3', path.posix.join(home, 'Library/Audio/Plug-Ins/VST3')]
+  return [path.posix.join(home, '.vst3'), '/usr/lib/vst3', '/usr/local/lib/vst3']
+}
+
+/**
+ * Every VST3 module under `folder`: single-file `.vst3` DLLs and `.vst3` bundle folders, whose insides are not
+ * searched. Vendor subfolders are followed a few levels down; links and unreadable folders are skipped.
+ */
+function findModules(folder, fsImpl = fs) {
+  const found = []
+  const walk = (dir, depth) => {
+    let entries
+    try {
+      entries = fsImpl.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name)
+      const isModule = entry.name.toLowerCase().endsWith('.vst3')
+      if (isModule && (entry.isFile() || entry.isDirectory())) found.push(full)
+      else if (entry.isDirectory() && depth < MAX_FOLDER_DEPTH) walk(full, depth + 1)
+    }
+  }
+  walk(folder, 1)
+  return found.sort()
+}
+
+/** Splits the helper's stdout into frames: uint32 length, one type byte, payload. */
+class FrameReader {
+  constructor() {
+    this.pending = Buffer.alloc(0)
+  }
+
+  push(chunk) {
+    this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk
+    const frames = []
+    let offset = 0
+    while (this.pending.length - offset >= 5) {
+      const length = this.pending.readUInt32LE(offset)
+      if (length < 1) throw new Error('empty frame from the plugin host')
+      if (this.pending.length - offset < 4 + length) break
+      frames.push({ type: this.pending[offset + 4], body: this.pending.subarray(offset + 5, offset + 4 + length) })
+      offset += 4 + length
+    }
+    this.pending = this.pending.subarray(offset)
+    return frames
+  }
+}
+
+/** One audio frame from the helper as plain values: the instance, its first sample's frame and the two channels. */
+function readAudio(body) {
+  const inst = body.readUInt32LE(0)
+  const frames = body.readUInt32LE(4)
+  const frame = Number(body.readBigInt64LE(8))
+  // Copied out so the channels own aligned memory and can be posted on.
+  const samples = new Float32Array(frames * 2)
+  for (let i = 0; i < frames * 2; i++) samples[i] = body.readFloatLE(16 + i * 4)
+  return { inst, frame, left: samples.subarray(0, frames), right: samples.subarray(frames) }
+}
+
+/** The classes in a scan reply that are usable: a well-formed id and a name. */
+function parseClasses(json) {
+  if (!json || !Array.isArray(json.classes)) return []
+  return json.classes
+    .filter((item) => item && typeof item.id === 'string' && CLASS_ID.test(item.id) && typeof item.name === 'string' && item.name)
+    .map((item) => ({
+      id: item.id,
+      name: item.name.slice(0, 80),
+      vendor: typeof item.vendor === 'string' ? item.vendor.slice(0, 80) : '',
+      subCategories: typeof item.subCategories === 'string' ? item.subCategories : '',
+    }))
+}
+
+/** VST3 instruments say so in their sub-categories ("Instrument|Synth"); effects do not. */
+const isInstrument = (info) => info.subCategories.split('|').includes('Instrument')
+
+/** Loads one module in a short-lived helper, so a plugin that crashes or hangs while scanning only fails itself. */
+function scanModule(exe, modulePath, timeoutMs = SCAN_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let child
+    try {
+      child = spawn(exe, ['--scan'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    } catch (err) {
+      resolve({ error: err instanceof Error ? err.message : String(err) })
+      return
+    }
+    const reader = new FrameReader()
+    let reply = null
+    const timer = setTimeout(() => child.kill(), timeoutMs)
+    child.stdout.on('data', (chunk) => {
+      try {
+        for (const frame of reader.push(chunk)) if (frame.type === 1) reply = JSON.parse(frame.body.toString('utf8'))
+      } catch {
+        child.kill()
+      }
+    })
+    child.on('error', (err) => {
+      clearTimeout(timer)
+      resolve({ error: err.message })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      if (reply && !reply.error) resolve({ classes: parseClasses(reply) })
+      else resolve({ error: reply?.error ?? `the plugin host stopped (${code ?? 'killed'})` })
+    })
+    child.stdin.on('error', () => {})
+    child.stdin.end(modulePath + '\n')
+  })
+}
+
+/**
+ * The cache entry for a module is reused while its file or folder keeps the same size and modification time,
+ * so only new or updated plugins are loaded on a rescan.
+ */
+function moduleStamp(modulePath, fsImpl = fs) {
+  try {
+    const stat = fsImpl.statSync(modulePath)
+    return `${stat.size}:${Math.round(stat.mtimeMs)}`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Scans every module in `folders`, reusing `cache` (path -> { stamp, classes } or { stamp, error }).
+ * Returns the new cache and the instruments found, each with the folder it came from.
+ */
+async function scanFolders(folders, cache, scan, fsImpl = fs) {
+  const next = {}
+  const plugins = []
+  const seen = new Set()
+  for (const folder of folders) {
+    for (const modulePath of findModules(folder, fsImpl)) {
+      const stamp = moduleStamp(modulePath, fsImpl)
+      if (!stamp) continue
+      const cached = cache[modulePath]
+      const entry = cached && cached.stamp === stamp ? cached : { stamp, ...(await scan(modulePath)) }
+      next[modulePath] = entry
+      for (const info of entry.classes ?? []) {
+        if (!isInstrument(info) || seen.has(info.id)) continue
+        seen.add(info.id)
+        plugins.push({ ...info, path: modulePath, folder })
+      }
+    }
+  }
+  plugins.sort((a, b) => a.name.localeCompare(b.name))
+  return { cache: next, plugins }
+}
+
+/**
+ * The long-running helper that plays loaded plugins. Commands are lines on its stdin; replies arrive through
+ * `onEvent(json)` and `onAudio({ inst, frame, left, right })`. `onExit(code)` reports a crash or a stop.
+ */
+class HostProcess {
+  constructor(exe, { onEvent, onAudio, onExit, onLog } = {}) {
+    this.reader = new FrameReader()
+    this.child = spawn(exe, ['--serve'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    this.alive = true
+    this.child.stdout.on('data', (chunk) => {
+      let frames
+      try {
+        frames = this.reader.push(chunk)
+      } catch {
+        this.kill()
+        return
+      }
+      for (const frame of frames) {
+        if (frame.type === 1) {
+          try {
+            onEvent?.(JSON.parse(frame.body.toString('utf8')))
+          } catch {}
+        } else if (frame.type === 2) onAudio?.(readAudio(frame.body))
+      }
+    })
+    // Plugins print to stderr (the helper points their stdout there too). Kept short so a chatty plugin cannot grow it.
+    this.child.stderr.on('data', (chunk) => onLog?.(chunk.toString('utf8').slice(0, 2000)))
+    this.child.stdin.on('error', () => {})
+    this.child.on('error', () => {})
+    this.child.on('exit', (code) => {
+      this.alive = false
+      onExit?.(code)
+    })
+  }
+
+  send(line) {
+    if (this.alive && !/[\r\n]/.test(line)) this.child.stdin.write(line + '\n')
+  }
+
+  quit() {
+    this.send('quit')
+    this.child.stdin.end()
+  }
+
+  kill() {
+    if (this.alive) this.child.kill()
+  }
+}
+
+module.exports = { defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess }

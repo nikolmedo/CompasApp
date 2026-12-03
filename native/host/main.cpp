@@ -1,7 +1,7 @@
 // compas-vst-host: loads VST3 instruments for Compas in a process of their own, so a plugin that crashes
 // takes this helper down and not the app.
 //
-//   compas-vst-host --scan     reads one module path from stdin, prints its classes as one JSON line, exits.
+//   compas-vst-host --scan     reads one module path from stdin, replies with its classes as one JSON event, exits.
 //   compas-vst-host --serve    reads commands from stdin, one per line, and writes framed replies to stdout.
 //
 // Serve commands (numbers in decimal, the path last because it may hold spaces):
@@ -17,6 +17,8 @@
 // `frame` is the sample position on the app's audio clock. Notes and controllers wait until the render that
 // covers their frame, so anything sent ahead of time lands on its exact sample.
 //
+// Plugins may print to stdout themselves (Steinberg's own mda samples do), so the protocol writes to a private
+// copy of the original stdout and fd 1 is pointed at stderr before any plugin is loaded.
 // Every reply is a frame: uint32 length (little endian, counting what follows), one type byte, payload.
 //   type 1: one JSON event, UTF-8.
 //   type 2: audio: uint32 inst, uint32 frames, int64 frame, then frames float32 left, frames float32 right.
@@ -55,6 +57,9 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 using namespace Steinberg;
@@ -93,21 +98,37 @@ std::string jsonString (const std::string& text)
 // ---- Output -------------------------------------------------------------------------------------------
 
 std::mutex outMutex;
+/** The protocol's own copy of the original stdout. Plugins print to stdout too, so fd 1 is sent to stderr. */
+FILE* protocol = nullptr;
+
+void claimStdout ()
+{
+#ifdef _WIN32
+	int fd = _dup (_fileno (stdout));
+	_dup2 (_fileno (stderr), _fileno (stdout));
+	SetStdHandle (STD_OUTPUT_HANDLE, GetStdHandle (STD_ERROR_HANDLE));
+	protocol = _fdopen (fd, "wb");
+#else
+	int fd = dup (STDOUT_FILENO);
+	dup2 (STDERR_FILENO, STDOUT_FILENO);
+	protocol = fdopen (fd, "wb");
+#endif
+}
 
 void writeFrame (uint8_t type, const void* a, size_t aSize, const void* b = nullptr, size_t bSize = 0, const void* c = nullptr,
                  size_t cSize = 0)
 {
 	std::lock_guard<std::mutex> lock (outMutex);
 	uint32_t length = static_cast<uint32_t> (1 + aSize + bSize + cSize);
-	std::fwrite (&length, 4, 1, stdout);
-	std::fwrite (&type, 1, 1, stdout);
+	std::fwrite (&length, 4, 1, protocol);
+	std::fwrite (&type, 1, 1, protocol);
 	if (aSize)
-		std::fwrite (a, 1, aSize, stdout);
+		std::fwrite (a, 1, aSize, protocol);
 	if (bSize)
-		std::fwrite (b, 1, bSize, stdout);
+		std::fwrite (b, 1, bSize, protocol);
 	if (cSize)
-		std::fwrite (c, 1, cSize, stdout);
-	std::fflush (stdout);
+		std::fwrite (c, 1, cSize, protocol);
+	std::fflush (protocol);
 }
 
 void emit (const std::string& json)
@@ -132,7 +153,7 @@ int scan ()
 	auto module = VST3::Hosting::Module::create (path, error);
 	if (!module)
 	{
-		std::cout << "{\"error\":" << jsonString (error.empty () ? "could not load the module" : error) << "}" << std::endl;
+		emit ("{\"error\":" + jsonString (error.empty () ? "could not load the module" : error) + "}");
 		return 1;
 	}
 	std::string out = "{\"classes\":[";
@@ -149,7 +170,7 @@ int scan ()
 		       ",\"subCategories\":" + jsonString (info.subCategoriesString ()) + "}";
 	}
 	out += "]}";
-	std::cout << out << std::endl;
+	emit (out);
 	return 0;
 }
 
@@ -512,19 +533,6 @@ void render (Instance& inst, int64_t frame, int32 frames)
 	float* right = inst.right.data ();
 	tresult result = inst.processor->process (inst.data);
 	bool ok = result == kResultOk && inst.data.numOutputs > 0 && inst.data.outputs[0].numChannels > 0;
-	if (std::getenv ("COMPAS_VST_DEBUG"))
-	{
-		std::fprintf (stderr, "render %lld result %d outs %d events %d", (long long)frame, result, inst.data.numOutputs, inst.events.getEventCount ());
-		for (int32 bus = 0; bus < inst.data.numOutputs; ++bus)
-		{
-			float peak = 0;
-			for (int32 ch = 0; ch < inst.data.outputs[bus].numChannels; ++ch)
-				for (int32 i = 0; i < frames; ++i)
-					peak = std::max (peak, std::abs (inst.data.outputs[bus].channelBuffers32[ch][i]));
-			std::fprintf (stderr, " bus%d ch%d peak %g", bus, inst.data.outputs[bus].numChannels, peak);
-		}
-		std::fprintf (stderr, "\n");
-	}
 	if (ok)
 	{
 		const AudioBusBuffers& out = inst.data.outputs[0];
@@ -677,6 +685,7 @@ int main (int argc, char* argv[])
 	_setmode (_fileno (stdin), _O_BINARY);
 	_setmode (_fileno (stdout), _O_BINARY);
 #endif
+	claimStdout ();
 	std::string mode = argc > 1 ? argv[1] : "";
 	if (mode == "--scan")
 	{

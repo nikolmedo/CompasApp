@@ -68,3 +68,8 @@ if(WIN32)
 elseif(APPLE)
   target_link_libraries(compas-vst-host PRIVATE "-framework Cocoa" "-framework CoreFoundation")
 endif()
+
+option(COMPAS_TEST_PLUGIN "Build the mda sample instruments used by native/test/smoke.cjs" OFF)
+if(COMPAS_TEST_PLUGIN AND WIN32)
+  add_subdirectory(test)
+endif()
