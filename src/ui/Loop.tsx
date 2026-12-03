@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { CATEGORIES, INSTRUMENTS, KITS, instrumentById, kitById, padNames } from '../audio/sounds'
+import { CATEGORIES, INSTRUMENTS, KITS, kitById, padNames, soundName } from '../audio/sounds'
+import { openingTab, pickerTabs, pluginSound, type SoundTab } from '../core/plugins'
 import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
@@ -7,6 +8,7 @@ import { useT } from '../i18n/strings'
 import {
   analyser, clearTrack, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
+import { openPluginEditor } from '../state/plugins'
 import { set, updateTrack, useStore } from '../state/store'
 
 /** Subtle output level meter driven directly from the audio analyser without React re-renders. */
@@ -163,30 +165,59 @@ export function Transport() {
 
 function SoundPicker({ track }: { track: Track }) {
   const t = useT()
+  const library = useStore((s) => s.library)
+  const plugins = useStore((s) => s.plugins)
+  const hasEditor = useStore((s) => s.pluginEditors.includes(track.id))
   const id = `picker-${track.id}`
-  const current = track.kind === 'drums' ? kitById(track.sound).name : instrumentById(track.sound).name
+  const drums = track.kind === 'drums'
+  const tabs = drums ? (['own'] as SoundTab[]) : pickerTabs(library, plugins.length)
+  const [tab, setTab] = useState<SoundTab>(() => openingTab(tabs, track.sound))
+  const shown = tabs.includes(tab) ? tab : tabs[0]
+  const current = drums ? kitById(track.sound).name : soundName(track.sound, plugins, t('pluginUnknown'))
   // Choosing is silent: the next note played is the preview.
   const choose = (sound: string) => selectSound(track.id, sound)
   const groups =
-    track.kind === 'drums'
+    drums
       ? [{ title: t('kits'), items: KITS.map((kit) => ({ id: kit.id, name: kit.name })) }]
-      : CATEGORIES.map((category) => ({
-          title: t(category),
-          items: INSTRUMENTS.filter((instrument) => instrument.category === category),
-        }))
+      : shown === 'external'
+        ? plugins.length ? [{ title: t('libraryExternal'), items: plugins.map((plugin) => ({ id: pluginSound(plugin.id), name: plugin.name })) }] : []
+        : CATEGORIES.map((category) => ({
+            title: t(category),
+            items: INSTRUMENTS.filter((instrument) => instrument.category === category),
+          }))
   return (
     <>
-      <button type="button" className="sound" popoverTarget={id} title={t('chooseSound')}>
-        {current}
-      </button>
+      <span className="sound-row">
+        <button type="button" className="sound" popoverTarget={id} title={t('chooseSound')}>
+          {current}
+        </button>
+        {hasEditor && (
+          <button type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')} onClick={() => openPluginEditor(track.id)}>
+            ⧉
+          </button>
+        )}
+      </span>
       <div
         id={id}
         popover="auto"
-        className={`picker${track.kind === 'drums' ? ' kits' : ''}`}
+        className={`picker${drums ? ' kits' : ''}`}
         onToggle={(event) => {
-          if (event.newState === 'open') event.currentTarget.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
+          if (event.newState !== 'open') return
+          setTab(openingTab(tabs, track.sound))
+          const panel = event.currentTarget
+          requestAnimationFrame(() => panel.querySelector('.current')?.scrollIntoView({ block: 'nearest' }))
         }}
       >
+        {tabs.length > 1 && (
+          <div className="picker-tabs" role="tablist">
+            {tabs.map((name) => (
+              <button key={name} type="button" role="tab" aria-selected={name === shown} className={name === shown ? 'on' : ''} onClick={() => setTab(name)}>
+                {t(name === 'own' ? 'libraryOwn' : 'libraryExternal')}
+              </button>
+            ))}
+          </div>
+        )}
+        {!drums && shown === 'external' && !plugins.length && <p className="hint picker-empty">{t('externalEmpty')}</p>}
         {groups.map((group) => (
           <div key={group.title}>
             <h4>{group.title}</h4>

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames } from '../audio/sounds'
+import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames, soundName } from '../audio/sounds'
 import { cssColor } from '../core/display'
+import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
 import { GROOVE_LENGTHS, PAGE_STEPS, type GrooveTrack } from '../core/groove'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
@@ -9,10 +10,39 @@ import {
   clearGrooveStep, clearGrooveTrack, grooveCell, grooveTrackName, positionBeats, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit,
   setGrooveLength, setGroovePage, toggleGrooveMute,
 } from '../state/performer'
+import { openPluginEditor } from '../state/plugins'
 import { set, useStore } from '../state/store'
 import { Controller } from './Controller'
 
 const STEPS_PER_BEAT = 4
+
+/** A synth track's instrument, from the libraries the setting shows. A sound from a hidden library stays listed while chosen. */
+function SoundSelect({ sound, onChange }: { sound: string; onChange: (sound: string) => void }) {
+  const t = useT()
+  const library = useStore((s) => s.library)
+  const plugins = useStore((s) => s.plugins)
+  const tabs = pickerTabs(library, plugins.length)
+  const own = tabs.includes('own') || !isPluginSound(sound)
+  const external = tabs.includes('external') ? plugins : []
+  const missing = isPluginSound(sound) && !external.some((plugin) => pluginSound(plugin.id) === sound)
+  return (
+    <select aria-label={t('chooseSound')} value={sound} onChange={(e) => onChange(e.target.value)}>
+      {own && CATEGORIES.map((category) => (
+        <optgroup key={category} label={t(category)}>
+          {INSTRUMENTS.filter((instrument) => instrument.category === category).map((instrument) => (
+            <option key={instrument.id} value={instrument.id}>{instrument.name}</option>
+          ))}
+        </optgroup>
+      ))}
+      {(external.length > 0 || missing) && (
+        <optgroup label={t('libraryExternal')}>
+          {external.map((plugin) => <option key={plugin.id} value={pluginSound(plugin.id)}>{plugin.name}</option>)}
+          {missing && <option value={sound}>{soundName(sound, plugins, t('pluginUnknown'))}</option>}
+        </optgroup>
+      )}
+    </select>
+  )
+}
 
 /** Lights the column of the step being played, outside React: it moves sixteen times a bar. */
 function usePlayhead(grid: React.RefObject<HTMLDivElement | null>, length: number) {
@@ -140,6 +170,7 @@ export function Groove() {
   }, [])
 
   const drumNames = padNames(kitById(groove.kit))
+  const editors = useStore((s) => s.pluginEditors)
   const empty = groove.tracks.every((track) => track.steps.every((step) => step === null))
   const hint = picked !== null ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : t(empty ? 'grooveEmpty' : 'grooveHint')
   let synth = 0
@@ -175,15 +206,15 @@ export function Groove() {
                         {drumNames.map((name, pad) => <option key={pad} value={pad}>{name}</option>)}
                       </select>
                     ) : (
-                      <select aria-label={t('chooseSound')} value={track.sound} onChange={(e) => selectGrooveSound(index, e.target.value)}>
-                        {CATEGORIES.map((category) => (
-                          <optgroup key={category} label={t(category)}>
-                            {INSTRUMENTS.filter((instrument) => instrument.category === category).map((instrument) => (
-                              <option key={instrument.id} value={instrument.id}>{instrument.name}</option>
-                            ))}
-                          </optgroup>
-                        ))}
-                      </select>
+                      <>
+                        <SoundSelect sound={track.sound} onChange={(sound) => selectGrooveSound(index, sound)} />
+                        {editors.includes(`groove:${track.id}`) && (
+                          <button
+                            type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')}
+                            onClick={() => openPluginEditor(`groove:${track.id}`)}
+                          >⧉</button>
+                        )}
+                      </>
                     )}
                   </div>
                   <button
