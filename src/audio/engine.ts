@@ -1,4 +1,5 @@
 import { DRUM_GATE_SECONDS, drumNote, isPluginSound } from '../core/plugins'
+import { pressureGain } from '../core/pressure'
 import { pickZone } from '../core/samples'
 import { midiToFreq } from '../core/theory'
 import { bankReady, loadBank, sampleBank, sampleBuffer } from './samples'
@@ -28,6 +29,8 @@ interface Voice {
   /** Pitch controls the bend wheel moves, with the detune each one has at rest. */
   bends: { param: AudioParam; base: number }[]
   amp: GainNode
+  /** Pad pressure while the note is held (`setPressure`); 1 at rest. */
+  press: GainNode
   spec: InstrumentSpec
   releaseTime: number
   released: boolean
@@ -341,7 +344,9 @@ export class Engine {
       out.connect(wobble)
       out = wobble
     }
-    out.connect(channel.input)
+    const press = ctx.createGain()
+    out.connect(press)
+    press.connect(channel.input)
 
     const bends: Voice['bends'] = []
     // Voices go through parallel band-passes, one per formant, before the tone filter.
@@ -436,7 +441,7 @@ export class Engine {
       oscs.push(osc)
       bends.push({ param: osc.detune, base: part.detune })
     }
-    return { oscs, bends, amp, spec, releaseTime: release, released: false }
+    return { oscs, bends, amp, press, spec, releaseTime: release, released: false }
   }
 
   /**
@@ -488,10 +493,12 @@ export class Engine {
     amp.gain.linearRampToValueAtTime(level, time + attack)
     source.connect(filter)
     filter.connect(amp)
-    amp.connect(this.channel(channelId).input)
+    const press = ctx.createGain()
+    amp.connect(press)
+    press.connect(this.channel(channelId).input)
     source.start(time)
     const release = spec.sampled.release * 2 ** ((shape.release - 0.5) * 4)
-    return { oscs, bends: [{ param: source.detune, base: 0 }], amp, spec, releaseTime: release, released: false }
+    return { oscs, bends: [{ param: source.detune, base: 0 }], amp, press, spec, releaseTime: release, released: false }
   }
 
   /** A recorded drum hit, when the pad has one and its bank is loaded. */
@@ -593,6 +600,16 @@ export class Engine {
     for (const voice of this.live.values()) {
       for (const { param, base } of voice.bends) param.setTargetAtTime(base + this.bendCents, this.ctx.currentTime, 0.01)
     }
+  }
+
+  /**
+   * Pad pressure, 0..1, on notes held on a channel: their level follows it (`pressureGain`), and a plugin on that
+   * channel gets it as channel aftertouch (VST3 controller 128), through its own mapping.
+   */
+  setPressure(channelId: string, notes: readonly number[], pressure: number) {
+    const time = this.ctx.currentTime
+    this.plugins?.controller(128, Math.min(1, Math.max(0, pressure)), time, [channelId])
+    for (const note of notes) this.live.get(`${channelId}:${note}`)?.press.gain.setTargetAtTime(pressureGain(pressure), time, 0.03)
   }
 
   /** Mod wheel, 0..1: vibrato depth for notes played from now on. */

@@ -253,9 +253,13 @@ export class PluginRack {
     this.sync(sounds)
   }
 
-  /** A MIDI controller to every plugin, through each plugin's own mapping: sustain (64), pitch bend (129). */
-  controller(controller: number, value: number, time: number) {
-    for (const channel of this.channels.values()) channel.cc(controller, value, time)
+  /**
+   * A MIDI controller to every plugin, or only to `channelIds`, through each plugin's own mapping: sustain (64),
+   * channel aftertouch (128), pitch bend (129).
+   */
+  controller(controller: number, value: number, time: number, channelIds?: Iterable<string>) {
+    const only = channelIds ? new Set(channelIds) : null
+    for (const [channelId, channel] of this.channels) if (!only || only.has(channelId)) channel.cc(controller, value, time)
   }
 
   /** Stops every sounding and scheduled plugin note from `time` on, on every channel or only on `channelIds`. */

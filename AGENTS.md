@@ -131,7 +131,7 @@ The User Guide does not publish these. They come from Akai's control scripts for
 | TAP TEMPO | 82 | |
 | Pads | notes 36 to 51, channel 10 | Performance port. Bank A is 36 to 43 |
 
-The same control message can arrive on more than one control port. `isEcho` in `performer.ts` drops the copy. The DIN port repeats some messages too (at least sustain), so `resolve` ignores knobs there. Pad pressure and program changes are only taken from the pad channel.
+The same control message can arrive on more than one control port. `isEcho` in `performer.ts` drops the copy. The DIN port repeats some messages too (at least sustain), so `resolve` ignores knobs there. Pad pressure and program changes are only taken from the pad channel. A held pad sends polyphonic pressure for its own note (`A9 <note> <value>`, captured: 65, 102, 119, 121 while held, 0 just before the Note Off). `padPressure` in `performer.ts` keeps it per pad: a held chord pad follows it in level (`pressureGain` in `core/pressure.ts`; plugins get it as controller 128, channel aftertouch), and a held drum pad's note repeats take it as velocity.
 
 **SysEx.** Frame: `F0 47 00 5D <id> <lenHi> <lenLo> <payload> F7`.
 

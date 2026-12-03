@@ -4,6 +4,7 @@ import { isPluginSound, soundChoices, validPluginStates } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
+import { repeatVelocity } from '../core/pressure'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
   ASSIST_GRID, assistTake, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type TakeHit, type Track,
@@ -736,8 +737,8 @@ function runRepeat(state: State, horizon: number) {
     const time = repeatRun.origin + stepStart(repeatRun.index, stepBeats, state.arp.swing) * secondsPerBeat()
     if (time >= horizon) break
     repeatRun.index++
-    // Pressure on the pad, when the device sends it, sets how hard the repeats hit.
-    for (const [index, velocity] of heldPads) soundPad(index, state.padPressure > 0 ? state.padPressure : velocity, time)
+    // Pressure on each held pad, when the device sends it, sets how hard that pad's repeats hit.
+    for (const [index, velocity] of heldPads) soundPad(index, repeatVelocity(padPressures.get(index), velocity), time)
   }
 }
 
@@ -968,7 +969,26 @@ export function padUp(index: number) {
   if (padPlayOf(get()) === 'groove') groovePadUp(index)
   release(`pad:${index}`)
   heldPads.delete(index)
-  set((s) => ({ activePads: s.activePads.filter((p) => p !== index), padPressure: heldPads.size ? s.padPressure : 0 }))
+  padPressures.delete(index)
+  set((s) => ({ activePads: s.activePads.filter((p) => p !== index), padPressure: padPressures.size ? s.padPressure : 0 }))
+}
+
+/** Pressure on each pad held now, 0-1, as the MPK reports it (polyphonic aftertouch on the pad channel). */
+const padPressures = new Map<number, number>()
+
+/**
+ * Pressure on a held pad, or on every held pad when the device sends channel pressure (`index` null). A held chord
+ * pad follows it in level (and a plugin gets it as aftertouch); drum pads use it for their note repeats.
+ */
+export function padPressure(index: number | null, value: number) {
+  const state = get()
+  const indexes = index === null ? state.activePads : state.activePads.includes(index) ? [index] : []
+  for (const pad of indexes) {
+    padPressures.set(pad, value)
+    const chord = heldKeys.get(`pad:${pad}`)
+    if (chord) engine?.setPressure(chord.trackId, chord.notes, value)
+  }
+  set({ padPressure: value })
 }
 
 /** Turns a knob. Every knob but the pad volume acts on the armed layer only. */
@@ -1321,6 +1341,7 @@ function releaseDevice() {
   deviceShift = false
   lastControl = { key: '', port: '', time: 0 }
   clockPulses = []
+  padPressures.clear()
   set({ shift: false, sustain: false, bend: 0, padPressure: 0 })
   engine?.setSustain(false)
   engine?.setBend(0)
@@ -1516,7 +1537,7 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
       return padDown(resolved.index, resolved.velocity / 127)
     }
     case 'padPressure':
-      return set({ padPressure: resolved.value / 127 })
+      return padPressure(resolved.index, resolved.value / 127)
     case 'knob':
       // Relative knobs report how fast they turn; a slow turn is fine control, a fast one sweeps.
       return setKnob(resolved.index, resolved.relative ? knobValue(state, resolved.index) + resolved.value * 0.012 : resolved.value / 127)
