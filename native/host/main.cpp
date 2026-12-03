@@ -8,7 +8,7 @@
 //   load <inst> <sampleRate> <maxBlock> <classId> <path>
 //   note <inst> <frame> <on|off> <pitch> <velocity 0..1>
 //   cc <inst> <frame> <controller> <value 0..1>        MIDI controller, through the plugin's own mapping
-//   alloff <inst> <frame>
+//   alloff <inst> <frame>                                 releases held notes, drops notes scheduled from frame on
 //   tempo <bpm>
 //   render <inst> <frame> <frames>
 //   editor <inst>
@@ -421,7 +421,15 @@ void load (uint32 id, double sampleRate, int32 maxBlock, const std::string& clas
 		std::lock_guard<std::mutex> lock (instancesMutex);
 		instances[id] = inst;
 	}
-	bool hasEditor = static_cast<bool> (inst->controller);
+	// A controller alone does not mean a window: plugins without a custom GUI return no view.
+	bool hasEditor = false;
+	onMainThread ([&] {
+		if (inst->controller)
+		{
+			IPtr<IPlugView> view = owned (inst->controller->createView (ViewType::kEditor));
+			hasEditor = view != nullptr;
+		}
+	});
 	emit ("{\"event\":\"loaded\",\"inst\":" + std::to_string (id) + ",\"name\":" + jsonString (inst->name) +
 	      ",\"editor\":" + (hasEditor ? "true" : "false") + "}");
 }
@@ -635,6 +643,10 @@ bool handle (const std::string& line)
 	}
 	else if (command == "alloff")
 	{
+		// Notes scheduled ahead (the loop runs ahead of the playhead) are dropped too, so stopping is silent.
+		inst->pending.erase (std::remove_if (inst->pending.begin (), inst->pending.end (),
+		                                     [frame] (const Pending& item) { return item.kind != Pending::Param && item.frame >= frame; }),
+		                     inst->pending.end ());
 		for (int16 pitch : inst->held)
 		{
 			Pending item {frame, Pending::NoteOff};
