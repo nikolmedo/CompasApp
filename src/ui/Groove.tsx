@@ -10,8 +10,7 @@ import {
   clearGrooveStep, clearGrooveTrack, grooveCell, grooveTrackName, positionBeats, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit,
   setGrooveLength, setGroovePage, toggleGrooveMute,
 } from '../state/performer'
-import { openPluginEditor } from '../state/plugins'
-import { PluginWarning } from './PluginWarning'
+import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { set, useStore } from '../state/store'
 import { Controller } from './Controller'
 
@@ -95,7 +94,6 @@ function heldSteps(track: GrooveTrack, length: number): Set<number> {
 function GrooveBar() {
   const t = useT()
   const groove = useStore((s) => s.groove)
-  const kitEditor = useStore((s) => s.pluginEditors.includes('groove:drums'))
   const selected = useStore((s) => s.grooveTrack)
   const picked = useStore((s) => s.grooveStep)
   const page = useStore((s) => s.groovePage)
@@ -115,9 +113,7 @@ function GrooveBar() {
         <span>{t('grooveKit')}</span>
         <SoundSelect kits label={t('grooveKit')} sound={groove.kit} onChange={setGrooveKit} />
         <PluginWarning sound={groove.kit} />
-        {kitEditor && (
-          <button type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')} onClick={() => openPluginEditor('groove:drums')}>⧉</button>
-        )}
+        <PluginEditorButton channelId="groove:drums" sound={groove.kit} />
       </div>
       {pages > 1 && (
         <div className="seq-field seq-page">
@@ -182,7 +178,6 @@ export function Groove() {
   }, [])
 
   const drumNames = padNames(kitById(groove.kit))
-  const editors = useStore((s) => s.pluginEditors)
   const empty = groove.tracks.every((track) => track.steps.every((step) => step === null))
   const hint = picked !== null ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : t(empty ? 'grooveEmpty' : 'grooveHint')
   let synth = 0
@@ -221,12 +216,7 @@ export function Groove() {
                       <>
                         <SoundSelect sound={track.sound} onChange={(sound) => selectGrooveSound(index, sound)} />
                         <PluginWarning sound={track.sound} />
-                        {editors.includes(`groove:${track.id}`) && (
-                          <button
-                            type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')}
-                            onClick={() => openPluginEditor(`groove:${track.id}`)}
-                          >⧉</button>
-                        )}
+                        <PluginEditorButton channelId={`groove:${track.id}`} sound={track.sound} />
                       </>
                     )}
                   </div>

@@ -48,7 +48,7 @@ export function attachPlugins(engine: Engine, ctx: AudioContext) {
     ctx,
     plugins,
     engine.channelInput,
-    (channelIds) => set({ pluginEditors: channelIds }),
+    (editors, open) => set({ pluginEditors: editors, pluginsOpen: open }),
     (sound, error) => {
       const { [sound]: _, ...others } = get().pluginFailures
       set({ pluginFailures: error === null ? others : { ...others, [sound]: failureMessage(error) } })

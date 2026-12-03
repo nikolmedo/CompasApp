@@ -144,8 +144,8 @@ export class PluginRack {
     private ctx: AudioContext,
     private bridge: PluginBridge,
     private outputFor: (channelId: string) => AudioNode,
-    /** Told the channels whose plugin has its own window, whenever that set changes. */
-    private onEditors: (channelIds: string[]) => void = () => {},
+    /** Told the channels whose plugin is open, and those of them with a window of their own, whenever either changes. */
+    private onEditors: (editors: string[], open: string[]) => void = () => {},
     /** Told whether a plugin opened: null when it did, else the host's reason. */
     private onOpened: (sound: string, error: string | null) => void = () => {},
     /** The state a channel's plugin last had, to open it with that sound again. */
@@ -206,6 +206,7 @@ export class PluginRack {
         }
         this.failedAt.set(sound, performance.now())
         this.onOpened(sound, error)
+        this.reportEditors()
       },
     )
     return channel
@@ -252,9 +253,13 @@ export class PluginRack {
     this.sync(sounds)
   }
 
-  /** A MIDI controller to every plugin, through each plugin's own mapping: sustain (64), pitch bend (129). */
-  controller(controller: number, value: number, time: number) {
-    for (const channel of this.channels.values()) channel.cc(controller, value, time)
+  /**
+   * A MIDI controller to every plugin, or only to `channelIds`, through each plugin's own mapping: sustain (64),
+   * channel aftertouch (128), pitch bend (129).
+   */
+  controller(controller: number, value: number, time: number, channelIds?: Iterable<string>) {
+    const only = channelIds ? new Set(channelIds) : null
+    for (const [channelId, channel] of this.channels) if (!only || only.has(channelId)) channel.cc(controller, value, time)
   }
 
   /** Stops every sounding and scheduled plugin note from `time` on, on every channel or only on `channelIds`. */
@@ -289,7 +294,11 @@ export class PluginRack {
   }
 
   private reportEditors() {
-    this.onEditors([...this.channels].filter(([, channel]) => channel.editor && !channel.closed).map(([channelId]) => channelId))
+    const open = [...this.channels].filter(([, channel]) => channel.inst !== null && !channel.closed)
+    this.onEditors(
+      open.filter(([, channel]) => channel.editor).map(([channelId]) => channelId),
+      open.map(([channelId]) => channelId),
+    )
   }
 
   private reset() {

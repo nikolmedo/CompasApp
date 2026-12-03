@@ -91,7 +91,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .play { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 100%; }
 .stage { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 
-.tracks { display: grid; gap: 6px; --lead: 196px; --trail: 117px; }
+.tracks { display: grid; gap: 6px; --who: 208px; --lead: calc(var(--who) + 36px); --trail: 117px; }
 .tracks-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; min-height: 30px; }
 .tracks-bar .hint { flex: 1 1 280px; margin: 0; }
 .tracks-bar button { padding: 4px 12px; white-space: nowrap; flex: none; }
@@ -117,20 +117,25 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .lane .note:active { cursor: grabbing; }
 .marquee { position: absolute; top: 0; bottom: 0; background: #ffffff1c; border-inline: 1px solid #ffffff80; pointer-events: none; }
 .tracks:has(.track input[type='range']) { --trail: 214px; }
-.track { display: grid; grid-template-columns: 18px 160px minmax(0, 1fr) auto auto auto; align-items: center; gap: 9px; height: 46px; }
-.tracks:has(.track input[type='range']) .track { grid-template-columns: 18px 160px minmax(0, 1fr) auto auto auto auto; }
+.track { display: grid; grid-template-columns: 18px var(--who) minmax(0, 1fr) auto auto auto; align-items: center; gap: 9px; height: 46px; }
+.tracks:has(.track input[type='range']) .track { grid-template-columns: 18px var(--who) minmax(0, 1fr) auto auto auto auto; }
 .arm { width: 16px; height: 16px; padding: 0; border-radius: 50%; background: none; border: 2px solid #555864; }
 .track.armed .arm { background: var(--red); border-color: var(--red); opacity: 1; }
 .tracks.recording .track.armed .arm { box-shadow: 0 0 0 4px #e2382a44; }
-.who { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.who { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; }
+.who > strong, .who > .layer-label { align-self: flex-start; line-height: 1; }
 .who strong, .layer-label { font-size: 11px; font-stretch: 80%; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); font-weight: 700; }
 .layer-label { background: none; border: 0; padding: 0; border-radius: 0; }
 .layer-label:hover { color: var(--ink); }
 .track.armed .layer-label { color: var(--ink); }
-.sound { background: none; border: 0; padding: 0; font-size: 15px; font-weight: 700; text-align: left; border-bottom: 1px dashed #555864; border-radius: 0; }
+.sound { background: none; border: 0; padding: 0 0 1px; font-size: 14px; font-weight: 700; line-height: 1.25; text-align: left; border-bottom: 1px dashed #555864; border-radius: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sound:hover { border-bottom-color: var(--ink); }
-.sound-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.plugin-editor { padding: 0 5px; font-size: 13px; line-height: 1.4; flex: none; }
+.sound-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.plugin-editor { display: grid; place-items: center; width: 24px; height: 22px; padding: 0; margin-left: auto; font-size: 13px; line-height: 1; flex: none; }
+.plugin-editor.loading { opacity: .55; cursor: progress; }
+.plugin-editor .spinner { width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { .plugin-editor .spinner { animation-duration: 2.4s; } }
 .plugin-warning {
   flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--orange); color: #111;
   font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; cursor: help;

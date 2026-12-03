@@ -8,8 +8,7 @@ import { useT } from '../i18n/strings'
 import {
   analyser, clearTrack, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
-import { openPluginEditor } from '../state/plugins'
-import { PluginWarning } from './PluginWarning'
+import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { set, updateTrack, useStore } from '../state/store'
 
 /** Subtle output level meter driven directly from the audio analyser without React re-renders. */
@@ -168,7 +167,6 @@ function SoundPicker({ track }: { track: Track }) {
   const t = useT()
   const library = useStore((s) => s.library)
   const plugins = useStore((s) => s.plugins)
-  const hasEditor = useStore((s) => s.pluginEditors.includes(track.id))
   const id = `picker-${track.id}`
   const drums = track.kind === 'drums'
   const tabs = pickerTabs(library, plugins.length)
@@ -189,15 +187,11 @@ function SoundPicker({ track }: { track: Track }) {
   return (
     <>
       <span className="sound-row">
-        <button type="button" className="sound" popoverTarget={id} title={t('chooseSound')}>
+        <button type="button" className="sound" popoverTarget={id} title={`${current} · ${t('chooseSound')}`}>
           {current}
         </button>
         <PluginWarning sound={track.sound} />
-        {hasEditor && (
-          <button type="button" className="plugin-editor" title={t('pluginEditor')} aria-label={t('pluginEditor')} onClick={() => openPluginEditor(track.id)}>
-            ⧉
-          </button>
-        )}
+        <PluginEditorButton channelId={track.id} sound={track.sound} />
       </span>
       <div
         id={id}
