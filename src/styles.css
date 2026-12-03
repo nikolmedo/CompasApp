@@ -265,9 +265,9 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .pad::after { content: ''; position: absolute; left: 8px; right: 8px; top: 7px; height: 3px; border-radius: 2px; background: var(--pad); opacity: .75; }
 .pad b { position: absolute; top: 14px; left: 8px; font: 600 13px var(--mono); }
 .pad span { font-size: 10.5px; font-stretch: 78%; font-weight: 600; line-height: 1.15; color: #c9cbd3; overflow: hidden; max-height: 2.3em; }
-.pad.lit { background: var(--pad); box-shadow: 0 0 22px var(--pad); }
+.pad.lit { background: var(--pad); box-shadow: 0 0 22px var(--pad); } /* unslop-ignore: mirrors the MPK's lit RGB pads */
 .pad.lit b, .pad.lit span { color: #111; }
-.pad.target:not(.lit) { box-shadow: inset 0 0 0 2px var(--lime), 0 0 12px color-mix(in srgb, var(--lime) 40%, transparent); }
+.pad.target:not(.lit) { box-shadow: inset 0 0 0 2px var(--lime), 0 0 12px color-mix(in srgb, var(--lime) 40%, transparent); } /* unslop-ignore: lesson target pad, lit like hardware */
 .pads.shifted .pad { box-shadow: inset 0 0 0 1.5px var(--orange); }
 .pads.shifted .pad.on { background: #2f7d32; }
 
@@ -291,7 +291,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .key.root::before { background: var(--cyan); width: 10px; height: 10px; }
 .key.out { filter: brightness(.55); }
 .key.target:not(.down):not(.lit) { box-shadow: inset 0 -4px 0 var(--lime), inset 0 0 0 2px var(--lime); }
-.key.down, .key.lit { background: var(--magenta); box-shadow: 0 0 16px var(--magenta); color: #111; }
+.key.down, .key.lit { background: var(--magenta); box-shadow: 0 0 16px var(--magenta); color: #111; } /* unslop-ignore: a played key lights like a pad */
 
 /* ---------- side panel ---------- */
 .side { width: 292px; border-left: 1px solid var(--line); padding: 14px 18px 20px; display: flex; flex-direction: column; gap: 16px; overflow: auto; }
@@ -391,18 +391,15 @@ li.done .number { color: var(--lime); }
 }
 .setup-nav button:hover { background: #ffffff0a; color: var(--ink); }
 .setup-nav button[aria-current] { background: var(--raised); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
-/* A pad-coloured square per category, lit like a pad when its page is open. */
-.nav-chip { width: 12px; height: 12px; border-radius: 3px; flex: none; background: color-mix(in srgb, var(--accent) 30%, var(--raised)); transition: background .15s, box-shadow .15s; }
-.setup-nav button[aria-current] .nav-chip { background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }
+/* A pad-coloured square per category: dim when closed, solid when its page is open. */
+.nav-chip { width: 12px; height: 12px; border-radius: 3px; flex: none; background: color-mix(in srgb, var(--accent) 30%, var(--raised)); transition: background .15s; }
+.setup-nav button[aria-current] .nav-chip { background: var(--accent); }
 .setup-page { overflow: auto; padding: 30px 40px 60px; }
-.setup-page > section { max-width: 780px; display: flex; flex-direction: column; gap: 16px; animation: setup-in .18s ease-out; }
-@keyframes setup-in { from { opacity: 0; transform: translateY(4px); } }
-@media (prefers-reduced-motion: reduce) { .setup-page > section { animation: none; } }
+.setup-page > section { max-width: 780px; display: flex; flex-direction: column; gap: 16px; }
 .setup-head { display: grid; gap: 4px; padding-bottom: 6px; }
 .setup-head h2 { font-size: 26px; font-weight: 800; font-stretch: 110%; letter-spacing: -.01em; }
-.setup-head h2::after { content: ''; display: block; width: 28px; height: 3px; border-radius: 2px; background: var(--accent); margin-top: 8px; }
 .setup-head .hint { font-size: 13.5px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px 20px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 20px; }
 .card > h3 { font-size: 11px; font-stretch: 80%; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); padding: 16px 0 4px; }
 .card h4 { font-size: 13px; font-weight: 700; margin-bottom: 8px; }
 .card-note { padding: 12px 0; }
@@ -447,7 +444,7 @@ input.switch:disabled { opacity: .4; cursor: default; }
 .map-cell small { font-size: 10px; font-stretch: 80%; color: var(--mute); letter-spacing: .04em; white-space: nowrap; }
 .map-cell span { font-size: 12px; white-space: nowrap; }
 .map-cell.learning { border-color: var(--orange); background: #ff8a2a22; animation: pulse 1s infinite; }
-.monitor { margin: 0; background: #08090b; border: 1px solid var(--line); border-radius: 12px; padding: 14px; height: min(60vh, 460px); overflow: auto; font: 11.5px/1.5 var(--mono); color: #b9bcc6; user-select: text; white-space: pre-wrap; }
+.monitor { margin: 0; background: #08090b; border: 1px solid var(--line); border-radius: 8px; padding: 14px; height: min(60vh, 460px); overflow: auto; font: 11.5px/1.5 var(--mono); color: #b9bcc6; user-select: text; white-space: pre-wrap; }
 .cheats { margin: 0; }
 .cheats > div { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 16px; padding: 11px 0; border-bottom: 1px solid var(--line); }
 .cheats > div:last-child { border-bottom: 0; }
