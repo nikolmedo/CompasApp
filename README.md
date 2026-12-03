@@ -89,7 +89,7 @@ In DAW mode the controller and the app stay in sync in both directions.
 | On the MPK | In Compas |
 | --- | --- |
 | Keys, pads (both banks), pitch and mod wheels, sustain pedal | Played with velocity, bend, vibrato and sustain |
-| 8 knobs | Tone, resonance, attack, release, reverb, delay and volume of the armed layer; each layer keeps its own. Picking a sound sets the first six to that sound's recommended values. Pads volume is shared by the whole loop |
+| 8 knobs | Tone, resonance, attack, release, reverb, delay and volume of the armed layer; each layer keeps its own. Picking a sound for a layer arms it and sets the first six to that sound's recommended values. Pads volume is shared by the whole loop |
 | RECORD, OVERDUB, PLAY, UNDO | The same actions. With SHIFT: Quantize, Redo |
 | TAP TEMPO, and SHIFT + TAP | Sets the tempo, toggles the metronome |
 | LOOP | Steps the loop length: 1, 2, 4, 8 bars |
