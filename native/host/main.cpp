@@ -14,11 +14,31 @@
 //   editor <inst>
 //   getstate <inst>                                      replies {"event":"state","inst":n,"state":"<base64>"}
 //   setstate <inst> <base64>                             replies {"event":"restored","inst":n,"ok":true|false}
+//   params <inst>                                        replies {"event":"params","inst":n,"program":"<name>"|null,
+//                                                          "count":n,"params":[...]}
+//   param <inst> <frame> <id> <value 0..1>               sets a parameter on the processor at frame and on the controller
 //   unload <inst>
 //   quit
 // A state is base64 of: uint32 LE length + the component's state, then uint32 LE length + the controller's state
 // (each as the plugin's own getState writes it). The helper emits {"event":"changed","inst":n} when the plugin reports
-// an edit or a new preset, once until the next getstate, so the app knows when to ask.
+// an edit or a new preset, or after a `param`, once until the next getstate, so the app knows when to ask.
+//
+// Parameters. Each entry of `params` is {"id","title","shortTitle","units","steps","default","value","text","automate",
+// "hidden","readOnly","program","list","bypass"}: the ParameterInfo id, its strings (UTF-8, at most 64 characters),
+// stepCount (0 = continuous), the default and current normalized values, the plugin's display text for the current
+// value, and the ParameterInfo flags as booleans. The list keeps the plugin's order and holds at most 512 entries;
+// `count` is how many the plugin has. `program` is the selected program's name from the plugin's program list
+// (IUnitInfo), or the program-change parameter's own text without one; null when the plugin has no program-change
+// parameter. `param` ignores unknown and read-only ids and values outside 0..1.
+// Events about parameters, after `loaded` and until `unloaded`:
+//   {"event":"param","inst":n,"id":id,"value":v,"text":"..."}  the plugin changed a value itself (performEdit): an edit in
+//                                                             its own window, or a sound it loaded (Studio Instrument
+//                                                             Collection reports its values so about a second after
+//                                                             loading). Sent at most once per 30 ms for an instance,
+//                                                             always with the latest value, the text read from the
+//                                                             plugin when sent. Not sent for `param`.
+//   {"event":"paramsChanged","inst":n}                        the plugin changed many values or the names (a preset):
+//                                                             ask `params` again.
 // `frame` is the sample position on the app's audio clock. Notes and controllers wait until the render that
 // covers their frame, so anything sent ahead of time lands on its exact sample.
 //
@@ -35,6 +55,7 @@
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
@@ -50,7 +71,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
+#include <locale>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -75,11 +98,62 @@ namespace {
 
 constexpr int32 kMaxBlockLimit = 8192;
 
+/** Length of the valid UTF-8 sequence at `at`, or 0 when it is not one (overlong, surrogate, past U+10FFFF, cut). */
+size_t utf8Sequence (const std::string& text, size_t at)
+{
+	auto byte = [&] (size_t i) { return i < text.size () ? static_cast<unsigned char> (text[i]) : 0u; };
+	unsigned char lead = byte (at);
+	size_t length = 0;
+	unsigned char low = 0x80, high = 0xBF;
+	if (lead >= 0xC2 && lead <= 0xDF)
+		length = 2;
+	else if (lead >= 0xE0 && lead <= 0xEF)
+	{
+		length = 3;
+		if (lead == 0xE0)
+			low = 0xA0;
+		if (lead == 0xED)
+			high = 0x9F;
+	}
+	else if (lead >= 0xF0 && lead <= 0xF4)
+	{
+		length = 4;
+		if (lead == 0xF0)
+			low = 0x90;
+		if (lead == 0xF4)
+			high = 0x8F;
+	}
+	else
+		return 0;
+	if (byte (at + 1) < low || byte (at + 1) > high)
+		return 0;
+	for (size_t i = 2; i < length; ++i)
+		if (byte (at + i) < 0x80 || byte (at + i) > 0xBF)
+			return 0;
+	return length;
+}
+
+/**
+ * A JSON string literal. Plugin text is not trusted to be UTF-8 (a Latin-1 vendor name, a Windows error message): every
+ * byte that does not start a valid sequence becomes U+FFFD, and control characters are escaped.
+ */
 std::string jsonString (const std::string& text)
 {
 	std::string out = "\"";
-	for (unsigned char c : text)
+	for (size_t i = 0; i < text.size ();)
 	{
+		unsigned char c = static_cast<unsigned char> (text[i]);
+		if (c >= 0x80)
+		{
+			size_t length = utf8Sequence (text, i);
+			if (length)
+				out.append (text, i, length);
+			else
+				out += "\xEF\xBF\xBD";
+			i += length ? length : 1;
+			continue;
+		}
+		++i;
 		switch (c)
 		{
 			case '"': out += "\\\""; break;
@@ -88,7 +162,7 @@ std::string jsonString (const std::string& text)
 			case '\r': out += "\\r"; break;
 			case '\t': out += "\\t"; break;
 			default:
-				if (c < 0x20)
+				if (c < 0x20 || c == 0x7F)
 				{
 					char escaped[8];
 					std::snprintf (escaped, sizeof (escaped), "\\u%04x", c);
@@ -99,6 +173,75 @@ std::string jsonString (const std::string& text)
 		}
 	}
 	return out + "\"";
+}
+
+void appendUtf8 (std::string& out, uint32_t c)
+{
+	if (c < 0x80)
+		out += static_cast<char> (c);
+	else if (c < 0x800)
+	{
+		out += static_cast<char> (0xC0 | (c >> 6));
+		out += static_cast<char> (0x80 | (c & 0x3F));
+	}
+	else if (c < 0x10000)
+	{
+		out += static_cast<char> (0xE0 | (c >> 12));
+		out += static_cast<char> (0x80 | ((c >> 6) & 0x3F));
+		out += static_cast<char> (0x80 | (c & 0x3F));
+	}
+	else
+	{
+		out += static_cast<char> (0xF0 | (c >> 18));
+		out += static_cast<char> (0x80 | ((c >> 12) & 0x3F));
+		out += static_cast<char> (0x80 | ((c >> 6) & 0x3F));
+		out += static_cast<char> (0x80 | (c & 0x3F));
+	}
+}
+
+/** Longest plugin text (a parameter title, units, display text, program name) handed to the app, in characters. */
+constexpr size_t kMaxTextChars = 64;
+
+/**
+ * A plugin's UTF-16 String128 as UTF-8, at most kMaxTextChars characters. Reads no further than the 128 units of the
+ * buffer even when the plugin left it unterminated; a lone surrogate becomes U+FFFD.
+ */
+std::string utf8 (const Steinberg::Vst::TChar* text)
+{
+	constexpr size_t kUnits = 128;
+	std::string out;
+	size_t chars = 0;
+	for (size_t i = 0; i < kUnits && text[i] && chars < kMaxTextChars; ++i, ++chars)
+	{
+		uint32_t c = static_cast<uint16_t> (text[i]);
+		if (c >= 0xD800 && c <= 0xDBFF && i + 1 < kUnits)
+		{
+			uint32_t next = static_cast<uint16_t> (text[i + 1]);
+			if (next >= 0xDC00 && next <= 0xDFFF)
+			{
+				appendUtf8 (out, 0x10000 + ((c - 0xD800) << 10) + (next - 0xDC00));
+				++i;
+				continue;
+			}
+		}
+		appendUtf8 (out, c >= 0xD800 && c <= 0xDFFF ? 0xFFFD : c);
+	}
+	return out;
+}
+
+/**
+ * A normalized value as a JSON number. Written through the classic locale, since a plugin may switch the C locale to
+ * one with a decimal comma; never NaN or infinite, and within 0..1 as VST3 defines normalized values.
+ */
+std::string jsonUnit (double value)
+{
+	if (!std::isfinite (value))
+		value = 0;
+	std::ostringstream out;
+	out.imbue (std::locale::classic ());
+	out.precision (17);
+	out << std::clamp (value, 0.0, 1.0);
+	return out.str ();
 }
 
 /**
@@ -270,14 +413,87 @@ struct Pending
 	ParamValue value = 0;
 };
 
+using ParamBatch = std::map<uint32, std::map<ParamID, ParamValue>>;
+/** Sends one `param` event per entry, on the main thread. Defined with the instances. */
+void sendParamEvents (const ParamBatch& batch);
+/** Reads an instance's parameter list again on the main thread, so `param` knows its ids. Defined with the instances. */
+void refreshParams (uint32 id);
+
+/** At most one batch of `param` events per this many milliseconds. */
+constexpr int kParamEventMs = 30;
+
 /**
- * Receives parameter edits made in the plugin's own editor, to hand them to its processor at the next render, and
- * tells the app once that the plugin's state changed (an edit, a new preset) so it can ask for the new state.
+ * Tells the app about edits made in a plugin's own window. A drag calls performEdit on every mouse move, so values are
+ * gathered per instance and parameter and sent at most once per kParamEventMs, always with the last value. A thread
+ * of its own keeps the time, because the main thread's loop has no timer that main.cpp can use on both platforms.
+ */
+class ParamEvents
+{
+public:
+	void start ()
+	{
+		thread = std::thread ([this] { run (); });
+	}
+
+	void stop ()
+	{
+		{
+			std::lock_guard<std::mutex> lock (mutex);
+			stopping = true;
+		}
+		wake.notify_all ();
+		if (thread.joinable ())
+			thread.join ();
+	}
+
+	void add (uint32 inst, ParamID id, ParamValue value)
+	{
+		{
+			std::lock_guard<std::mutex> lock (mutex);
+			pending[inst][id] = value;
+		}
+		wake.notify_all ();
+	}
+
+private:
+	void run ()
+	{
+		std::unique_lock<std::mutex> lock (mutex);
+		for (;;)
+		{
+			wake.wait (lock, [this] { return stopping || !pending.empty (); });
+			// Gather what else arrives in this window, then send it all with the latest values.
+			if (stopping || wake.wait_for (lock, std::chrono::milliseconds (kParamEventMs), [this] { return stopping; }))
+				return;
+			auto batch = std::make_shared<ParamBatch> ();
+			batch->swap (pending);
+			lock.unlock ();
+			// The display text is the controller's, so it is read on the main thread like every other controller call.
+			ui::post ([batch] { sendParamEvents (*batch); });
+			lock.lock ();
+		}
+	}
+
+	std::mutex mutex;
+	std::condition_variable wake;
+	ParamBatch pending;
+	bool stopping = false;
+	std::thread thread;
+};
+
+ParamEvents paramEvents;
+
+/**
+ * Receives parameter edits made in the plugin's own editor, to hand them to its processor at the next render and to
+ * the app as `param` events, and tells the app once that the plugin's state changed (an edit, a new preset) so it can
+ * ask for the new state.
  */
 class EditHandler : public IComponentHandler, public IComponentHandler2
 {
 public:
 	uint32 inst = 0;
+	/** Set once the app has been told the instance is loaded, cleared when it shuts down: no parameter news outside. */
+	std::atomic<bool> live {false};
 
 	tresult PLUGIN_API beginEdit (ParamID) override { return kResultOk; }
 	tresult PLUGIN_API performEdit (ParamID id, ParamValue value) override
@@ -287,12 +503,22 @@ public:
 			edits.emplace_back (id, value);
 		}
 		markChanged ();
+		if (live)
+			paramEvents.add (inst, id, value);
 		return kResultOk;
 	}
 	tresult PLUGIN_API endEdit (ParamID) override { return kResultOk; }
-	tresult PLUGIN_API restartComponent (int32) override
+	tresult PLUGIN_API restartComponent (int32 flags) override
 	{
 		markChanged ();
+		// A new preset or new names: the app asks for the whole list again. The plugin is not called back from inside
+		// its own call; the ids are read again on the next turn of the main loop.
+		if (live && (flags & (kParamValuesChanged | kParamTitlesChanged | kParamIDMappingChanged)))
+		{
+			emit ("{\"event\":\"paramsChanged\",\"inst\":" + std::to_string (inst) + "}");
+			uint32 id = inst;
+			ui::post ([id] { refreshParams (id); });
+		}
 		return kResultOk;
 	}
 	tresult PLUGIN_API setDirty (TBool state) override
@@ -335,13 +561,14 @@ public:
 	uint32 PLUGIN_API addRef () override { return 1000; }
 	uint32 PLUGIN_API release () override { return 1000; }
 
-private:
+	/** Tells the app once, until it next reads the state, that the state changed. Safe from any thread. */
 	void markChanged ()
 	{
 		if (!changed.exchange (true))
 			emit ("{\"event\":\"changed\",\"inst\":" + std::to_string (inst) + "}");
 	}
 
+private:
 	std::mutex mutex;
 	std::vector<std::pair<ParamID, ParamValue>> edits;
 	std::atomic<bool> changed {false};
@@ -369,6 +596,16 @@ struct Instance
 	std::unique_ptr<ui::Editor> editor;
 	bool active = false;
 
+	/** Ids of the parameters the app may set (not read-only), as last read on the main thread. */
+	std::set<ParamID> writable;
+	std::mutex writableMutex;
+
+	bool canWrite (ParamID id)
+	{
+		std::lock_guard<std::mutex> lock (writableMutex);
+		return writable.count (id) > 0;
+	}
+
 	void schedule (const Pending& item)
 	{
 		auto at = std::upper_bound (pending.begin (), pending.end (), item.frame,
@@ -378,6 +615,7 @@ struct Instance
 
 	void shutDown ()
 	{
+		handler.live = false;
 		editor.reset ();
 		if (active)
 		{
@@ -423,6 +661,167 @@ void onMainThread (std::function<void ()> work)
 	});
 	std::unique_lock<std::mutex> lock (mutex);
 	done.wait (lock, [&] { return finished; });
+}
+
+/** Every parameter the controller describes, in its order; also refreshes the ids `param` accepts. Main thread. */
+std::vector<ParameterInfo> readParameterInfos (Instance& inst)
+{
+	std::vector<ParameterInfo> infos;
+	std::set<ParamID> writable;
+	if (inst.controller)
+	{
+		int32 count = inst.controller->getParameterCount ();
+		for (int32 i = 0; i < count; ++i)
+		{
+			ParameterInfo info {};
+			if (inst.controller->getParameterInfo (i, info) != kResultOk)
+				continue;
+			infos.push_back (info);
+			if (!(info.flags & ParameterInfo::kIsReadOnly))
+				writable.insert (info.id);
+		}
+	}
+	std::lock_guard<std::mutex> lock (inst.writableMutex);
+	inst.writable.swap (writable);
+	return infos;
+}
+
+void refreshParams (uint32 id)
+{
+	if (auto inst = find (id))
+		if (inst->handler.live)
+			readParameterInfos (*inst);
+}
+
+/** The plugin's own display text for a value of a parameter, or empty when it has none. Main thread. */
+std::string paramText (IEditController& controller, ParamID id, ParamValue value)
+{
+	String128 text {};
+	if (controller.getParamStringByValue (id, value, text) != kResultOk)
+		return {};
+	return utf8 (text);
+}
+
+void sendParamEvents (const ParamBatch& batch)
+{
+	for (const auto& [id, values] : batch)
+	{
+		auto inst = find (id);
+		if (!inst || !inst->handler.live || !inst->controller)
+			continue;
+		for (const auto& [param, value] : values)
+			emit ("{\"event\":\"param\",\"inst\":" + std::to_string (id) + ",\"id\":" + std::to_string (param) +
+			      ",\"value\":" + jsonUnit (value) + ",\"text\":" + jsonString (paramText (*inst->controller, param, value)) + "}");
+	}
+}
+
+/**
+ * The name of the plugin's selected program: the program-change parameter's value, mapped through the plugin's own
+ * plain conversion to an entry of its unit's program list. Without that list, the parameter's own display text.
+ * Empty (sent as null) when the plugin has no program-change parameter. Main thread.
+ */
+std::string programName (Instance& inst, const std::vector<ParameterInfo>& infos)
+{
+	auto program = std::find_if (infos.begin (), infos.end (),
+	                             [] (const ParameterInfo& info) { return (info.flags & ParameterInfo::kIsProgramChange) != 0; });
+	if (program == infos.end () || !inst.controller)
+		return {};
+	IEditController& controller = *inst.controller;
+	ParamValue value = controller.getParamNormalized (program->id);
+	FUnknownPtr<IUnitInfo> units (inst.controller);
+	if (units)
+	{
+		ProgramListID list = kNoProgramListId;
+		for (int32 i = 0, count = units->getUnitCount (); i < count; ++i)
+		{
+			UnitInfo unit {};
+			if (units->getUnitInfo (i, unit) == kResultOk && unit.id == program->unitId)
+			{
+				list = unit.programListId;
+				break;
+			}
+		}
+		for (int32 i = 0, count = units->getProgramListCount (); list != kNoProgramListId && i < count; ++i)
+		{
+			ProgramListInfo info {};
+			if (units->getProgramListInfo (i, info) != kResultOk || info.id != list)
+				continue;
+			double plain = controller.normalizedParamToPlain (program->id, value);
+			if (!std::isfinite (plain))
+				break;
+			auto index = static_cast<int64_t> (std::llround (plain));
+			String128 name {};
+			if (index >= 0 && index < info.programCount &&
+			    units->getProgramName (list, static_cast<int32> (index), name) == kResultOk)
+			{
+				std::string text = utf8 (name);
+				if (!text.empty ())
+					return text;
+			}
+			break;
+		}
+	}
+	return paramText (controller, program->id, value);
+}
+
+/** Most parameters listed by `params`: a large sampler can have thousands, and the app maps only a few. */
+constexpr size_t kMaxParams = 512;
+
+/**
+ * Replies with an instance's parameters and selected program, read on the main thread as VST3 asks. The list keeps the
+ * plugin's order and stops at kMaxParams; `count` is how many the plugin has.
+ */
+void readParams (uint32 id)
+{
+	auto inst = find (id);
+	if (!inst)
+		return;
+	ui::post ([inst] {
+		if (!inst->handler.live)
+			return;
+		auto infos = readParameterInfos (*inst);
+		std::string program = programName (*inst, infos);
+		std::string out = "{\"event\":\"params\",\"inst\":" + std::to_string (inst->id) +
+		                  ",\"program\":" + (program.empty () ? "null" : jsonString (program)) +
+		                  ",\"count\":" + std::to_string (infos.size ()) + ",\"params\":[";
+		auto flag = [] (const ParameterInfo& info, int32 bit) { return (info.flags & bit) ? "true" : "false"; };
+		for (size_t i = 0; i < infos.size () && i < kMaxParams; ++i)
+		{
+			const ParameterInfo& info = infos[i];
+			ParamValue value = inst->controller->getParamNormalized (info.id);
+			if (i)
+				out += ",";
+			out += "{\"id\":" + std::to_string (info.id) + ",\"title\":" + jsonString (utf8 (info.title)) +
+			       ",\"shortTitle\":" + jsonString (utf8 (info.shortTitle)) + ",\"units\":" + jsonString (utf8 (info.units)) +
+			       ",\"steps\":" + std::to_string (std::max<int32> (info.stepCount, 0)) +
+			       ",\"default\":" + jsonUnit (info.defaultNormalizedValue) + ",\"value\":" + jsonUnit (value) +
+			       ",\"text\":" + jsonString (paramText (*inst->controller, info.id, value)) +
+			       ",\"automate\":" + flag (info, ParameterInfo::kCanAutomate) + ",\"hidden\":" + flag (info, ParameterInfo::kIsHidden) +
+			       ",\"readOnly\":" + flag (info, ParameterInfo::kIsReadOnly) +
+			       ",\"program\":" + flag (info, ParameterInfo::kIsProgramChange) + ",\"list\":" + flag (info, ParameterInfo::kIsList) +
+			       ",\"bypass\":" + flag (info, ParameterInfo::kIsBypass) + "}";
+		}
+		emit (out + "]}");
+	});
+}
+
+/**
+ * Sets a parameter from the app: the processor gets it at `frame` like a controller, and the controller now, so the
+ * plugin's window follows. A value the host sets never comes back through performEdit, so the state is marked changed
+ * here for the app to read and keep it.
+ */
+void setParam (const std::shared_ptr<Instance>& inst, int64_t frame, ParamID param, ParamValue value)
+{
+	Pending item {frame, Pending::Param};
+	item.param = param;
+	item.value = value;
+	inst->schedule (item);
+	ui::post ([inst, param, value] {
+		if (!inst->controller || !inst->handler.live)
+			return;
+		inst->controller->setParamNormalized (param, value);
+		inst->handler.markChanged ();
+	});
 }
 
 /** Asks the plugin for a stereo main output; plugins that refuse keep their own layout. */
@@ -515,6 +914,14 @@ void loadOnMain (uint32 id, double sampleRate, int32 maxBlock, VST3::UID uid, co
 		{
 			inst->controller->setComponentHandler (&inst->handler);
 			inst->midi = FUnknownPtr<IMidiMapping> (inst->controller);
+			// The controller starts from its own defaults, not from the component's current program: hand it the
+			// component's state, as VST3 hosts do after loading, so `params` reads the values that actually play.
+			MemoryStream state;
+			if (inst->component->getState (&state) == kResultOk && state.getSize () > 0)
+			{
+				state.seek (0, IBStream::kIBSeekSet, nullptr);
+				inst->controller->setComponentState (&state);
+			}
 		}
 		preferStereo (*inst);
 		if (inst->component->getBusCount (kAudio, kOutput) > 0)
@@ -543,6 +950,7 @@ void loadOnMain (uint32 id, double sampleRate, int32 maxBlock, VST3::UID uid, co
 		}
 		inst->active = true;
 		inst->processor->setProcessing (true);
+		readParameterInfos (*inst);
 	}();
 	if (inst->active)
 	{
@@ -569,8 +977,6 @@ void loadOnMain (uint32 id, double sampleRate, int32 maxBlock, VST3::UID uid, co
 		emit ("{\"event\":\"unloaded\",\"inst\":" + std::to_string (id) + "}");
 		return;
 	}
-	// A plugin may report changes while it activates; those are not edits, and the flag must not stay latched by them.
-	inst->handler.readingState ();
 	// A controller alone does not mean a window: plugins without a custom GUI return no view.
 	bool hasEditor = false;
 	if (inst->controller)
@@ -578,6 +984,10 @@ void loadOnMain (uint32 id, double sampleRate, int32 maxBlock, VST3::UID uid, co
 		IPtr<IPlugView> view = owned (inst->controller->createView (ViewType::kEditor));
 		hasEditor = view != nullptr;
 	}
+	// A plugin may report changes while it activates or builds that view (Studio Instrument Collection reports an edit
+	// then); those are not edits, and the flag must not stay latched by them or the first real edit would go unreported.
+	inst->handler.readingState ();
+	inst->handler.live = true;
 	emit ("{\"event\":\"loaded\",\"inst\":" + std::to_string (id) + ",\"name\":" + jsonString (inst->name) +
 	      ",\"editor\":" + (hasEditor ? "true" : "false") + "}");
 }
@@ -899,6 +1309,11 @@ bool handle (const std::string& line)
 		setState (id, text);
 		return true;
 	}
+	if (command == "params")
+	{
+		readParams (id);
+		return true;
+	}
 	auto inst = find (id);
 	if (!inst)
 		return true;
@@ -937,6 +1352,15 @@ bool handle (const std::string& line)
 		item.value = std::clamp (value, 0.0, 1.0);
 		inst->schedule (item);
 	}
+	else if (command == "param")
+	{
+		ParamID param = 0;
+		double value = -1;
+		// Unknown and read-only ids, and values outside 0..1 (NaN included), are ignored.
+		if (!(in >> param >> value) || !(value >= 0 && value <= 1) || !inst->canWrite (param))
+			return true;
+		setParam (inst, frame, param, value);
+	}
 	else if (command == "alloff")
 	{
 		// Notes scheduled ahead (the loop runs ahead of the playhead) are dropped too, so stopping is silent. That
@@ -962,6 +1386,7 @@ int serve ()
 {
 	ui::init ();
 	PluginContextFactory::instance ().setPluginContext (&hostApplication);
+	paramEvents.start ();
 	std::thread reader ([] {
 		std::string line;
 		while (std::getline (std::cin, line))
@@ -980,6 +1405,7 @@ int serve ()
 		}
 		for (uint32 id : ids)
 			unload (id);
+		paramEvents.stop ();
 		ui::quit ();
 	});
 	emit ("{\"event\":\"ready\"}");
