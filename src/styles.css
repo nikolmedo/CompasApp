@@ -129,6 +129,12 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .track.armed .layer-label { color: var(--ink); }
 .sound { background: none; border: 0; padding: 0; font-size: 15px; font-weight: 700; text-align: left; border-bottom: 1px dashed #555864; border-radius: 0; }
 .sound:hover { border-bottom-color: var(--ink); }
+.sound-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.plugin-editor { padding: 0 5px; font-size: 13px; line-height: 1.4; flex: none; }
+.plugin-warning {
+  flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--orange); color: #111;
+  font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; cursor: help;
+}
 .lane {
   position: relative; height: 100%; border-radius: 6px; background-color: #17181c; overflow: hidden;
   background-image: linear-gradient(90deg, #ffffff1f 1px, transparent 1px), linear-gradient(90deg, #ffffff0b 1px, transparent 1px);
@@ -160,6 +166,10 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .picker button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 5px 8px; font-weight: 500; }
 .picker button:hover { background: #ffffff12; }
 .picker button.current { background: var(--ink); color: #111; font-weight: 700; }
+.picker .picker-tabs { grid-column: 1 / -1; display: flex; gap: 4px; border-bottom: 1px solid #ffffff1f; padding-bottom: 6px; }
+.picker .picker-tabs button { width: auto; display: inline-block; font-weight: 600; color: var(--mute); }
+.picker .picker-tabs button.on { color: var(--ink); background: #ffffff12; }
+.picker .picker-empty { grid-column: 1 / -1; }
 
 /* ---------- groove ---------- */
 

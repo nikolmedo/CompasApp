@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest'
+import vst from './vst.cjs'
+
+const { commandFor, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, MAX_RENDER_FRAMES } = vst
+
+/** A fake file system: paths ending in / are folders, others are files with a size and modification time. */
+function fakeFs(tree: Record<string, { size: number; mtimeMs: number } | 'dir'>) {
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/$/, '')
+  return {
+    readdirSync(dir: string) {
+      const base = norm(dir)
+      if (tree[base] !== 'dir') throw new Error('ENOENT')
+      const names = new Set<string>()
+      for (const key of Object.keys(tree)) if (key.startsWith(base + '/')) names.add(key.slice(base.length + 1).split('/')[0])
+      return [...names].map((name) => {
+        const kind = tree[`${base}/${name}`]
+        return { name, isFile: () => kind !== 'dir', isDirectory: () => kind === 'dir' }
+      })
+    },
+    statSync(p: string) {
+      const kind = tree[norm(p)]
+      if (!kind) throw new Error('ENOENT')
+      return kind === 'dir' ? { size: 0, mtimeMs: 1 } : kind
+    },
+  }
+}
+
+function frame(type: number, body: Buffer) {
+  const head = Buffer.alloc(5)
+  head.writeUInt32LE(body.length + 1, 0)
+  head[4] = type
+  return Buffer.concat([head, body])
+}
+
+describe('defaultFolders', () => {
+  it('uses the VST3 folders of each platform', () => {
+    expect(defaultFolders('win32', 'C:\\Users\\me')).toEqual(['C:\\Program Files\\Common Files\\VST3'])
+    expect(defaultFolders('darwin', '/Users/me')).toEqual(['/Library/Audio/Plug-Ins/VST3', '/Users/me/Library/Audio/Plug-Ins/VST3'])
+  })
+})
+
+describe('findModules', () => {
+  it('finds single-file modules and bundles, follows vendor folders, never looks inside a bundle', () => {
+    const fs = fakeFs({
+      '/vst3': 'dir',
+      '/vst3/Drums.vst3': { size: 10, mtimeMs: 1 },
+      '/vst3/Vendor': 'dir',
+      '/vst3/Vendor/Synth.vst3': 'dir',
+      '/vst3/Vendor/Synth.vst3/Contents': 'dir',
+      '/vst3/Vendor/Synth.vst3/Contents/Inner.vst3': { size: 1, mtimeMs: 1 },
+      '/vst3/readme.txt': { size: 1, mtimeMs: 1 },
+    })
+    expect(findModules('/vst3', fs).map((p: string) => p.replace(/\\/g, '/'))).toEqual(['/vst3/Drums.vst3', '/vst3/Vendor/Synth.vst3'])
+  })
+
+  it('returns nothing for a folder that does not exist', () => {
+    expect(findModules('/missing', fakeFs({}))).toEqual([])
+  })
+})
+
+describe('FrameReader', () => {
+  it('reassembles frames split across chunks and keeps several in one chunk apart', () => {
+    const a = frame(1, Buffer.from('{"event":"ready"}'))
+    const b = frame(1, Buffer.from('{"event":"loaded"}'))
+    const all = Buffer.concat([a, b])
+    const reader = new FrameReader()
+    expect(reader.push(all.subarray(0, 3))).toEqual([])
+    const frames = reader.push(all.subarray(3))
+    expect(frames.map((f: { body: Buffer }) => f.body.toString())).toEqual(['{"event":"ready"}', '{"event":"loaded"}'])
+  })
+
+  it('reads an audio frame into its instance, frame and channels', () => {
+    const body = Buffer.alloc(16 + 4 * 4)
+    body.writeUInt32LE(7, 0)
+    body.writeUInt32LE(2, 4)
+    body.writeBigInt64LE(96000n, 8)
+    ;[0.5, -0.5, 0.25, -0.25].forEach((v, i) => body.writeFloatLE(v, 16 + i * 4))
+    const [only] = new FrameReader().push(frame(2, body))
+    const audio = readAudio(only.body)
+    expect(audio.inst).toBe(7)
+    expect(audio.frame).toBe(96000)
+    expect([...audio.left]).toEqual([0.5, -0.5])
+    expect([...audio.right]).toEqual([0.25, -0.25])
+  })
+
+  it('refuses a frame longer than any reply the helper sends, before buffering it', () => {
+    const header = Buffer.alloc(5)
+    header.writeUInt32LE(64 * 1024 * 1024, 0)
+    expect(() => new FrameReader().push(header)).toThrow()
+  })
+
+  it('refuses audio whose sample count does not match its body', () => {
+    const body = Buffer.alloc(16 + 4 * 4)
+    body.writeUInt32LE(7, 0)
+    body.writeUInt32LE(3, 4)
+    expect(() => readAudio(body)).toThrow()
+    const huge = Buffer.alloc(16)
+    huge.writeUInt32LE(MAX_RENDER_FRAMES + 1, 4)
+    expect(() => readAudio(huge)).toThrow()
+  })
+})
+
+describe('HostProcess', () => {
+  it('reports a helper that could not start as stopped, once', async () => {
+    const exits: unknown[] = []
+    const host = new HostProcess('/no/such/compas-vst-host', { onExit: (code: unknown) => exits.push(code) })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(host.alive).toBe(false)
+    expect(exits).toHaveLength(1)
+  })
+})
+
+describe('parseClasses', () => {
+  it('keeps classes with a 32-digit id and a name, and drops the rest', () => {
+    const classes = parseClasses({
+      classes: [
+        { id: 'ABCDEF019182FAEB4149526D4D755379', name: 'DrumSynth', vendor: 'AIR Music Technology', subCategories: 'Instrument|Synth' },
+        { id: 'not-an-id', name: 'Broken' },
+        { id: 'A77EA27C1F184322BBD2AD9373A2B7A0', name: '' },
+      ],
+    })
+    expect(classes).toEqual([
+      { id: 'ABCDEF019182FAEB4149526D4D755379', name: 'DrumSynth', vendor: 'AIR Music Technology', subCategories: 'Instrument|Synth' },
+    ])
+    expect(parseClasses({ error: 'could not load' })).toEqual([])
+  })
+
+  it('tells instruments from effects by their sub-categories', () => {
+    expect(isInstrument({ subCategories: 'Instrument|Synth' })).toBe(true)
+    expect(isInstrument({ subCategories: 'Fx|Delay' })).toBe(false)
+  })
+})
+
+describe('scanFolders', () => {
+  const synth = { id: 'A77EA27C1F184322BBD2AD9373A2B7A0', name: 'mda Piano', vendor: 'mda', subCategories: 'Instrument|Synth' }
+  const delay = { id: 'B77EA27C1F184322BBD2AD9373A2B7A0', name: 'Delay', vendor: 'mda', subCategories: 'Fx|Delay' }
+
+  it('lists instruments only, and loads a module again only when it changed', async () => {
+    const tree: Record<string, { size: number; mtimeMs: number } | 'dir'> = {
+      '/vst3': 'dir',
+      '/vst3/mda.vst3': { size: 10, mtimeMs: 5 },
+    }
+    const scanned: string[] = []
+    const scan = async (p: string) => {
+      scanned.push(p)
+      return { classes: [synth, delay] }
+    }
+    const first = await scanFolders(['/vst3'], {}, scan, fakeFs(tree))
+    expect(first.plugins.map((p: { name: string }) => p.name)).toEqual(['mda Piano'])
+    expect(first.plugins[0].folder).toBe('/vst3')
+
+    const again = await scanFolders(['/vst3'], first.cache, scan, fakeFs(tree))
+    expect(scanned).toHaveLength(1)
+    expect(again.plugins).toEqual(first.plugins)
+
+    tree['/vst3/mda.vst3'] = { size: 11, mtimeMs: 6 }
+    await scanFolders(['/vst3'], again.cache, scan, fakeFs(tree))
+    expect(scanned).toHaveLength(2)
+  })
+
+  it('remembers a module that failed, without listing it', async () => {
+    const tree = { '/vst3': 'dir' as const, '/vst3/bad.vst3': { size: 1, mtimeMs: 1 } }
+    const result = await scanFolders(['/vst3'], {}, async () => ({ error: 'crashed' }), fakeFs(tree))
+    expect(result.plugins).toEqual([])
+    expect(Object.values(result.cache)[0]).toMatchObject({ error: 'crashed' })
+  })
+
+  it('tries a failed module again when asked to, and keeps it failed on an ordinary list', async () => {
+    const tree = { '/vst3': 'dir' as const, '/vst3/slow.vst3': { size: 1, mtimeMs: 1 } }
+    const failed = await scanFolders(['/vst3'], {}, async () => ({ error: 'timed out' }), fakeFs(tree))
+    const ok = async () => ({ classes: [synth] })
+    const listed = await scanFolders(['/vst3'], failed.cache, ok, fakeFs(tree))
+    expect(listed.plugins).toEqual([])
+    const retried = await scanFolders(['/vst3'], failed.cache, ok, fakeFs(tree), { retryFailed: true })
+    expect(retried.plugins.map((p: { name: string }) => p.name)).toEqual(['mda Piano'])
+  })
+})
+
+describe('commandFor', () => {
+  it('turns stream messages into commands for their own instance only', () => {
+    expect(commandFor(3, { t: 'render', frame: 4096, frames: 256 })).toBe('render 3 4096 256')
+    expect(commandFor(3, { t: 'note', frame: 1000.4, on: true, pitch: 60, velocity: 0.8 })).toBe('note 3 1000 on 60 0.8000')
+    expect(commandFor(3, { t: 'note', frame: 1200, on: false, pitch: 60, velocity: 0 })).toBe('note 3 1200 off 60 0.0000')
+    expect(commandFor(3, { t: 'cc', frame: 0, controller: 64, value: 1 })).toBe('cc 3 0 64 1.00000')
+    expect(commandFor(3, { t: 'alloff', frame: 10 })).toBe('alloff 3 10')
+    expect(commandFor(3, { t: 'tempo', bpm: 128 })).toBe('tempo 128.000')
+  })
+
+  it('refuses anything out of range or not a stream message, so no text from the page reaches the helper', () => {
+    expect(commandFor(3, { t: 'load', frame: 0 })).toBeNull()
+    expect(commandFor(3, { t: 'note', frame: 0, on: true, pitch: 128, velocity: 1 })).toBeNull()
+    expect(commandFor(3, { t: 'note', frame: 0, on: true, pitch: '60\nquit', velocity: 1 })).toBeNull()
+    expect(commandFor(3, { t: 'render', frame: -1, frames: 256 })).toBeNull()
+    expect(commandFor(3, { t: 'render', frame: 0, frames: 100000 })).toBeNull()
+    expect(commandFor(3, { t: 'cc', frame: 0, controller: 64, value: 2 })).toBeNull()
+    expect(commandFor(3, 'quit')).toBeNull()
+    expect(commandFor(3, { t: 'tempo', bpm: 1000 })).toBeNull()
+    expect(commandFor(3, { t: 'render', frame: 0, frames: MAX_RENDER_FRAMES + 1 })).toBeNull()
+  })
+})
+
+describe('CrashGuard', () => {
+  const PIANO = 'A77EA27C1F184322BBD2AD9373A2B7A0'
+  const SYNTH = 'B77EA27C1F184322BBD2AD9373A2B7A0'
+
+  it('blocks a plugin that took the helper down twice while loading, and only that one', () => {
+    const guard = new CrashGuard(2)
+    guard.crashed([PIANO])
+    expect(guard.blocked(PIANO)).toBe(false)
+    guard.crashed([PIANO, SYNTH])
+    expect(guard.blocked(PIANO)).toBe(true)
+    expect(guard.blocked(SYNTH)).toBe(false)
+  })
+
+  it('gives every plugin another chance after a rescan', () => {
+    const guard = new CrashGuard(2)
+    guard.crashed([PIANO])
+    guard.crashed([PIANO])
+    guard.clear()
+    expect(guard.blocked(PIANO)).toBe(false)
+  })
+})

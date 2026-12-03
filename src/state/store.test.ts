@@ -285,6 +285,23 @@ describe('saving', () => {
   })
 })
 
+describe('library setting', () => {
+  it('starts on both libraries, keeps a saved choice and drops a value it does not know', async () => {
+    expect((await startStore()).store.get().library).toBe('both')
+    expect((await startStore({ library: 'external' })).store.get().library).toBe('external')
+    expect((await startStore({ library: 'everything' })).store.get().library).toBe('both')
+  })
+
+  it('persists a change, and never persists the plugin list the main process reports', async () => {
+    vi.useFakeTimers()
+    const { store, storage } = await startStore()
+    store.set({ library: 'own', plugins: [{ id: 'A77EA27C1F184322BBD2AD9373A2B7A0', name: 'mda Piano', vendor: 'mda' }] })
+    vi.advanceTimersByTime(500)
+    expect(stored(storage).library).toBe('own')
+    expect(stored(storage).plugins).toBeUndefined()
+  })
+})
+
 describe('the side panel in Play', () => {
   it('drops the Guide tab when Learn is turned off in Setup, in both modes, and brings it back when it is on', async () => {
     const { store } = await startStore()

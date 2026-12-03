@@ -4,6 +4,7 @@ import { useLesson } from './lessons/runner'
 import { connectMidi, dismissToast, keyDown, keyUp, padDown, padUp, redo, releaseAllUiInputs, setOctave, togglePlay, toggleRecord, undo } from './state/performer'
 import { useShallow } from 'zustand/react/shallow'
 import { set, useStore, visibleViews } from './state/store'
+import { initPlugins } from './state/plugins'
 import { installUpdate, startUpdateChecks } from './state/updates'
 import { Controller } from './ui/Controller'
 import { Groove } from './ui/Groove'
@@ -156,6 +157,10 @@ export function App() {
   const lang = useStore((s) => s.lang)
   useComputerKeyboard()
   useEffect(() => void connectMidi(), [])
+  useEffect(() => {
+    void initPlugins()
+  }, [])
+
   useEffect(() => {
     let stop: (() => void) | undefined
     let cancelled = false

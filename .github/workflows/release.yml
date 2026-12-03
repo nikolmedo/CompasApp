@@ -39,6 +39,9 @@ jobs:
             manifest: ''
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The VST3 SDK the plugin host helper is built from.
+          submodules: true
 
       - uses: actions/setup-node@v7
         with:
@@ -68,6 +71,20 @@ jobs:
 
       - name: Build the app
         run: npm run build
+
+      # The helper that hosts VST3 plugins ships in resources/vst-host (extraResources in package.json).
+      # Windows ships the x64 helper in both installers: on Windows on ARM it runs emulated and loads the x64
+      # plugins most vendors ship. macOS ships one universal binary in both disk images.
+      - name: Build the plugin host
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S native -B native/build -A x64
+          else
+            cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          fi
+          cmake --build native/build --config Release
+          cmake --install native/build --config Release --prefix native/out
 
       # macOS builds are signed and notarized when the signing secrets exist.
       # Without them the build is unsigned, which still runs after the user

@@ -1,12 +1,51 @@
 import { useState } from 'react'
 import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
+import { soundName } from '../audio/sounds'
+import { LIBRARIES, type Library } from '../core/plugins'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi, disconnectMidi } from '../state/performer'
+import { choosePluginFolder, clearPluginFolder, rescanPlugins } from '../state/plugins'
 import { set, setTabShown, useStore, type Lang, type LearnTarget } from '../state/store'
 import { checkForUpdates, installUpdate } from '../state/updates'
 
 const sameTarget = (a: LearnTarget | null, b: LearnTarget) =>
   a !== null && a.type === b.type && (a.type === 'action' ? a.id === (b as typeof a).id : a.index === (b as typeof a).index)
+
+/** Which instrument library the pickers offer, and where Compas looks for VST3 plugins. */
+function Plugins() {
+  const t = useT()
+  const library = useStore((s) => s.library)
+  const plugins = useStore((s) => s.plugins)
+  const folder = useStore((s) => s.pluginFolder)
+  const scan = useStore((s) => s.pluginScan)
+  const failures = useStore((s) => s.pluginFailures)
+  const labels: Record<Library, string> = { both: t('libraryBoth'), own: t('libraryOnlyOwn'), external: t('libraryOnlyExternal') }
+  const status =
+    scan === 'scanning' ? t('pluginScanning')
+      : scan === 'unavailable' ? t('pluginsUnavailable')
+        : plugins.length ? t('pluginsFound').replace('{count}', String(plugins.length)) : t('pluginsNone')
+  return (
+    <>
+      <h3>{t('library')}</h3>
+      <select aria-label={t('library')} value={library} onChange={(e) => set({ library: e.target.value as Library })}>
+        {LIBRARIES.map((choice) => <option key={choice} value={choice}>{labels[choice]}</option>)}
+      </select>
+      <p className="hint">{t('libraryHint')}</p>
+      <h3>{t('pluginFolders')}</h3>
+      <p className="hint">{t('pluginFoldersHint')}</p>
+      <p className="mono">{folder ?? t('pluginFolderNone')}</p>
+      <div className="row">
+        <button type="button" disabled={scan === 'scanning' || scan === 'unavailable'} onClick={() => void choosePluginFolder()}>{t('pluginFolderChoose')}</button>
+        {folder && <button type="button" disabled={scan === 'scanning'} onClick={() => void clearPluginFolder()}>{t('pluginFolderClear')}</button>}
+        <button type="button" disabled={scan === 'scanning' || scan === 'unavailable'} onClick={() => void rescanPlugins()}>{t('pluginRescan')}</button>
+      </div>
+      <p className="hint" role="status">{status}</p>
+      {Object.entries(failures).map(([sound, failure]) => (
+        <p key={sound} className="error">{t(failure).replace('{name}', soundName(sound, plugins, t('pluginUnknown')))}</p>
+      ))}
+    </>
+  )
+}
 
 function Device() {
   const t = useT()
@@ -120,6 +159,7 @@ function Options() {
       <p className="hint">{t('showGrooveHint')}</p>
       <label className="check"><input type="checkbox" checked={showLessons} onChange={(e) => setTabShown('learn', e.target.checked)} />{t('showLessons')}</label>
       <p className="hint">{t('showLessonsHint')}</p>
+      <Plugins />
       <h3>MPK</h3>
       <label className="check"><input type="checkbox" checked={deviceDisplay} onChange={(e) => set({ deviceDisplay: e.target.checked })} />{t('deviceDisplay')}</label>
       <p className="hint">{t('deviceDisplayHint')}</p>

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  Windows and macOS · works offline · English and Spanish · no account, no plugins, no setup wizard
+  Windows and macOS · works offline · English and Spanish · no account, no setup wizard
 </p>
 
 ![Compas playing a four-bar loop while a C major chord is held](docs/screenshots/play.png)
@@ -84,6 +84,10 @@ The same engine with every control visible: arpeggiator with seven modes, swing,
 
 ![Pro mode with the arpeggiator pattern editor open](docs/screenshots/pro.png)
 
+### Your own VST3 instruments
+
+Instrument plugins (VST3) installed on your computer show up in the sound picker next to the app's own sounds, in a **Built-in** and an **External** tab. Compas looks in your system's standard VST3 folder and in one more folder you choose in Setup, where you can also pick which library the pickers show: the app's, the external one, or both. A plugin plays like any instrument, live, in the loop and in Groove, through the app's own mix, and the small window button next to its name opens the plugin's own editor when it has one. Plugins run in a separate process, so one that crashes stops making sound instead of taking the app down; the next note starts it again.
+
 ### It speaks MPK mini IV
 
 In DAW mode the controller and the app stay in sync in both directions.
@@ -148,7 +152,16 @@ npm run dist:win   # Windows installer, run on Windows
 npm run dist:mac   # macOS dmg, run on a Mac
 ```
 
-Output goes to `release/`.
+Output goes to `release/`. To include VST3 support, build the plugin host first (CMake and a C++ compiler: Visual Studio 2022 Build Tools on Windows, Xcode on macOS):
+
+```bash
+git submodule update --init
+cmake -S native -B native/build -A x64        # on macOS leave out -A x64
+cmake --build native/build --config Release
+cmake --install native/build --config Release --prefix native/out
+```
+
+Without `native/out` the installer is built without it and the app reports that plugins are unavailable.
 
 ### Publishing a release
 
@@ -166,7 +179,9 @@ Installed apps see a new release once its installer for their platform is attach
 - **ARP, LATCH and NOTE REPEAT are not mirrored.** The controller does not report those buttons to the computer. They work on the device as usual.
 - **Chord and Scale are mirrored as toggles.** The controller sends the same message for on and off, so if the two ever disagree, press the on-screen button once.
 - **Using a custom preset on the MPK?** Setup has MIDI learn for pads, knobs and buttons, plus a monitor that shows every message the device sends.
-- **macOS builds are produced by CI but have not been tested** on a Mac yet.
+- **VST3 only.** AAX plugins run only inside Pro Tools, and VST2 can no longer be licensed by new hosts. A plugin layer is left out of **Export audio (WAV)**; export MIDI to render that part in a DAW. Live notes on a plugin sound about 45 ms later than on the app's own sounds (the audio is computed ahead of the playhead); notes in the loop are on time.
+- **On Windows on ARM** Compas hosts the x64 version of your plugins, which most vendors ship.
+- **macOS builds are produced by CI but have not been tested** on a Mac yet. That includes VST3 hosting there.
 
 ## Under the hood
 
