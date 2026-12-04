@@ -196,6 +196,21 @@ describe('plugin parameters on the knobs', () => {
     expect(titles(knobParams([param('Verb Size'), param('ECHO')])).slice(4, 6)).toEqual(['Verb Size', 'ECHO'])
   })
 
+  it('puts Macro 8 on Reverb and Macro 7 on Delay when the plugin names neither, as AIR instruments lay out their panel', () => {
+    // Studio Instrument Collection lists only "Keys - Macro 1..8"; its TubeSynth panel shows them as Cutoff, Resonance,
+    // Attack, Release, Osc 1 Shape, Osc 2 Shape, Delay and Reverb.
+    const macros = Array.from({ length: 8 }, (_, index) => param(`Keys - Macro ${index + 1}`, { shortTitle: 'Keys - M' }))
+    const knobs = knobParams(macros)
+    expect(knobs.slice(0, 4).map((knob) => knob?.title)).toEqual(['Keys - Macro 1', 'Keys - Macro 2', 'Keys - Macro 3', 'Keys - Macro 4'])
+    expect(knobs[4]).toMatchObject({ id: macros[7].id, title: 'Reverb', shortTitle: 'Reverb' })
+    expect(knobs[5]).toMatchObject({ id: macros[6].id, title: 'Delay', shortTitle: 'Delay' })
+    expect(knobs.slice(6)).toEqual([null, null])
+    // A plugin that names its own reverb or delay keeps them on those knobs, and its macros stay where they were.
+    expect(titles(knobParams([...macros, param('Delay Time')])).slice(4, 6)).toEqual(['Reverb', 'Delay Time'])
+    // "Macro 17" is not Macro 7, and a macro the user may not edit is not taken.
+    expect(titles(knobParams([param('Macro 17'), param('Macro 7', { readOnly: true })])).slice(4, 6)).toEqual([null, null])
+  })
+
   it('leaves the knobs a plugin has no parameter for, and the volume knobs, to the app', () => {
     expect(titles(knobParams([param('Volume'), param('Tune')]))).toEqual(['Volume', 'Tune', null, null, null, null, null, null])
     expect(knobParams([])).toEqual([null, null, null, null, null, null, null, null])

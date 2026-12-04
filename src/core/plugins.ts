@@ -165,20 +165,30 @@ const REVERB_KNOB = 4
 const DELAY_KNOB = 5
 const REVERB_TITLE = /reverb|verb|room/i
 const DELAY_TITLE = /delay|echo/i
+// AIR's instruments (Studio Instrument Collection) give a host only eight macros, and their panels put Delay and
+// Reverb on the last two. A plugin that names neither gets those two on the knobs; on another layout they may be
+// other controls, a trade the user chose over picking a parameter per knob.
+const REVERB_MACRO = /\bmacro\s*8$/i
+const DELAY_MACRO = /\bmacro\s*7$/i
 
 /**
  * The parameter each knob drives on a plugin, by knob index, or null where the knob keeps its app meaning. Tone,
  * Resonance, Attack and Release act only on the app's own voices, so on a plugin they take its first four editable
- * parameters in the plugin's order. Reverb and Delay take the plugin's own reverb or delay when it has one, so the
- * effect is not doubled by the app's send. The volume knobs always stay the app's.
+ * parameters in the plugin's order. Reverb and Delay take the plugin's own reverb or delay when it has one, else its
+ * Macro 8 and Macro 7 under those names, so the effect is not doubled by the app's send. The volume knobs always
+ * stay the app's.
  */
 export function knobParams(params: readonly PluginParam[]): (PluginParam | null)[] {
   const editable = params.filter(isEditableParam)
   const titled = (pattern: RegExp) => editable.find((param) => pattern.test(param.title) || pattern.test(param.shortTitle)) ?? null
-  const reverb = titled(REVERB_TITLE)
-  const delay = titled(DELAY_TITLE)
+  const macro = (pattern: RegExp, title: string) => {
+    const found = editable.find((param) => pattern.test(param.title.trim()))
+    return found ? { ...found, title, shortTitle: title } : null
+  }
+  const reverb = titled(REVERB_TITLE) ?? macro(REVERB_MACRO, 'Reverb')
+  const delay = titled(DELAY_TITLE) ?? macro(DELAY_MACRO, 'Delay')
   // A parameter on the Reverb or Delay knob is not also one of the first four, so no two knobs fight over it.
-  const rest = editable.filter((param) => param !== reverb && param !== delay)
+  const rest = editable.filter((param) => param.id !== reverb?.id && param.id !== delay?.id)
   const knobs: (PluginParam | null)[] = Array.from({ length: KNOB_COUNT }, (_, index) => (index < PLUGIN_KNOBS ? rest[index] ?? null : null))
   knobs[REVERB_KNOB] = reverb
   knobs[DELAY_KNOB] = delay
