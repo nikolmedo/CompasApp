@@ -90,7 +90,7 @@ Instrument plugins (VST3) installed on your computer show up in the sound picker
 
 The pads can play a plugin too: choose one for the drum layer (or the Groove kit) in the **External** tab, and pad 1 to 16 play notes 36 to 51, the General MIDI drum notes most drum plugins answer to. Each layer runs its own copy of its plugin, so two layers can use the same plugin with different presets. The sound you set in a plugin's editor is kept with its layer: after a restart, and inside saved songs. A layer that switches to another sound forgets its plugin settings.
 
-On a layer playing a plugin, the Tone, Resonance, Attack and Release knobs turn the plugin's own first four parameters, and the knobs show their names (hover one, or look at the screen, for the plugin's own value); double-click a knob for the plugin's default. Reverb and Delay turn the plugin's own reverb or delay when it has one, and otherwise keep the app's. When the plugin names the sound it has selected, the layer shows that name next to the plugin's.
+On a layer playing a plugin, the Tone, Resonance, Attack and Release knobs turn the plugin's own first four parameters, and the knobs show their names (hover one, or look at the screen, for the plugin's own value); double-click a knob for the plugin's default. Reverb and Delay turn the plugin's own reverb or delay when it has one. A plugin that only offers macros, like AIR's Studio Instrument Collection, gets Macro 8 on Reverb and Macro 7 on Delay, where its panels put them; in a preset that uses those macros for something else, the knobs turn that instead. A plugin with neither keeps the app's. When the plugin names the sound it has selected, the layer shows that name next to the plugin's.
 
 ### It speaks MPK mini IV
 

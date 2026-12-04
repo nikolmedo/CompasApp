@@ -71,6 +71,13 @@ function banksInUse(state: State): string[] {
   return [...new Set([...loop, ...groove, ...banksFor('drums', state.groove.kit)])]
 }
 
+// The engine, and with it the plugin rack, would otherwise start at the first note, so a layer's plugin and its
+// window would wait until something is played on it. Once the installed plugins are known (main can only open a
+// listed one) and any layer uses one, the engine starts and the rack opens them. Electron needs no gesture for audio.
+useStore.subscribe((state) => {
+  if (!engine && state.pluginScan === 'ready' && pluginChannels(state).size > 0) audio()
+})
+
 useStore.subscribe((state, previous) => {
   if (engine && (state.tracks !== previous.tracks || state.groove !== previous.groove)) void loadBanks(banksInUse(state))
 })
