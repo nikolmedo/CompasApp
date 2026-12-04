@@ -80,7 +80,7 @@ The **Groove** tab is a groovebox-style sequencer with its own song, apart from 
 - There is no on-screen keyboard here: the eight knobs sit in a row with what each one does and where it stands, for the synth track you pick above them.
 - The **File** menu at the right end of the top bar saves, opens and exports. **Save** writes a `.compas` project file that opens back in Groove (one saved from Tocar opens in Tocar). **Song WAV** and **Part WAV** render the audio without playing it, plugin tracks included: each plugin is rendered by a separate copy opened from its current sound.
 
-![Groove with a pattern on all seven tracks, the first synth track picked](docs/screenshots/groove.png)
+![Groove playing a song of two parts, A twice then B then A, with part A open on all seven tracks and the knob strip below](docs/screenshots/groove.png)
 
 ### Pro mode when you are ready
 
@@ -126,7 +126,7 @@ In DAW mode the controller and the app stay in sync in both directions.
 
 The whole on-screen controller also works with a mouse and the computer keyboard, so you can use Compas with no hardware at all.
 
-![Setup view with the detected ports, options and control assignment](docs/screenshots/setup.png)
+![The Device section of Setup with the detected ports and the MPK screen and light options](docs/screenshots/setup.png)
 
 ## Quick start
 
@@ -192,7 +192,7 @@ Installed apps see a new release once its installer for their platform is attach
 ## Good to know
 
 - **Recorded and synthesized sounds.** 57 instruments and 16 drum kits ship inside the app and work offline. The grand piano, harpsichord, vibraphone, marimba, glockenspiel, kalimba, concert harp, string section, pizzicato strings, upright bass, flute, clarinet, tenor sax, trumpet and French horn play real recordings from the CC0 libraries VCSL and VSCO 2 CE (see [CREDITS.md](CREDITS.md)), and the room, rock, jazz and Latin kits play recorded snares, hats, toms, cymbals and hand percussion. The rest (electric pianos, organs, guitars, electric and synth basses, synths, pads, choirs and FX, some with their own tremolo, phaser, auto-wah or bitcrusher, and the electronic kits) are synthesized in the app. You can load your own audio files onto the pads, or a whole folder of your own instruments and kits (see [Your own sounds](#your-own-sounds)).
-- **Everything is saved.** Settings, lessons completed, your loop and your Groove song are kept on your computer, across restarts and updates. **Save** (in the Project panel, or in Groove) writes a `.compas` project file with the loop and the Groove song, which opens in the view it was saved from; older `.compas.json` files still open, and one without a Groove song leaves your current one as it is. A Groove pattern from before parts existed becomes part A. Groove and Learn can be turned off in Setup, under Tabs; turning one off keeps what it holds.
+- **Everything is saved.** Settings, lessons completed, your loop and your Groove song are kept on your computer, across restarts and updates. **Save** (in the Project panel, or the **File** menu in Groove) writes a `.compas` project file with the loop and the Groove song, which opens in the view it was saved from; older `.compas.json` files still open, and one without a Groove song leaves your current one as it is. A Groove pattern from before parts existed becomes part A. Groove and Learn can be turned off in **Setup → General**, under Tabs; turning one off keeps what it holds.
 - **Scale, Chord and Arp run on the controller.** With the MPK connected, the notes arrive already processed. The app versions apply to on-screen playing, or to the MPK if you turn that on in Setup.
 - **ARP, LATCH and NOTE REPEAT are not mirrored.** The controller does not report those buttons to the computer. They work on the device as usual.
 - **Chord and Scale are mirrored as toggles.** The controller sends the same message for on and off, so if the two ever disagree, press the on-screen button once.
