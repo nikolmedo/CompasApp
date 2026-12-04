@@ -1,15 +1,18 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { CATEGORIES, INSTRUMENTS, KITS, kitById, padNames, soundName } from '../audio/sounds'
+import { userSound } from '../core/userSounds'
 import { isPluginSound, openingTab, pickerTabs, pluginSound, type SoundTab } from '../core/plugins'
 import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
+import { PAGE_STEPS, partLength, songSteps } from '../core/groove'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import {
   analyser, clearTrack, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
+import { GrooveFileMenu } from './FileMenu'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
-import { set, updateTrack, useStore } from '../state/store'
+import { KNOBS, layerKnobs, PADS_VOLUME_KNOB, set, updateTrack, useStore } from '../state/store'
 
 /** Subtle output level meter driven directly from the audio analyser without React re-renders. */
 function LevelMeter() {
@@ -55,9 +58,9 @@ export function Transport() {
   const metronome = useStore((s) => s.metronome)
   const quantize = useStore((s) => s.quantize)
   const timingAssist = useStore((s) => s.timingAssist)
-  // Groove has its own pattern length; the loop's bars, quantize and assist do not apply there.
+  // Groove has its own length, the part's or the whole song's; the loop's bars, quantize and assist do not apply there.
   const grooveView = useStore((s) => s.view === 'groove')
-  const span = useStore((s) => (s.view === 'groove' ? s.groove.length / 16 : s.bars))
+  const span = useStore((s) => (s.view === 'groove' ? (s.grooveMode === 'song' ? songSteps(s.groove) : partLength(s.groove)) / PAGE_STEPS : s.bars))
   const canUndo = useStore((s) => s.canUndo)
   const canRedo = useStore((s) => s.canRedo)
   const readout = useRef<HTMLSpanElement>(null)
@@ -159,6 +162,7 @@ export function Transport() {
       </div>}
 
       <LevelMeter />
+      {grooveView && <GrooveFileMenu />}
     </div>
   )
 }
@@ -167,6 +171,7 @@ function SoundPicker({ track }: { track: Track }) {
   const t = useT()
   const library = useStore((s) => s.library)
   const plugins = useStore((s) => s.plugins)
+  const userSounds = useStore((s) => s.userSounds)
   const id = `picker-${track.id}`
   const drums = track.kind === 'drums'
   const tabs = pickerTabs(library, plugins.length)
@@ -178,15 +183,20 @@ function SoundPicker({ track }: { track: Track }) {
   const current = program ? `${named} · ${program}` : named
   // Choosing is silent: the next note played is the preview.
   const choose = (sound: string) => selectSound(track.id, sound)
+  // The player's own sounds from the sound folder head the app's own library, kits for drums, instruments otherwise.
+  const mine = userSounds.filter((sound) => (sound.kind === 'kit') === drums).map((sound) => ({ id: userSound(sound.id), name: sound.name }))
   const groups =
     shown === 'external'
       ? plugins.length ? [{ title: t('libraryExternal'), items: plugins.map((plugin) => ({ id: pluginSound(plugin.id), name: plugin.name })) }] : []
-      : drums
-        ? [{ title: t('kits'), items: KITS.map((kit) => ({ id: kit.id, name: kit.name })) }]
-        : CATEGORIES.map((category) => ({
-            title: t(category),
-            items: INSTRUMENTS.filter((instrument) => instrument.category === category),
-          }))
+      : [
+          ...(mine.length ? [{ title: t('mySounds'), items: mine }] : []),
+          ...(drums
+            ? [{ title: t('kits'), items: KITS.map((kit) => ({ id: kit.id, name: kit.name })) }]
+            : CATEGORIES.map((category) => ({
+                title: t(category),
+                items: INSTRUMENTS.filter((instrument) => instrument.category === category),
+              }))),
+        ]
   return (
     <>
       <span className="sound-row">
@@ -416,6 +426,13 @@ const Lane = memo(
 const EMPTY: ReadonlySet<number> = new Set()
 
 /** The loop: one row for the pads and three layers for the keys, each with its own sound. */
+/** A layer's volume knob (the pads' for the drums), shown on every layer since the knob itself shows only the armed one's. */
+function LayerVolume({ track }: { track: Track }) {
+  const t = useT()
+  const value = useStore((s) => (track.kind === 'drums' ? s.knobs[PADS_VOLUME_KNOB] : layerKnobs(s, track)[KNOBS.indexOf('keysVolume')]))
+  return <small className="layer-volume mono" title={t('volume')}>{t('volumeShort')} {Math.round(value * 100)}%</small>
+}
+
 export function Tracks() {
   const t = useT()
   const tracks = useStore((s) => s.tracks)
@@ -526,13 +543,16 @@ export function Tracks() {
                 onClick={() => set({ armed: track.id })}
               />
               <div className="who">
-                {isDrums ? (
-                  <strong>{t('drums')}</strong>
-                ) : (
-                  <button type="button" className="layer-label" onClick={() => set({ armed: track.id })} title={isArmed ? t('armed') : t('arm')}>
-                    {`${t('layer')} ${layer}`}
-                  </button>
-                )}
+                <div className="who-head">
+                  {isDrums ? (
+                    <strong>{t('drums')}</strong>
+                  ) : (
+                    <button type="button" className="layer-label" onClick={() => set({ armed: track.id })} title={isArmed ? t('armed') : t('arm')}>
+                      {`${t('layer')} ${layer}`}
+                    </button>
+                  )}
+                  <LayerVolume track={track} />
+                </div>
                 <SoundPicker track={track} />
               </div>
               <Lane track={track} beats={bars * 4} editing={editing} selection={selection} onSelect={setSelection} />

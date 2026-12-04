@@ -374,9 +374,16 @@ export interface LoopFields {
 
 export interface ValidatedSong extends LoopFields {
   tracks: Track[]
-  /** The Groove pattern, only when the file has a valid one: files saved before it was written have none. */
+  /** The Groove song, only when the file has a valid one: files saved before it was written have none. */
   groove?: Groove
+  /** The view the file was saved from. Files saved before it was written have none. */
+  kind?: SongKind
 }
+
+/** A project file is saved from the loop (Tocar) or from Groove, and opens in that view. */
+export type SongKind = 'loop' | 'groove'
+/** The extension of project files. Older ones were saved as `.compas.json` and still open. */
+export const SONG_EXTENSION = '.compas'
 
 /** Longest loop, in bars. A first take that runs longer is cut here. */
 export const MAX_BARS = 16
@@ -485,7 +492,7 @@ export function validateLoop(raw: Record<string, unknown>, fallbackTracks?: read
   return result
 }
 
-/** Validates and sanitizes an imported `.compas.json` file. Returns null if malformed. */
+/** Validates and sanitizes an imported `.compas` (or older `.compas.json`) file. Returns null if malformed. */
 export function validateSong(raw: unknown): ValidatedSong | null {
   if (!raw || typeof raw !== 'object') return null
   const song = raw as Record<string, unknown>
@@ -495,6 +502,7 @@ export function validateSong(raw: unknown): ValidatedSong | null {
   const result: ValidatedSong = { tracks, ...loop }
   const groove = song.groove === undefined ? null : validateGroove(song.groove)
   if (groove) result.groove = groove
+  if (song.kind === 'loop' || song.kind === 'groove') result.kind = song.kind
   return result
 }
 

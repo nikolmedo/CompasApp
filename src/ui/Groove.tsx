@@ -2,16 +2,19 @@ import { useEffect, useRef } from 'react'
 import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames, soundName } from '../audio/sounds'
 import { cssColor } from '../core/display'
 import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
-import { GROOVE_LENGTHS, PAGE_STEPS, type GrooveTrack } from '../core/groove'
+import { userSound } from '../core/userSounds'
+import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, type GrooveStep } from '../core/groove'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
-  clearGrooveStep, clearGrooveTrack, grooveCell, grooveTrackName, positionBeats, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit,
-  setGrooveLength, setGroovePage, toggleGrooveMute,
+  addGroovePart, clearGrooveStep, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
+  renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
+  setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute,
 } from '../state/performer'
+import { Info } from './Info'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
-import { set, useStore } from '../state/store'
+import { KNOBS, PADS_VOLUME_KNOB, set, useStore } from '../state/store'
 import { Controller } from './Controller'
 
 const STEPS_PER_BEAT = 4
@@ -32,6 +35,8 @@ function SoundSelect({ sound, onChange, kits = false, label, channelId }: {
   const library = useStore((s) => s.library)
   const plugins = useStore((s) => s.plugins)
   const program = useStore((s) => (isPluginSound(sound) ? s.pluginParams[channelId]?.program ?? null : null))
+  const userSounds = useStore((s) => s.userSounds)
+  const mine = userSounds.filter((item) => (item.kind === 'kit') === kits)
   // The chosen plugin's entry carries its selected program, as the loop's layers show it.
   const withProgram = (value: string, name: string) => (program && value === sound ? `${name} · ${program}` : name)
   const tabs = pickerTabs(library, plugins.length)
@@ -45,6 +50,11 @@ function SoundSelect({ sound, onChange, kits = false, label, channelId }: {
       title={program ? withProgram(sound, soundName(sound, plugins, t('pluginUnknown'))) : undefined}
       onChange={(e) => onChange(e.target.value)}
     >
+      {own && mine.length > 0 && (
+        <optgroup label={t('mySounds')}>
+          {mine.map((item) => <option key={item.id} value={userSound(item.id)}>{item.name}</option>)}
+        </optgroup>
+      )}
       {own && kits && (
         <optgroup label={t('kits')}>
           {KITS.map((kit) => <option key={kit.id} value={kit.id}>{kit.name}</option>)}
@@ -67,21 +77,33 @@ function SoundSelect({ sound, onChange, kits = false, label, channelId }: {
   )
 }
 
-/** Lights the column of the step being played, outside React: it moves sixteen times a bar. */
-function usePlayhead(grid: React.RefObject<HTMLDivElement | null>, length: number) {
+/** Steps the grid shows at a time: two pages, so a 64-step part is read in two halves. */
+const WINDOW_STEPS = 32
+
+/**
+ * Lights the step being played and the song slot playing, outside React: they move sixteen times a bar. Asking
+ * `grooveNow` each frame also moves the page and the part with the playhead while Follow is on.
+ */
+function usePlayhead(root: React.RefObject<HTMLDivElement | null>) {
   const playing = useStore((s) => s.playing)
   useEffect(() => {
-    const clear = () => grid.current?.querySelectorAll('.now').forEach((cell) => cell.classList.remove('now'))
+    const clear = () => root.current?.querySelectorAll('.now').forEach((cell) => cell.classList.remove('now'))
     if (!playing) return clear
     let frame = 0
-    let shown = -1
+    let shown = ''
     const draw = () => {
-      const beat = positionBeats()
-      const step = beat < 0 ? -1 : Math.floor(beat * STEPS_PER_BEAT) % length
-      if (step !== shown) {
+      const at = grooveNow()
+      const part = useStore.getState().groove.part
+      const key = at ? `${at.part}:${at.step}:${at.slot}:${part}` : ''
+      if (key !== shown) {
         clear()
-        if (step >= 0) grid.current?.querySelectorAll(`[data-step="${step}"]`).forEach((cell) => cell.classList.add('now'))
-        shown = step
+        if (at) {
+          if (at.part === part) root.current?.querySelectorAll(`[data-step="${at.step}"]`).forEach((cell) => cell.classList.add('now'))
+          root.current?.querySelector(`[data-slot="${at.slot}"]`)?.classList.add('now')
+          root.current?.querySelector(`[data-part="${at.part}"]`)?.classList.add('now')
+          root.current?.querySelector(`[data-page="${Math.floor(at.step / PAGE_STEPS)}"]`)?.classList.toggle('now', at.part === part)
+        }
+        shown = key
       }
       frame = requestAnimationFrame(draw)
     }
@@ -90,7 +112,7 @@ function usePlayhead(grid: React.RefObject<HTMLDivElement | null>, length: numbe
       cancelAnimationFrame(frame)
       clear()
     }
-  }, [playing, length, grid])
+  }, [playing, root])
 }
 
 /** Splits steps into beats of four, the way a drum machine groups its buttons. */
@@ -98,56 +120,193 @@ const beatsOf = <T,>(items: T[]) =>
   Array.from({ length: Math.ceil(items.length / STEPS_PER_BEAT) }, (_, beat) => items.slice(beat * STEPS_PER_BEAT, (beat + 1) * STEPS_PER_BEAT))
 
 /** Steps a longer synth note still holds: drawn as its tail. */
-function heldSteps(track: GrooveTrack, length: number): Set<number> {
+function heldSteps(steps: (GrooveStep | null)[], length: number): Set<number> {
   const held = new Set<number>()
-  track.steps.slice(0, length).forEach((cell, step) => {
+  steps.slice(0, length).forEach((cell, step) => {
     for (let i = 1; cell && i < cell.gate; i++) held.add((step + i) % length)
   })
   return held
 }
 
-function GrooveBar() {
+/** The parts of the song: pick one to edit, rename it, add, duplicate or delete parts. */
+function PartsBar() {
+  const t = useT()
+  const parts = useStore((s) => s.groove.parts)
+  const current = useStore((s) => s.groove.part)
+  const part = parts[current]
+  return (
+    <div className="seq-bar seq-parts">
+      <div className="seq-field">
+        <span>{t('grooveParts')}</span>
+        <div className="segmented part-tabs" role="group" aria-label={t('grooveParts')}>
+          {parts.map((p, index) => (
+            <button key={index} type="button" data-part={index} aria-pressed={index === current} onClick={() => selectGroovePart(index)}>{p.name}</button>
+          ))}
+        </div>
+        <button type="button" className="small" title={t('grooveAddPart')} aria-label={t('grooveAddPart')} disabled={parts.length >= MAX_PARTS} onClick={() => addGroovePart(false)}>+</button>
+        <button type="button" className="small" title={t('grooveCopyPart')} aria-label={t('grooveCopyPart')} disabled={parts.length >= MAX_PARTS} onClick={() => addGroovePart(true)}>⧉</button>
+      </div>
+      <input
+        key={`${current}:${part.name}`}
+        className="part-name"
+        aria-label={t('grooveRenamePart')}
+        title={t('grooveRenamePart')}
+        defaultValue={part.name}
+        maxLength={16}
+        onBlur={(e) => renameGroovePart(current, e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          else if (e.key === 'Escape') {
+            e.currentTarget.value = part.name
+            e.currentTarget.blur()
+          }
+        }}
+      />
+      <button type="button" className="small" title={t('grooveRemovePart')} aria-label={t('grooveRemovePart')} disabled={parts.length <= 1} onClick={() => removeGroovePart(current)}>✕</button>
+      <span className="grow" />
+      <div className="seq-field">
+        <span>{t('groovePlays')}</span>
+        <div className="segmented" role="group" aria-label={t('groovePlays')}>
+          <ModeButton mode="part" />
+          <ModeButton mode="song" />
+        </div>
+        <FollowButton />
+      </div>
+    </div>
+  )
+}
+
+function ModeButton({ mode }: { mode: 'part' | 'song' }) {
+  const t = useT()
+  const pressed = useStore((s) => s.grooveMode === mode)
+  return <button type="button" aria-pressed={pressed} onClick={() => setGrooveMode(mode)}>{t(mode === 'song' ? 'grooveSong' : 'groovePart')}</button>
+}
+
+function FollowButton() {
+  const t = useT()
+  const follow = useStore((s) => s.grooveFollow)
+  return <button type="button" className={`small${follow ? ' on' : ''}`} aria-pressed={follow} title={t('grooveFollowHint')} onClick={toggleGrooveFollow}>{t('grooveFollow')}</button>
+}
+
+/** The arrangement: the parts in the order Song plays them, each block as wide as it lasts. */
+function SongLane() {
   const t = useT()
   const groove = useStore((s) => s.groove)
+  const total = Math.max(1, songSteps(groove))
+  return (
+    <div className="song-lane">
+      <div className="song-lane-head">
+        <span>{t('grooveArrangement')}</span>
+        <Info text={t('grooveSongInfo')} label={t('grooveArrangement')} />
+      </div>
+      <div className="song-slots" role="list">
+        {groove.song.map((slot, index) => {
+          const part = groove.parts[slot.part]
+          const steps = part.length * slot.repeats
+          return (
+            <div
+              key={index}
+              role="listitem"
+              data-slot={index}
+              className={`song-slot${slot.part === groove.part ? ' editing' : ''}`}
+              style={{ flexGrow: steps, '--hue': `${(slot.part * 47) % 360}` } as React.CSSProperties}
+              title={`${part.name} · ${steps / 16} ${t('bars')}`}
+            >
+              <button type="button" className="slot-name" onClick={() => selectGroovePart(slot.part)}>{part.name}</button>
+              <div className="slot-tools">
+                <button type="button" aria-label={t('grooveSlotEarlier')} title={t('grooveSlotEarlier')} disabled={index === 0} onClick={() => editGrooveSong({ move: index, delta: -1 })}>‹</button>
+                <label className="slot-repeats" title={t('grooveRepeats')}>
+                  ×
+                  <input
+                    type="number" min={1} max={MAX_REPEATS} value={slot.repeats} aria-label={`${part.name}: ${t('grooveRepeats')}`}
+                    onChange={(e) => editGrooveSong({ repeat: index, repeats: Number(e.target.value) || 1 })}
+                  />
+                </label>
+                <button type="button" aria-label={t('grooveSlotLater')} title={t('grooveSlotLater')} disabled={index === groove.song.length - 1} onClick={() => editGrooveSong({ move: index, delta: 1 })}>›</button>
+                <button type="button" aria-label={t('grooveSlotRemove')} title={t('grooveSlotRemove')} disabled={groove.song.length <= 1} onClick={() => editGrooveSong({ remove: index })}>✕</button>
+              </div>
+            </div>
+          )
+        })}
+        <select
+          className="song-add"
+          aria-label={t('grooveAddSlot')}
+          title={t('grooveAddSlot')}
+          value=""
+          disabled={groove.song.length >= MAX_SLOTS}
+          onChange={(e) => e.target.value !== '' && editGrooveSong({ add: Number(e.target.value) })}
+        >
+          <option value="">+ {t('grooveAddSlot')}</option>
+          {groove.parts.map((part, index) => <option key={index} value={index}>{part.name}</option>)}
+        </select>
+      </div>
+      <small className="mono song-length">{Math.round((total / 16) * 10) / 10} {t('bars')}</small>
+    </div>
+  )
+}
+
+/** The part's pages of 16 steps, each marked when the picked track has something on it. */
+function Pages() {
+  const t = useT()
+  const length = useStore((s) => partLength(s.groove))
+  const page = useStore((s) => s.groovePage)
+  const filled = useStore((s) => {
+    const steps = stepsOf(s.groove, s.grooveTrack)
+    return Array.from({ length: GROOVE_STEPS / PAGE_STEPS }, (_, p) => steps.slice(p * PAGE_STEPS, (p + 1) * PAGE_STEPS).some(Boolean) ? '1' : '0').join('')
+  })
+  const pages = length / PAGE_STEPS
+  return (
+    <div className="seq-field seq-page">
+      <span>{t('groovePads')}</span>
+      <div className="segmented page-tabs" role="group" aria-label={t('groovePads')}>
+        {Array.from({ length: pages }, (_, p) => (
+          <button
+            key={p} type="button" data-page={p} aria-pressed={p === page} className={filled[p] === '1' ? 'filled' : undefined}
+            title={t('grooveStepsRange').replace('{from}', String(p * PAGE_STEPS + 1)).replace('{to}', String((p + 1) * PAGE_STEPS))}
+            onClick={() => showGroovePage(p)}
+          >
+            {p * PAGE_STEPS + 1}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function GrooveBar() {
+  const t = useT()
   const selected = useStore((s) => s.grooveTrack)
   const picked = useStore((s) => s.grooveStep)
-  const page = useStore((s) => s.groovePage)
-  const pages = groove.length / PAGE_STEPS
-  const track = groove.tracks[selected]
+  const kit = useStore((s) => s.groove.kit)
+  const length = useStore((s) => partLength(s.groove))
+  const steps = useStore((s) => stepsOf(s.groove, s.grooveTrack))
   return (
     <div className="seq-bar">
       <div className="seq-field">
         <span>{t('grooveSteps')}</span>
         <div className="segmented" role="group" aria-label={t('grooveSteps')}>
-          {GROOVE_LENGTHS.map((length) => (
-            <button key={length} type="button" aria-pressed={groove.length === length} onClick={() => setGrooveLength(length)}>{length}</button>
+          {GROOVE_LENGTHS.map((option) => (
+            <button key={option} type="button" aria-pressed={length === option} onClick={() => setGrooveLength(option)}>{option}</button>
           ))}
         </div>
       </div>
+      <Pages />
       <div className="seq-field">
         <span>{t('grooveKit')}</span>
-        <SoundSelect kits label={t('grooveKit')} sound={groove.kit} channelId="groove:drums" onChange={setGrooveKit} />
-        <PluginWarning sound={groove.kit} />
-        <PluginEditorButton channelId="groove:drums" sound={groove.kit} />
+        <SoundSelect kits label={t('grooveKit')} sound={kit} channelId="groove:drums" onChange={setGrooveKit} />
+        <PluginWarning sound={kit} />
+        <PluginEditorButton channelId="groove:drums" sound={kit} />
       </div>
-      {pages > 1 && (
-        <div className="seq-field seq-page">
-          <span>{t('groovePads')}</span>
-          <button type="button" aria-label={t('groovePagePrev')} onClick={() => setGroovePage(-1)}>‹</button>
-          <span className="mono">{t('groovePage').replace('{page}', String(page + 1)).replace('{pages}', String(pages))}</span>
-          <button type="button" aria-label={t('groovePageNext')} onClick={() => setGroovePage(1)}>›</button>
-        </div>
-      )}
       <span className="grow" />
-      <button type="button" disabled={picked === null || !track?.steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
-      <button type="button" disabled={!track || track.steps.every((step) => step === null)} onClick={() => clearGrooveTrack(selected)}>{t('grooveClearTrack')}</button>
+      <button type="button" disabled={picked === null || !steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
+      <button type="button" disabled={steps.every((step) => step === null)} onClick={() => clearGrooveTrack(selected)}>{t('grooveClearTrack')}</button>
     </div>
   )
 }
 
-/** Bar and beat numbers over the steps, lit with the playhead. */
-function Ruler({ length }: { length: number }) {
-  const steps = Array.from({ length }, (_, step) => step)
+/** Bar and beat numbers over the steps shown, lit with the playhead. */
+function Ruler({ from, length }: { from: number; length: number }) {
+  const steps = Array.from({ length }, (_, i) => from + i)
   return (
     <div className="seq-row seq-ruler" aria-hidden="true">
       <span />
@@ -166,17 +325,29 @@ function Ruler({ length }: { length: number }) {
   )
 }
 
-/** The Groove view: a step sequencer with its own pattern, played from the grid, the pads and the keys. */
+/** The Groove view: a step sequencer with its own song of parts, played from the grid, the pads and the keys. */
+/** A track's volume knob (a drum track's is the shared pads volume), shown on its row since the knob shows only the selected synth's. */
+function TrackVolume({ index }: { index: number }) {
+  const t = useT()
+  const value = useStore((s) => {
+    const track = s.groove.tracks[index]
+    return track?.kind === 'drums' ? s.knobs[PADS_VOLUME_KNOB] : (track?.knobs ?? s.knobs)[KNOBS.indexOf('keysVolume')]
+  })
+  return <span className="track-volume mono" title={t('volume')}>{t('volumeShort')} {Math.round(value * 100)}%</span>
+}
+
 export function Groove() {
   const t = useT()
   const groove = useStore((s) => s.groove)
   const selected = useStore((s) => s.grooveTrack)
   const picked = useStore((s) => s.grooveStep)
   const page = useStore((s) => s.groovePage)
+  // A kit from the sound folder names its pads once main's scan arrives.
+  useStore((s) => s.userSounds)
   // Joined, so the selector returns the same value while the names stay the same.
   const names = useStore((s) => s.groove.tracks.map((_, i) => grooveTrackName(s, i)).join('\n')).split('\n')
-  const grid = useRef<HTMLDivElement>(null)
-  usePlayhead(grid, groove.length)
+  const root = useRef<HTMLDivElement>(null)
+  usePlayhead(root)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -186,28 +357,37 @@ export function Groove() {
         clearGrooveStep()
       } else if (event.key === 'Escape') {
         set({ grooveStep: null })
+      } else if (event.key === 'PageDown' || event.key === 'PageUp') {
+        event.preventDefault()
+        setGroovePage(event.key === 'PageDown' ? 1 : -1)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const length = partLength(groove)
+  const shown = Math.min(length, WINDOW_STEPS)
+  const from = Math.floor((page * PAGE_STEPS) / shown) * shown
   const drumNames = padNames(kitById(groove.kit))
-  const empty = groove.tracks.every((track) => track.steps.every((step) => step === null))
+  const empty = groove.tracks.every((_, index) => stepsOf(groove, index).every((step) => step === null))
   const hint = picked !== null ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : t(empty ? 'grooveEmpty' : 'grooveHint')
   let synth = 0
   return (
-    <div className="seq-view">
+    <div className="seq-view" ref={root}>
       <section className="seq-panel" aria-label="Groove">
+        <SongLane />
+        <PartsBar />
         <GrooveBar />
-        <div ref={grid} className="seq-grid">
-          <Ruler length={groove.length} />
+        <div className="seq-grid">
+          <Ruler from={from} length={shown} />
           {groove.tracks.map((track, index) => {
             const isSelected = index === selected
             if (track.kind === 'synth') synth++
-            const held = track.kind === 'synth' ? heldSteps(track, groove.length) : new Set<number>()
-            const cells = track.steps.slice(0, groove.length).map((cell, step) => ({ cell, step }))
-            const notesOf = (step: number) => track.steps[step]?.notes.map(noteLabel).join(' ') ?? ''
+            const steps = stepsOf(groove, index)
+            const held = track.kind === 'synth' ? heldSteps(steps, length) : new Set<number>()
+            const cells = steps.slice(from, from + shown).map((cell, i) => ({ cell, step: from + i }))
+            const notesOf = (step: number) => steps[step]?.notes.map(noteLabel).join(' ') ?? ''
             return (
               <div
                 key={track.id}
@@ -222,7 +402,10 @@ export function Groove() {
                     {index + 1}
                   </button>
                   <div className="seq-who">
-                    <small>{track.kind === 'drums' ? t('drums') : `${t('grooveSynth')} ${synth}`}</small>
+                    <small>
+                      {track.kind === 'drums' ? t('drums') : `${t('grooveSynth')} ${synth}`}
+                      <TrackVolume index={index} />
+                    </small>
                     {track.kind === 'drums' ? (
                       <select aria-label={t('grooveDrumPad')} value={track.pad} onChange={(e) => setGrooveDrumPad(index, Number(e.target.value))}>
                         {drumNames.map((name, pad) => <option key={pad} value={pad}>{name}</option>)}
@@ -273,7 +456,7 @@ export function Groove() {
         </div>
         <p className="hint">{hint}</p>
       </section>
-      <Controller />
+      <Controller knobStrip />
     </div>
   )
 }

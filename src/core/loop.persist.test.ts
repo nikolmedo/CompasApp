@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { newGroove, setStepNotes, toggleHit } from './groove'
+import { newGroove, setPartLength, setStepNotes, stepsOf, toggleHit } from './groove'
 import { GRIDS, MAX_BARS, validateLoop, validateSong, type GridId, type Track } from './loop'
 import { SCALE_IDS } from './theory'
 
@@ -130,8 +130,24 @@ describe('song files carry the Groove pattern', () => {
   const pattern = () => setStepNotes(toggleHit(newGroove(['epiano', 'subbass', 'pluck']), 0, 4), 4, 2, [60, 64])
 
   it('validates the pattern a file holds', () => {
-    const valid = validateSong(roundTrip({ format: 'compas-song', tracks: tracks(), groove: { ...pattern(), length: 32 } }))!
-    expect(valid.groove).toEqual({ ...pattern(), length: 32 })
+    const valid = validateSong(roundTrip({ format: 'compas-song', tracks: tracks(), groove: setPartLength(pattern(), 32) }))!
+    expect(valid.groove).toEqual(setPartLength(pattern(), 32))
+  })
+
+  it('opens a file saved before parts existed with its pattern as part A', () => {
+    const steps = Array.from({ length: 32 }, (_, i) => (i === 4 ? { notes: [], velocity: 0.8, gate: 1 } : null))
+    const old = { kit: '808', length: 32, tracks: [{ id: 'drum1', kind: 'drums', pad: 0, sound: '', muted: false, steps }] }
+    const valid = validateSong(roundTrip({ format: 'compas-song', version: 1, tracks: tracks(), groove: old }))!
+    expect(valid.groove!.parts.map((part) => [part.name, part.length])).toEqual([['A', 32]])
+    expect(stepsOf(valid.groove!, 0)[4]).toEqual({ notes: [], velocity: 0.8, gate: 1 })
+    // Files from before the kind was written open in the view they were saved from: unknown, so none is given.
+    expect(valid).not.toHaveProperty('kind')
+  })
+
+  it('says which view a file belongs to', () => {
+    expect(validateSong({ format: 'compas-song', version: 2, kind: 'groove', tracks: tracks() })!.kind).toBe('groove')
+    expect(validateSong({ format: 'compas-song', version: 2, kind: 'loop', tracks: tracks() })!.kind).toBe('loop')
+    expect(validateSong({ format: 'compas-song', version: 2, kind: 'piano', tracks: tracks() })).not.toHaveProperty('kind')
   })
 
   it('opens a file without a pattern, or with a broken one, with no pattern at all', () => {

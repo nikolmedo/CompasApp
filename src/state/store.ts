@@ -2,8 +2,9 @@ import { create } from 'zustand'
 import { recommendedKnobs } from '../audio/sounds'
 import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
-import { newGroove, validateGroove, type Groove } from '../core/groove'
+import { newGroove, partLength, PAGE_STEPS, validateGroove, type Groove, type PlayMode } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
+import type { UserSoundInfo } from '../audio/userSounds'
 import { isLibrary, isPluginSound, validPluginStates, type KnobParam, type Library, type PluginFailure, type PluginInfo, type PluginKnobs, type PluginStates } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
@@ -35,12 +36,16 @@ export interface State {
   panel: Panel
   /** Whether Play's side panel (Arp, Project, Guide) is open. Collapsed until the user opens it. */
   sidePanelOpen: boolean
-  /** The Groove view's pattern: its own data, apart from the loop. */
+  /** The Groove view's song: its parts and arrangement, its own data apart from the loop. */
   groove: Groove
   /** The Groove track the pads, knobs and keys work on. */
   grooveTrack: number
-  /** Which 16 steps of a 32-step pattern the pads show. */
+  /** Which 16 steps of the part being edited the pads and the grid show. */
   groovePage: number
+  /** Play in Groove loops the part being edited, or plays the whole song. */
+  grooveMode: PlayMode
+  /** While playing, the page (and in Song mode the part) follows the playhead. */
+  grooveFollow: boolean
   /** The synth step the keys write into, picked on screen or held on a pad. */
   grooveStep: number | null
   /** Optional tabs, both on unless turned off in Setup. */
@@ -54,6 +59,12 @@ export interface State {
   pluginFolder: string | null
   /** 'unavailable': outside the desktop app, or the plugin host is not installed. */
   pluginScan: 'idle' | 'scanning' | 'ready' | 'unavailable'
+  /** The player's own sounds in the sound folder, as the main process last scanned it. Never persisted. */
+  userSounds: UserSoundInfo[]
+  /** The sound folder; the main process keeps it. Null when none is chosen. */
+  soundFolder: string | null
+  /** 'unavailable': outside the desktop app. 'truncated': the folder holds more than the scan reads. */
+  soundScan: 'idle' | 'scanning' | 'ready' | 'truncated' | 'unavailable'
   /** Engine channels whose loaded plugin has its own window. */
   pluginEditors: string[]
   /** Channels whose plugin instance is open; one that should play a plugin and is missing here is still opening. */
@@ -198,6 +209,8 @@ const initial: State = {
   groove: defaultGroove(),
   grooveTrack: 0,
   groovePage: 0,
+  grooveMode: 'part',
+  grooveFollow: true,
   grooveStep: null,
   showGroove: true,
   showLessons: true,
@@ -205,6 +218,9 @@ const initial: State = {
   plugins: [],
   pluginFolder: null,
   pluginScan: 'idle',
+  userSounds: [],
+  soundFolder: null,
+  soundScan: 'idle',
   pluginEditors: [],
   pluginsOpen: [],
   pluginFailures: {},
@@ -284,7 +300,7 @@ const initial: State = {
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
   'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
-  'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'groovePage', 'showGroove', 'showLessons', 'library', 'pluginStates',
+  'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'grooveMode', 'grooveFollow', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
   'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
@@ -301,6 +317,8 @@ const STORAGE_KEY = 'compas.v1'
  * here as it was read, so the next save cannot destroy the only copy. A later rejection overwrites it; the app never reads it.
  */
 const REJECTED_KEY = 'compas.v1.rejected'
+/** The raw Groove pattern from before parts, kept once when it is first read in the new shape (`keepOldGroove`). */
+const OLD_GROOVE_KEY = 'compas.v1.groove-before-parts'
 
 /** The loop fields of the save, checked with the rules song files are opened with. */
 const LOOP_KEYS = ['bpm', 'bars', 'tracks', 'armed', 'key', 'scale', 'knobs', 'quantize'] as const satisfies readonly (keyof State & keyof LoopFields)[]
@@ -333,11 +351,25 @@ function keepRejected(text: string) {
   }
 }
 
-/** Where the Groove view points, kept only while it still points into the pattern. */
+/**
+ * A Groove pattern saved before parts existed is read as part A and saved back in the new shape, which older
+ * versions of the app cannot read. Its raw copy is kept once under its own key, which the app never reads, so going
+ * back to an older version can still recover it by hand.
+ */
+function keepOldGroove(groove: unknown) {
+  if (!groove || typeof groove !== 'object' || 'parts' in groove) return
+  try {
+    if (localStorage.getItem(OLD_GROOVE_KEY) === null) localStorage.setItem(OLD_GROOVE_KEY, JSON.stringify(groove))
+  } catch {
+    // Storage full: the pattern still loads as part A, only the copy is missing.
+  }
+}
+
+/** Where the Groove view points, kept only while it still points into the part being edited. */
 export function grooveCursor(groove: Groove, track: unknown, page: unknown): Pick<State, 'grooveTrack' | 'groovePage'> {
   return {
     grooveTrack: typeof track === 'number' && groove.tracks[track] ? track : 0,
-    groovePage: typeof page === 'number' && page >= 0 && page < groove.length / 16 ? page : 0,
+    groovePage: typeof page === 'number' && page >= 0 && page < partLength(groove) / PAGE_STEPS ? page : 0,
   }
 }
 
@@ -362,11 +394,14 @@ function load(): Partial<State> {
       else Object.assign(saved, { [key]: loop[key] })
     }
     if (saved.groove !== undefined) {
+      keepOldGroove(saved.groove)
       const groove = validateGroove(saved.groove)
       if (groove) saved.groove = groove
       else delete saved.groove
     }
     Object.assign(saved, grooveCursor(saved.groove ?? initial.groove, saved.grooveTrack, saved.groovePage))
+    if (saved.grooveMode !== 'part' && saved.grooveMode !== 'song') delete saved.grooveMode
+    if (typeof saved.grooveFollow !== 'boolean') delete saved.grooveFollow
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId

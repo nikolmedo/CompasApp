@@ -5,6 +5,7 @@ import { connectMidi, dismissToast, keyDown, keyUp, padDown, padUp, redo, releas
 import { useShallow } from 'zustand/react/shallow'
 import { set, useStore, visibleViews } from './state/store'
 import { initPlugins } from './state/plugins'
+import { initUserSounds } from './state/userSounds'
 import { installUpdate, startUpdateChecks } from './state/updates'
 import { Controller } from './ui/Controller'
 import { Groove } from './ui/Groove'
@@ -159,6 +160,7 @@ export function App() {
   useEffect(() => void connectMidi(), [])
   useEffect(() => {
     void initPlugins()
+    void initUserSounds()
   }, [])
 
   useEffect(() => {

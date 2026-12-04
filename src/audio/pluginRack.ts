@@ -373,3 +373,132 @@ export class PluginRack {
     this.reportEditors()
   }
 }
+
+/** A note for an offline render, on the frames of the rendered audio. */
+export interface OfflineNote {
+  frame: number
+  on: boolean
+  pitch: number
+  velocity: number
+}
+
+/** Frames per block of an offline render, and how many blocks may be asked for before the first comes back. */
+const OFFLINE_BLOCK = 2048
+const OFFLINE_WINDOW = 8
+/** An offline render that gets no block for this long has lost its instance (the host stopped or hung). */
+const OFFLINE_STALL_MS = 15000
+/** How long a plugin may take to make its first sound, and how long its probe note is left to fade. */
+const WARM_UP_MS = 30000
+const WARM_UP_FADE_SECONDS = 3
+/** Blocks between two starts of the probe note. */
+const PROBE_EVERY = 8
+/** Below this a block counts as silent. */
+const AUDIBLE = 1e-4
+
+type Block = { frame: number; left: Float32Array; right: Float32Array }
+
+/**
+ * Renders a plugin without playing it: a separate instance, opened from `state`, is given every note up front and
+ * asked for its audio block after block, as fast as the host renders them. Nothing reaches the speakers and the
+ * live instances are not touched. The instance is closed at the end, whatever happens.
+ *
+ * Some plugins (AIR's) load their samples in the background after the instance opens and render silence until then.
+ * So the instance first plays the render's first note on its own, block by block, until it sounds (or `WARM_UP_MS`
+ * passes), lets it fade, and only then renders the notes, from a later frame.
+ */
+export async function renderPluginOffline(
+  bridge: PluginBridge,
+  sound: string,
+  state: string | undefined,
+  sampleRate: number,
+  notes: OfflineNote[],
+  frames: number,
+): Promise<{ left: Float32Array; right: Float32Array } | { error: string }> {
+  const id = pluginIdOf(sound)
+  if (!id) return { error: 'not a plugin' }
+  const reply = await bridge.open(id, sampleRate, OFFLINE_BLOCK, state).catch(() => ({ error: 'bridge' }))
+  if ('error' in reply) return reply
+  let port: MessagePort | null = null
+  try {
+    port = await Promise.race([portFor(reply.inst), new Promise<null>((resolve) => setTimeout(() => resolve(null), OFFLINE_STALL_MS))])
+    if (!port) return { error: 'no audio port' }
+    const link = port
+    // Blocks by frame, and whoever waits for one.
+    const arrived = new Map<number, Block>()
+    let waiter: (() => void) | null = null
+    link.onmessage = (event) => {
+      const block = event.data as Partial<Block> | null
+      if (!block || typeof block.frame !== 'number' || !block.left) return
+      arrived.set(block.frame, { frame: block.frame, left: block.left, right: block.right ?? block.left })
+      waiter?.()
+    }
+    const next = () =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('stalled')), OFFLINE_STALL_MS)
+        waiter = () => {
+          clearTimeout(timer)
+          waiter = null
+          resolve()
+        }
+      })
+    const render = (frame: number) => link.postMessage({ t: 'render', frame, frames: OFFLINE_BLOCK })
+    const note = (frame: number, on: boolean, pitch: number, velocity: number) =>
+      link.postMessage({ t: 'note', frame: Math.max(0, Math.round(frame)), on, pitch, velocity: on ? velocity : 0 })
+
+    let offset = 0
+    const probe = notes.find((item) => item.on)
+    if (probe) {
+      const until = performance.now() + WARM_UP_MS
+      for (let count = 0; ; count++) {
+        // A note that starts while the plugin is still loading stays silent, so the probe starts again now and then.
+        if (count % PROBE_EVERY === 0) {
+          note(offset, false, probe.pitch, 0)
+          note(offset, true, probe.pitch, probe.velocity)
+        }
+        render(offset)
+        while (!arrived.has(offset)) await next()
+        const block = arrived.get(offset)!
+        arrived.delete(offset)
+        offset += OFFLINE_BLOCK
+        if (block.left.some((v) => Math.abs(v) > AUDIBLE) || performance.now() > until) break
+        // The plugin is still loading on its own threads: give it time instead of rendering silence as fast as possible.
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      link.postMessage({ t: 'alloff', frame: offset })
+      const faded = offset + Math.ceil((WARM_UP_FADE_SECONDS * sampleRate) / OFFLINE_BLOCK) * OFFLINE_BLOCK
+      for (let frame = offset; frame < faded; frame += OFFLINE_BLOCK) render(frame)
+      while ([...arrived.keys()].filter((frame) => frame >= offset).length < (faded - offset) / OFFLINE_BLOCK) await next()
+      arrived.clear()
+      offset = faded
+    }
+
+    for (const item of [...notes].sort((a, b) => a.frame - b.frame)) note(offset + item.frame, item.on, item.pitch, item.velocity)
+    const left = new Float32Array(frames)
+    const right = new Float32Array(frames)
+    const total = Math.ceil(frames / OFFLINE_BLOCK)
+    let asked = 0
+    let received = 0
+    const ask = () => {
+      while (asked < total && asked - received < OFFLINE_WINDOW) render(offset + asked++ * OFFLINE_BLOCK)
+    }
+    ask()
+    while (received < total) {
+      if (arrived.size === 0) await next()
+      for (const [frame, block] of arrived) {
+        arrived.delete(frame)
+        const at = frame - offset
+        const room = Math.max(0, Math.min(block.left.length, frames - at))
+        left.set(block.left.subarray(0, room), at)
+        right.set(block.right.subarray(0, room), at)
+        received++
+      }
+      ask()
+    }
+    return { left, right }
+  } catch {
+    return { error: 'render failed' }
+  } finally {
+    port?.close()
+    void bridge.close(reply.inst)
+  }
+}

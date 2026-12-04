@@ -203,7 +203,7 @@ function SongPanel() {
         <button type="button" onClick={startFresh}>{t('newSong')}</button>
       </div>
       <input
-        ref={input} type="file" accept=".json,application/json" hidden
+        ref={input} type="file" accept=".compas,.json,application/json" hidden
         onChange={async (e) => { const file = e.target.files?.[0]; if (file) setFailed(!(await openSong(file))); e.target.value = '' }}
       />
       {failed && <p className="error" role="alert">{t('openFailed')}</p>}

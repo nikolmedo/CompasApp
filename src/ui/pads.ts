@@ -16,9 +16,11 @@ export function usePadContext(): PadContext {
   const groove = useStore((s) => s.groove)
   const grooveTrack = useStore((s) => s.grooveTrack)
   const groovePage = useStore((s) => s.groovePage)
+  // Kits from the sound folder name their pads only once main's scan arrives, after the first render.
+  const userSounds = useStore((s) => s.userSounds)
   return useMemo(
     () => ({ play, key, scale, kit, samples, drumNotes, stepPad, stepBar, loopBeats: beats, groove, grooveTrack, groovePage }),
-    [play, key, scale, kit, samples, drumNotes, stepPad, stepBar, beats, groove, grooveTrack, groovePage],
+    [play, key, scale, kit, samples, drumNotes, stepPad, stepBar, beats, groove, grooveTrack, groovePage, userSounds],
   )
 }
 

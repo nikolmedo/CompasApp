@@ -5,6 +5,7 @@ import { LIBRARIES, type Library } from '../core/plugins'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi, disconnectMidi } from '../state/performer'
 import { choosePluginFolder, clearPluginFolder, rescanPlugins } from '../state/plugins'
+import { chooseSoundFolder, clearSoundFolder, rescanUserSounds } from '../state/userSounds'
 import { set, setTabShown, useStore, type Lang, type LearnTarget } from '../state/store'
 import { checkForUpdates, installUpdate } from '../state/updates'
 
@@ -227,7 +228,38 @@ function Sounds() {
           <p key={sound} className="error card-note">{t(failure).replace('{name}', soundName(sound, plugins, t('pluginUnknown')))}</p>
         ))}
       </Card>
+      <SoundFolder />
     </>
+  )
+}
+
+/** The player's own sound folder: SFZ and Decent Sampler instruments, and folders of audio files as kits. */
+function SoundFolder() {
+  const t = useT()
+  const folder = useStore((s) => s.soundFolder)
+  const scan = useStore((s) => s.soundScan)
+  const sounds = useStore((s) => s.userSounds)
+  const kits = sounds.filter((sound) => sound.kind === 'kit').length
+  const busy = scan === 'scanning' || scan === 'unavailable'
+  const status =
+    scan === 'scanning' ? t('soundsScanning')
+      : scan === 'unavailable' ? t('soundsUnavailable')
+        : !folder ? ''
+          : sounds.length ? t('soundsFound').replace('{instruments}', String(sounds.length - kits)).replace('{kits}', String(kits)) : t('soundsNone')
+  return (
+    <Card title={t('soundFolder')}>
+      <p className="hint card-note">{t('soundFolderHint')}</p>
+      <div className="folder">
+        <span className="mono grow">{folder ?? t('soundFolderNone')}</span>
+        {folder && <button type="button" disabled={busy} onClick={() => void clearSoundFolder()}>{t('pluginFolderClear')}</button>}
+        <button type="button" disabled={busy} onClick={() => void chooseSoundFolder()}>{t('pluginFolderChoose')}</button>
+      </div>
+      <div className="setting">
+        <p className="hint grow" role="status">{status}</p>
+        <button type="button" disabled={busy || !folder} onClick={() => void rescanUserSounds()}>{t('pluginRescan')}</button>
+      </div>
+      {scan === 'truncated' && <p className="error card-note">{t('soundsTruncated')}</p>}
+    </Card>
   )
 }
 

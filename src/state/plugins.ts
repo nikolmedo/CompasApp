@@ -1,5 +1,5 @@
 import type { Engine } from '../audio/engine'
-import { PluginRack, type PluginBridge, type PluginSnapshot } from '../audio/pluginRack'
+import { PluginRack, renderPluginOffline, type OfflineNote, type PluginBridge, type PluginSnapshot } from '../audio/pluginRack'
 import { failureMessage, isPluginSound, keepPluginStates, knobSummary, pluginStateFor, withPluginState, type PluginKnobs } from '../core/plugins'
 import { get, set, useStore, type State } from './store'
 
@@ -134,3 +134,10 @@ export const capturePluginStates = async () => {
 
 /** Opens every plugin again from the states in the store, after a song replaced them. */
 export const reopenPlugins = () => rack?.reopen(pluginChannels(get()))
+
+/** Renders a channel's plugin silently, from the state that channel's plugin has now (see `renderPluginOffline`). */
+export async function renderChannelOffline(channelId: string, sound: string, sampleRate: number, notes: OfflineNote[], frames: number) {
+  const plugins = bridge()
+  if (!plugins) return { error: 'no plugin host' }
+  return renderPluginOffline(plugins, sound, pluginStateFor(get().pluginStates, channelId, sound), sampleRate, notes, frames)
+}
