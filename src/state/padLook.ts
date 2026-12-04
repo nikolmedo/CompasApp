@@ -1,6 +1,6 @@
 import { padColorsOf, padNameOf } from '../audio/sounds'
 import { CHORD_ROLE_COLORS, GROOVE_SYNTH_COLORS, PAD_LIGHT_OFF } from '../core/display'
-import { PAGE_STEPS, type Groove } from '../core/groove'
+import { PAGE_STEPS, stepsOf as grooveSteps, type Groove } from '../core/groove'
 import { drumSteps, type LoopNote } from '../core/loop'
 import { chordPad, noteLabel, type ScaleId } from '../core/theory'
 import { drumTrack, loopBeats, type PadPlay, type State } from './store'
@@ -56,7 +56,7 @@ export function grooveTrackColor(groove: Groove, index: number): number {
 }
 
 const grooveCells = (context: PadContext) =>
-  PADS.map((pad) => context.groove.tracks[context.grooveTrack]?.steps[context.groovePage * PAGE_STEPS + pad] ?? null)
+  PADS.map((pad) => grooveSteps(context.groove, context.grooveTrack)[context.groovePage * PAGE_STEPS + pad] ?? null)
 
 const stepsOf = (context: PadContext) => drumSteps(context.drumNotes, context.stepPad, context.stepBar, context.loopBeats)
 

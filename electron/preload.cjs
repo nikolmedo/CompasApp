@@ -1,7 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
-// The renderer's only door to the main process: the app version, its own updates, and VST3 instruments named by
-// class id. Paths, folders and the plugin host's commands stay in the main process.
+// The renderer's only door to the main process: the app version, its own updates, VST3 instruments named by class
+// id, and the player's sound folder, whose sounds are named by id and whose files main checks before reading.
+// The plugin host's commands, and every path the renderer could ask for, stay in the main process.
 contextBridge.exposeInMainWorld('compas', {
   appInfo: () => ipcRenderer.invoke('updates:info'),
   latestRelease: () => ipcRenderer.invoke('updates:latest'),
@@ -11,6 +12,14 @@ contextBridge.exposeInMainWorld('compas', {
     const handler = (_event, payload) => listener(payload)
     ipcRenderer.on('updates:event', handler)
     return () => ipcRenderer.removeListener('updates:event', handler)
+  },
+  sounds: {
+    list: () => ipcRenderer.invoke('sounds:list'),
+    rescan: () => ipcRenderer.invoke('sounds:rescan'),
+    chooseFolder: () => ipcRenderer.invoke('sounds:chooseFolder'),
+    clearFolder: () => ipcRenderer.invoke('sounds:clearFolder'),
+    definition: (id) => ipcRenderer.invoke('sounds:definition', id),
+    file: (id, relative) => ipcRenderer.invoke('sounds:file', id, relative),
   },
   plugins: {
     list: () => ipcRenderer.invoke('plugins:list'),

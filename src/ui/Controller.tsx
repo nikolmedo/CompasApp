@@ -2,7 +2,7 @@ import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { KNOB_LABELS, SHIFT_PADS, STRINGS, useT } from '../i18n/strings'
 import { CHORD_TYPES, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type ScaleId } from '../core/theory'
 import { padNameOf } from '../audio/sounds'
-import { audio, grooveTrackName, keyDown, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar } from '../state/performer'
+import { audio, grooveTrackName, keyDown, selectGrooveTrack, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar } from '../state/performer'
 import { padPlayOf, stepBarOf } from '../state/padLook'
 import { armedTrack, drumTrack, grooveSynthIndex, KNOBS, knobValue, loopBeats, pluginKnob, set, useStore } from '../state/store'
 import { useDeviceOwnsKey, useDeviceOwnsKeys } from './hardware'
@@ -208,6 +208,8 @@ function StepControls() {
   const kit = useStore((s) => drumTrack(s).sound)
   const samples = useStore((s) => s.sampleNames)
   const stepPad = useStore((s) => s.stepPad)
+  // A kit from the sound folder names its pads once main's scan arrives.
+  useStore((s) => s.userSounds)
   const bar = useStore(stepBarOf)
   const bars = useStore((s) => loopBeats(s) / 4)
   const bank = useStore((s) => s.bank)
@@ -238,7 +240,7 @@ function KnobsTarget() {
   )
 }
 
-function Knob({ index }: { index: number }) {
+function Knob({ index, showValue = false }: { index: number; showValue?: boolean }) {
   const value = useStore((s) => knobValue(s, index))
   const lang = useStore((s) => s.lang)
   // On a layer playing a plugin, the knob may drive one of its parameters: its name and the plugin's text show then.
@@ -284,6 +286,36 @@ function Knob({ index }: { index: number }) {
         <i />
       </div>
       <small className={param ? 'param' : undefined}>{label}</small>
+      {showValue && <span className="knob-value mono">{shown}</span>}
+    </div>
+  )
+}
+
+/**
+ * Groove's knobs, in place of the keyboard: one dense row with the synth track they act on, then all eight with what
+ * each one does and where it stands. Each track keeps its own knobs for the whole song.
+ */
+function KnobStrip() {
+  const t = useT()
+  const synths = useStore((s) => s.groove.tracks.flatMap((track, index) => (track.kind === 'synth' ? [index] : [])).join(',')).split(',').filter(Boolean).map(Number)
+  const names = useStore((s) => synths.map((index) => grooveTrackName(s, index)).join('\n')).split('\n')
+  const target = useStore(grooveSynthIndex)
+  const drumsPicked = useStore((s) => s.groove.tracks[s.grooveTrack]?.kind === 'drums')
+  return (
+    <div className="knob-strip">
+      <div className="knob-strip-head">
+        <span>{t('knobsFor')}</span>
+        <div className="segmented" role="group" aria-label={t('knobsFor')}>
+          {synths.map((index, i) => (
+            <button key={index} type="button" aria-pressed={index === target} onClick={() => selectGrooveTrack(index)}>{names[i]}</button>
+          ))}
+        </div>
+        <Info text={t('knobsInfo')} label={t('knobsFor')} />
+      </div>
+      <div className="knob-strip-row">
+        {KNOBS.map((id, index) => <Knob key={id} index={index} showValue />)}
+      </div>
+      {drumsPicked && <small className="hint">{t('grooveKnobsDrums')}</small>}
     </div>
   )
 }
@@ -454,31 +486,37 @@ function Buttons() {
 interface ControllerProps {
   targetPitchClasses?: number[]
   targetPads?: number[]
+  /** Groove: the knobs in a wide strip with their values, and no keyboard. */
+  knobStrip?: boolean
 }
 
 /** The on-screen MPK: every control works with the mouse and mirrors what the hardware sends. */
-export function Controller({ targetPitchClasses, targetPads }: ControllerProps = {}) {
+export function Controller({ targetPitchClasses, targetPads, knobStrip = false }: ControllerProps = {}) {
   const t = useT()
   const shift = useStore((s) => s.shift)
   return (
-    <section className="controller" aria-label="MPK mini IV">
+    <section className={`controller${knobStrip ? ' with-strip' : ''}`} aria-label="MPK mini IV">
       <div className="deck">
         <Buttons />
         <Display />
         <Pads targetPads={targetPads} />
-        <div className="knobs">
-          <KnobsTarget />
-          {KNOBS.map((id, index) => <Knob key={id} index={index} />)}
-        </div>
+        {!knobStrip && (
+          <div className="knobs">
+            <KnobsTarget />
+            {KNOBS.map((id, index) => <Knob key={id} index={index} />)}
+          </div>
+        )}
       </div>
       {shift && <p className="shift-hint">{t('shiftHint')}</p>}
-      <div className="keybed">
-        <div className="wheels">
-          <Wheel kind="bend" />
-          <Wheel kind="mod" />
+      {knobStrip ? <KnobStrip /> : (
+        <div className="keybed">
+          <div className="wheels">
+            <Wheel kind="bend" />
+            <Wheel kind="mod" />
+          </div>
+          <Keyboard targetPitchClasses={targetPitchClasses} />
         </div>
-        <Keyboard targetPitchClasses={targetPitchClasses} />
-      </div>
+      )}
     </section>
   )
 }

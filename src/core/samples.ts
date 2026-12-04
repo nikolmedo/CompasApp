@@ -10,12 +10,20 @@ export interface SampleZone {
   tune?: number
   /** Sustain loop, start and end in seconds, for notes held longer than the recording. */
   loop?: [number, number]
+  /** Sustain loop in frames of the recording, as the player's own instruments give it. */
+  loopFrames?: [number, number]
+  /** Lowest and highest MIDI note this recording plays; zones without it go by nearest root. */
+  keys?: [number, number]
+  /** Lowest and highest velocity (0-127) this recording plays. */
+  vels?: [number, number]
+  /** Level of this recording against the others of the bank, linear. */
+  gain?: number
 }
 
 /** A set of recordings that together play one instrument or one drum hit. */
 export interface SampleBank {
   /** Library the recordings come from (see CREDITS.md). */
-  source: 'VCSL' | 'VSCO'
+  source: 'VCSL' | 'VSCO' | 'user'
   layers: number
   zones: SampleZone[]
 }
@@ -29,6 +37,15 @@ export const layerFor = (velocity: number, layers: number) => Math.max(0, Math.m
  */
 export function pickZone(bank: SampleBank, note: number, velocity: number, round = 0): { zone: SampleZone; rate: number } | undefined {
   if (!bank.zones.length) return undefined
+  // The player's own instruments say which keys and velocities each recording plays: honour that when a zone holds the note.
+  const midiVelocity = Math.round(velocity * 127)
+  const inRange = bank.zones.filter(
+    (zone) => zone.keys && note >= zone.keys[0] && note <= zone.keys[1] && (!zone.vels || (midiVelocity >= zone.vels[0] && midiVelocity <= zone.vels[1])),
+  )
+  if (inRange.length) {
+    const zone = inRange[round % inRange.length]
+    return { zone, rate: 2 ** ((note - zone.root) / 12 - (zone.tune ?? 0) / 1200) }
+  }
   const wanted = layerFor(velocity, bank.layers)
   // The nearest layer that has recordings: some libraries skip a layer on some notes.
   const layer = bank.zones.reduce((best, zone) => (Math.abs(zone.layer - wanted) < Math.abs(best - wanted) ? zone.layer : best), bank.zones[0].layer)

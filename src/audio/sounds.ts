@@ -1,5 +1,7 @@
 import { PAD_KIND_COLORS, type PadKind } from '../core/display'
 import { isPluginSound, pluginOf, type PluginInfo } from '../core/plugins'
+import { isUserSound } from '../core/userSounds'
+import { userPadHit, userRelease, userSoundInfo } from './userSounds'
 
 export interface OscSpec {
   type: OscillatorType
@@ -478,7 +480,18 @@ export const INSTRUMENTS: InstrumentSpec[] = [
   },
 ]
 
-export const instrumentById = (id: string) => INSTRUMENTS.find((i) => i.id === id) ?? INSTRUMENTS[0]
+/**
+ * An instrument from the player's sound folder: the recordings named by its own file, with the first instrument's
+ * patch while they load (or when they cannot), as the bundled recordings do.
+ */
+function userInstrument(id: string): InstrumentSpec | undefined {
+  const info = userSoundInfo(id)
+  if (!info || info.kind === 'kit') return undefined
+  return { ...INSTRUMENTS[0], id, name: info.name, octave: 0, sampled: { gain: 1.4, release: userRelease(id) ?? 0.25 } }
+}
+
+export const instrumentById = (id: string): InstrumentSpec =>
+  (isUserSound(id) ? userInstrument(id) : INSTRUMENTS.find((i) => i.id === id)) ?? INSTRUMENTS[0]
 
 /** Brightness, resonance, attack, tail, reverb and delay, in knob order (0-1, 0.5 brightness and tail leave the patch as designed). */
 export type SoundSettings = [tone: number, resonance: number, attack: number, release: number, reverb: number, delay: number]
@@ -550,9 +563,12 @@ const SOUND_SETTINGS: Record<string, SoundSettings> = {
  */
 const PLUGIN_SETTINGS: SoundSettings = [0.5, 0, 0, 0.5, 0.2, 0]
 
+/** The player's own recordings sound as recorded: tone wide open, no added attack, a little room. */
+const USER_SETTINGS: SoundSettings = [0.5, 0, 0, 0.5, 0.2, 0]
+
 /** The recommended knob settings of an instrument; an unknown id gets the first instrument's, as `instrumentById` does. */
 export const recommendedKnobs = (id: string): SoundSettings =>
-  [...(isPluginSound(id) ? PLUGIN_SETTINGS : SOUND_SETTINGS[instrumentById(id).id])] as SoundSettings
+  [...(isPluginSound(id) ? PLUGIN_SETTINGS : (SOUND_SETTINGS[instrumentById(id).id] ?? USER_SETTINGS))] as SoundSettings
 
 /** The name to show for a track's sound: the plugin's own name, `missing` for a plugin that is not installed. */
 export function soundName(sound: string, plugins: readonly PluginInfo[], missing = 'VST3'): string {
@@ -981,7 +997,22 @@ const PLUGIN_KIT: KitSpec = {
   kinds: ['kick', 'perc', 'snare', 'clap', 'snare', 'tom', 'hat', 'tom', 'hat', 'tom', 'cymbal', 'tom', 'tom', 'cymbal', 'tom', 'cymbal'],
 }
 
-export const kitById = (id: string): KitSpec => (isPluginSound(id) ? PLUGIN_KIT : (KITS.find((k) => k.id === id) ?? KITS[0]))
+/** A kit from the player's sound folder: one audio file per pad, named after the file; pads without one stay silent. */
+function userKit(id: string): KitSpec | undefined {
+  const info = userSoundInfo(id)
+  if (info?.kind !== 'kit' || !info.pads) return undefined
+  const files = info.pads
+  return {
+    id,
+    name: info.name,
+    reverb: 0.1,
+    pads: Array.from({ length: 16 }, (_, pad) => (pad < files.length ? { sample: userPadHit(id, pad) } : {})),
+    names: Array.from({ length: 16 }, (_, pad) => (pad < files.length ? files[pad].replace(/\.[^.]+$/, '') : `Pad ${pad + 1}`)),
+  }
+}
+
+export const kitById = (id: string): KitSpec =>
+  isPluginSound(id) ? PLUGIN_KIT : ((isUserSound(id) ? userKit(id) : KITS.find((k) => k.id === id)) ?? KITS[0])
 
 export const padKinds = (kit: KitSpec): PadKind[] => kit.kinds ?? LAYOUT_KINDS
 export const padNames = (kit: KitSpec): readonly string[] => kit.names ?? PAD_NAMES

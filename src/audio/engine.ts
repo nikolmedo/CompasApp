@@ -464,9 +464,10 @@ export class Engine {
     const source = ctx.createBufferSource()
     source.buffer = buffer
     source.playbackRate.value = pick.rate
-    if (pick.zone.loop) {
+    const loop = pick.zone.loop ?? (pick.zone.loopFrames && [pick.zone.loopFrames[0] / buffer.sampleRate, pick.zone.loopFrames[1] / buffer.sampleRate])
+    if (loop && loop[1] <= buffer.duration) {
       source.loop = true
-      ;[source.loopStart, source.loopEnd] = pick.zone.loop
+      ;[source.loopStart, source.loopEnd] = loop
     }
     source.detune.value = this.bendCents
     const oscs: AudioScheduledSourceNode[] = [source]
@@ -487,7 +488,7 @@ export class Engine {
     filter.frequency.value = Math.min(20000, 16000 * 2 ** ((shape.tone - 0.5) * 5))
     filter.Q.value = 0.5 + shape.resonance * 14
     const amp = ctx.createGain()
-    const level = 0.5 * spec.sampled.gain * (0.35 + 0.65 * velocity)
+    const level = 0.5 * spec.sampled.gain * (pick.zone.gain ?? 1) * (0.35 + 0.65 * velocity)
     const attack = 0.002 + shape.attack * 0.8
     amp.gain.setValueAtTime(0, time)
     amp.gain.linearRampToValueAtTime(level, time + attack)
@@ -519,7 +520,7 @@ export class Engine {
     source.buffer = buffer
     const gain = this.ctx.createGain()
     // The layer already carries most of the dynamics; this keeps soft hits inside a layer softer.
-    gain.gain.value = 0.85 * (0.55 + 0.45 * velocity)
+    gain.gain.value = 0.85 * (pick?.zone.gain ?? 1) * (0.55 + 0.45 * velocity)
     source.connect(gain)
     gain.connect(out)
     this.trackNode(group, source)

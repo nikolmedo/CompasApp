@@ -7,7 +7,10 @@ import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, lear
 import { assistTake, catchUp, drumSteps, firstTakeBars, magneticBeat, MAX_BARS, notesInRange, notesInWindow, placeNote, steadyTiming, quantizeBeat, duplicateNotes, removeNotes, resizeNotes, shiftNotes, snapDelta, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssColor, PAD_KIND_COLORS, PAD_LIGHT_HIT, padColorMessage, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText, transportLeds } from './display'
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, releaseThenInstall, RELEASES_PAGE, type UpdateState } from './update'
-import { clearStep, grooveEvents, newGroove, pageSteps, patchTrack, setStepNotes, toggleHit, validateGroove, type Groove } from './groove'
+import {
+  addPart, addSlot, clearStep, clearTrack, GROOVE_STEPS, grooveEvents, MAX_PARTS, MAX_REPEATS, moveSlot, newGroove, pageSteps, partLength, patchTrack, positionAt,
+  removePart, removeSlot, renamePart, selectPart, setPartLength, setRepeats, setStepNotes, slotStart, songSteps, stepsOf, toggleHit, validateGroove,
+} from './groove'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
@@ -476,71 +479,216 @@ describe('editing a selection', () => {
 describe('groove sequencer', () => {
   const fresh = () => newGroove(['epiano', 'subbass', 'pluck'])
 
-  it('starts with 4 drum tracks on kick, snare, closed hat and clap, then 3 synth tracks, all empty', () => {
+  it('starts with 4 drum tracks on kick, snare, closed hat and clap, then 3 synth tracks, in one empty part of 16 steps', () => {
     const groove = fresh()
-    expect(groove.length).toBe(16)
     expect(groove.tracks.map((track) => track.kind)).toEqual(['drums', 'drums', 'drums', 'drums', 'synth', 'synth', 'synth'])
     expect(groove.tracks.slice(0, 4).map((track) => track.pad)).toEqual([0, 1, 2, 4])
     expect(groove.tracks.slice(4).map((track) => track.sound)).toEqual(['epiano', 'subbass', 'pluck'])
-    for (const track of groove.tracks) {
-      expect(track.steps).toHaveLength(32)
-      expect(track.steps.every((step) => step === null)).toBe(true)
+    expect(groove.parts).toHaveLength(1)
+    expect(groove.parts[0]).toMatchObject({ name: 'A', length: 16 })
+    expect(groove.part).toBe(0)
+    expect(groove.song).toEqual([{ part: 0, repeats: 1 }])
+    expect(partLength(groove)).toBe(16)
+    for (let i = 0; i < groove.tracks.length; i++) {
+      expect(stepsOf(groove, i)).toHaveLength(GROOVE_STEPS)
+      expect(stepsOf(groove, i).every((step) => step === null)).toBe(true)
     }
   })
 
-  it('toggles drum hits without touching the original', () => {
+  it('toggles drum hits in the part being edited without touching the original', () => {
     const groove = fresh()
     const once = toggleHit(groove, 0, 4, 0.9)
-    expect(once.tracks[0].steps[4]).toEqual({ notes: [], velocity: 0.9, gate: 1 })
-    expect(groove.tracks[0].steps[4]).toBeNull()
-    expect(toggleHit(once, 0, 4).tracks[0].steps[4]).toBeNull()
+    expect(stepsOf(once, 0)[4]).toEqual({ notes: [], velocity: 0.9, gate: 1 })
+    expect(stepsOf(groove, 0)[4]).toBeNull()
+    expect(stepsOf(toggleHit(once, 0, 4), 0)[4]).toBeNull()
+    // A step past 64 is ignored.
+    expect(toggleHit(groove, 0, 64)).toBe(groove)
   })
 
   it('stores a note or a chord on a synth step, and clears it with no notes', () => {
     const chord = setStepNotes(fresh(), 4, 0, [64, 60, 67, 60], 0.7)
-    expect(chord.tracks[4].steps[0]).toEqual({ notes: [60, 64, 67], velocity: 0.7, gate: 1 })
-    expect(setStepNotes(chord, 4, 0, []).tracks[4].steps[0]).toBeNull()
-    expect(clearStep(chord, 4, 0).tracks[4].steps[0]).toBeNull()
+    expect(stepsOf(chord, 4)[0]).toEqual({ notes: [60, 64, 67], velocity: 0.7, gate: 1 })
+    expect(stepsOf(setStepNotes(chord, 4, 0, []), 4)[0]).toBeNull()
+    expect(stepsOf(clearStep(chord, 4, 0), 4)[0]).toBeNull()
+    expect(stepsOf(clearTrack(chord, 4), 4).every((step) => step === null)).toBe(true)
   })
 
-  it('reads one page of 16 steps of a track for the pads', () => {
-    const groove = toggleHit(toggleHit({ ...fresh(), length: 32 }, 1, 3), 1, 20)
+  it('writes a synth step into another part when told which, as a live recording in Song mode does', () => {
+    const groove = addPart(fresh())
+    const written = setStepNotes(groove, 4, 2, [62], 0.8, 1, 0)
+    expect(stepsOf(written, 4, 0)[2]).toEqual({ notes: [62], velocity: 0.8, gate: 1 })
+    expect(stepsOf(written, 4, 1)[2]).toBeNull()
+    expect(setStepNotes(groove, 4, 2, [62], 0.8, 1, 7)).toBe(groove)
+  })
+
+  it('reads one page of 16 steps of a track for the pads, up to four pages in a 64-step part', () => {
+    const groove = toggleHit(toggleHit(setPartLength(fresh(), 64), 1, 3), 1, 52)
+    expect(partLength(groove)).toBe(64)
     expect(pageSteps(groove, 1, 0).flatMap((on, i) => (on ? [i] : []))).toEqual([3])
-    expect(pageSteps(groove, 1, 1).flatMap((on, i) => (on ? [i] : []))).toEqual([4])
+    expect(pageSteps(groove, 1, 3).flatMap((on, i) => (on ? [i] : []))).toEqual([4])
+    // Only 16, 32 and 64 are lengths.
+    expect(setPartLength(groove, 48 as never)).toBe(groove)
   })
 
-  it('lists the events of a window of sixteenths, repeating the pattern and skipping muted tracks', () => {
+  it('adds parts as empty or as a copy, appends each to the song, and edits only the part being edited', () => {
+    let groove = toggleHit(fresh(), 0, 0)
+    groove = addPart(groove)
+    expect(groove.parts.map((part) => part.name)).toEqual(['A', 'B'])
+    expect(groove.part).toBe(1)
+    expect(groove.song).toEqual([{ part: 0, repeats: 1 }, { part: 1, repeats: 1 }])
+    expect(stepsOf(groove, 0)[0]).toBeNull()
+    groove = toggleHit(groove, 0, 8)
+    expect(stepsOf(groove, 0, 0)[0]).not.toBeNull()
+    expect(stepsOf(groove, 0, 0)[8]).toBeNull()
+    groove = addPart(setPartLength(groove, 32), 1)
+    expect(groove.parts[2]).toMatchObject({ name: 'C', length: 32 })
+    expect(stepsOf(groove, 0, 2)[8]).not.toBeNull()
+    expect(groove.parts[2].steps).not.toBe(groove.parts[1].steps)
+    expect(renamePart(groove, 2, '  Chorus  ').parts[2].name).toBe('Chorus')
+    expect(renamePart(groove, 2, '   ').parts[2].name).toBe('C')
+    expect(selectPart(groove, 0).part).toBe(0)
+    expect(selectPart(groove, 9)).toBe(groove)
+    let full = fresh()
+    for (let i = 0; i < 10; i++) full = addPart(full)
+    expect(full.parts).toHaveLength(MAX_PARTS)
+  })
+
+  it('removes a part with its slots, keeping at least one part and one slot', () => {
+    let groove = addPart(addPart(fresh()))
+    groove = addSlot(groove, 0)
+    expect(groove.song.map((slot) => slot.part)).toEqual([0, 1, 2, 0])
+    const without = removePart(groove, 1)
+    expect(without.parts.map((part) => part.name)).toEqual(['A', 'C'])
+    expect(without.song.map((slot) => slot.part)).toEqual([0, 1, 0])
+    expect(without.part).toBe(1)
+    const single = removePart(removePart(without, 0), 0)
+    expect(single.parts).toHaveLength(1)
+    expect(single.song).toEqual([{ part: 0, repeats: 1 }])
+  })
+
+  it('arranges the song: add, move, repeat and remove slots', () => {
+    let groove = addPart(fresh())
+    groove = addSlot(groove, 0)
+    groove = moveSlot(groove, 2, -1)
+    expect(groove.song.map((slot) => slot.part)).toEqual([0, 0, 1])
+    groove = setRepeats(groove, 0, 3)
+    expect(groove.song[0].repeats).toBe(3)
+    expect(setRepeats(groove, 0, 40).song[0].repeats).toBe(MAX_REPEATS)
+    expect(setRepeats(groove, 0, 0).song[0].repeats).toBe(1)
+    expect(moveSlot(groove, 0, -1)).toBe(groove)
+    groove = removeSlot(groove, 1)
+    expect(groove.song).toEqual([{ part: 0, repeats: 3 }, { part: 1, repeats: 1 }])
+    expect(removeSlot(removeSlot(groove, 0), 0).song).toHaveLength(1)
+  })
+
+  it('places an absolute sixteenth in the part being edited, or in the song, which starts over at its end', () => {
+    // A: 16 steps twice, B: 32 steps once. The song is 64 sixteenths.
+    let groove = addPart(setRepeats(fresh(), 0, 2))
+    groove = setPartLength(groove, 32)
+    expect(songSteps(groove)).toBe(64)
+    expect(positionAt(groove, 17, 'part')).toEqual({ slot: -1, part: 1, step: 17 })
+    expect(positionAt(groove, 40, 'part')).toEqual({ slot: -1, part: 1, step: 8 })
+    expect(positionAt(groove, 0, 'song')).toEqual({ slot: 0, part: 0, step: 0 })
+    expect(positionAt(groove, 20, 'song')).toEqual({ slot: 0, part: 0, step: 4 })
+    expect(positionAt(groove, 33, 'song')).toEqual({ slot: 1, part: 1, step: 1 })
+    expect(positionAt(groove, 64 + 5, 'song')).toEqual({ slot: 0, part: 0, step: 5 })
+    expect(slotStart(groove, 1)).toBe(32)
+  })
+
+  it('lists the events of a window of sixteenths, repeating the part and skipping muted tracks', () => {
     let groove = toggleHit(fresh(), 0, 0)
     groove = setStepNotes(groove, 4, 2, [60], 0.6, 2)
     groove = toggleHit(groove, 1, 15)
-    const events = grooveEvents(groove, 14, 19)
-    expect(events.map((event) => [event.step, event.track.id, event.notes])).toEqual([
-      [15, groove.tracks[1].id, [1]],
-      [16, groove.tracks[0].id, [0]],
-      [18, groove.tracks[4].id, [60]],
+    const events = grooveEvents(groove, 14, 19, 'part')
+    expect(events.map((event) => [event.step, event.track.id, event.notes, event.part])).toEqual([
+      [15, groove.tracks[1].id, [1], 0],
+      [16, groove.tracks[0].id, [0], 0],
+      [18, groove.tracks[4].id, [60], 0],
     ])
     expect(events[2]).toMatchObject({ velocity: 0.6, gate: 2 })
-    // Steps past the chosen length never play.
-    expect(grooveEvents(toggleHit(groove, 2, 20), 0, 32).some((event) => event.track === groove.tracks[2])).toBe(false)
+    // Steps past the part's length never play.
+    expect(grooveEvents(toggleHit(groove, 2, 20), 0, 32, 'part').some((event) => event.track === groove.tracks[2])).toBe(false)
     const muted = patchTrack(groove, 0, { muted: true })
-    expect(grooveEvents(muted, 0, 16).some((event) => event.track.id === groove.tracks[0].id)).toBe(false)
+    expect(grooveEvents(muted, 0, 16, 'part').some((event) => event.track.id === groove.tracks[0].id)).toBe(false)
   })
 
-  it('validates a saved groove and drops what does not fit', () => {
+  it('plays the song part after part', () => {
+    // A has a kick on step 0, B a snare on step 0; the song is A then B.
+    let groove = toggleHit(fresh(), 0, 0)
+    groove = toggleHit(addPart(groove), 1, 0)
+    const song = grooveEvents(groove, 0, 64, 'song').map((event) => [event.step, event.track.id, event.part])
+    expect(song).toEqual([[0, 'drum1', 0], [16, 'drum2', 1], [32, 'drum1', 0], [48, 'drum2', 1]])
+    // In Part mode only the part being edited plays.
+    expect(grooveEvents(groove, 0, 32, 'part').map((event) => event.track.id)).toEqual(['drum2', 'drum2'])
+  })
+
+  it('opens a pattern saved before parts existed as a one-part song with the same hits', () => {
+    const steps = (filled: Record<number, unknown>) => Array.from({ length: 32 }, (_, i) => filled[i] ?? null)
+    const old = {
+      length: 32,
+      kit: '808',
+      tracks: [
+        { id: 'drum1', kind: 'drums', pad: 0, sound: '', muted: false, steps: steps({ 0: { notes: [], velocity: 0.8, gate: 1 }, 20: { notes: [], velocity: 0.5, gate: 1 } }) },
+        { id: 'drum2', kind: 'drums', pad: 1, sound: '', muted: true, steps: steps({}) },
+        { id: 'synth1', kind: 'synth', pad: 0, sound: 'epiano', muted: false, knobs: [0.5, 0.1, 0, 0.45, 0.25, 0.1, 0.8], steps: steps({ 3: { notes: [60, 64], velocity: 0.7, gate: 4 } }) },
+      ],
+    }
+    const groove = validateGroove(JSON.parse(JSON.stringify(old)))!
+    expect(groove.kit).toBe('808')
+    expect(groove.tracks.map((track) => [track.id, track.kind, track.pad, track.sound, track.muted])).toEqual([
+      ['drum1', 'drums', 0, '', false],
+      ['drum2', 'drums', 1, '', true],
+      ['synth1', 'synth', 0, 'epiano', false],
+    ])
+    expect(groove.tracks[2].knobs).toEqual([0.5, 0.1, 0, 0.45, 0.25, 0.1, 0.8])
+    expect(groove.tracks[0]).not.toHaveProperty('steps')
+    expect(groove.parts).toHaveLength(1)
+    expect(groove.parts[0]).toMatchObject({ name: 'A', length: 32 })
+    expect(groove.song).toEqual([{ part: 0, repeats: 1 }])
+    expect(stepsOf(groove, 0)[0]).toEqual({ notes: [], velocity: 0.8, gate: 1 })
+    expect(stepsOf(groove, 0)[20]).toEqual({ notes: [], velocity: 0.5, gate: 1 })
+    expect(stepsOf(groove, 2)[3]).toEqual({ notes: [60, 64], velocity: 0.7, gate: 4 })
+    expect(stepsOf(groove, 0).filter(Boolean)).toHaveLength(2)
+    expect(stepsOf(groove, 0)).toHaveLength(GROOVE_STEPS)
+  })
+
+  it('validates a saved song of parts and brings what does not fit back in', () => {
     expect(validateGroove(null)).toBeNull()
-    expect(validateGroove({ length: 16, kit: '808', tracks: [] })).toBeNull()
-    const saved = setStepNotes(toggleHit(fresh(), 0, 1), 4, 3, [60, 64]) as Groove
+    expect(validateGroove({ kit: '808', tracks: [], parts: [] })).toBeNull()
+    let saved = setStepNotes(toggleHit(fresh(), 0, 1), 4, 3, [60, 64])
+    saved = setRepeats(renamePart(addSlot(addPart(saved), 0), 1, 'Chorus'), 2, 4)
     expect(validateGroove(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
     const broken = JSON.parse(JSON.stringify(saved))
-    broken.length = 24
+    broken.parts[0].length = 24
+    broken.parts[0].name = 7
     broken.tracks[0].pad = 40
-    broken.tracks[4].steps[3] = { notes: [60, 500, 'x'], velocity: 3, gate: -1 }
-    broken.tracks[5].steps = 'nope'
+    broken.parts[0].steps[4][3] = { notes: [60, 500, 'x'], velocity: 3, gate: 99 }
+    broken.parts[0].steps[5] = 'nope'
+    broken.song = [{ part: 9, repeats: 2 }, { part: 1, repeats: 99 }, 'x']
+    broken.part = 5
     const fixed = validateGroove(broken)!
-    expect(fixed.length).toBe(16)
+    expect(fixed.parts[0].length).toBe(16)
+    expect(fixed.parts[0].name).toBe('A')
     expect(fixed.tracks[0].pad).toBe(15)
-    expect(fixed.tracks[4].steps[3]).toEqual({ notes: [60, 127], velocity: 1, gate: 1 })
-    expect(fixed.tracks[5].steps.every((step) => step === null)).toBe(true)
+    expect(fixed.parts[0].steps[4][3]).toEqual({ notes: [60, 127], velocity: 1, gate: GROOVE_STEPS })
+    expect(fixed.parts[0].steps[5].every((step) => step === null)).toBe(true)
+    expect(fixed.song).toEqual([{ part: 1, repeats: MAX_REPEATS }])
+    expect(fixed.part).toBe(0)
+    // A part missing steps for a track gets empty steps; no valid slot leaves a song of the first part.
+    delete broken.parts[1].steps
+    broken.song = []
+    const healed = validateGroove(broken)!
+    expect(healed.parts[1].steps).toHaveLength(healed.tracks.length)
+    expect(healed.song).toEqual([{ part: 0, repeats: 1 }])
+  })
+
+  it('keeps the song pointing at the same parts when a broken part is dropped', () => {
+    const tracks = [{ id: 'drum1', kind: 'drums', pad: 0, sound: '', muted: false }]
+    const raw = { kit: '808', tracks, parts: [{ name: 'A', length: 16 }, null, { name: 'C', length: 32 }], song: [{ part: 2, repeats: 2 }, { part: 1, repeats: 1 }], part: 2 }
+    const groove = validateGroove(raw)!
+    expect(groove.parts.map((part) => part.name)).toEqual(['A', 'C'])
+    expect(groove.song).toEqual([{ part: 1, repeats: 2 }])
+    expect(groove.part).toBe(1)
   })
 })
 

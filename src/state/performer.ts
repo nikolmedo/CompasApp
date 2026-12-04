@@ -1,13 +1,18 @@
 import { Engine, encodeWav } from '../audio/engine'
+import type { OfflineNote } from '../audio/pluginRack'
 import { banksFor, loadBanks } from '../audio/samples'
-import { isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
+import { userSound } from '../core/userSounds'
+import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
-import { clearStep, GROOVE_STEPS, grooveEvents, PAGE_STEPS, patchTrack, setStepNotes, toggleHit, type Groove, type GrooveLength, type GrooveTrack } from '../core/groove'
+import {
+  addPart, addSlot, clearStep, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
+  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, type Groove, type GrooveLength, type GrooveTrack,
+} from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { repeatVelocity } from '../core/pressure'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
-  ASSIST_GRID, assistTake, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type TakeHit, type Track,
+  ASSIST_GRID, assistTake, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, SONG_EXTENSION, validateSong, type LoopNote, type SongKind, type TakeHit, type Track,
 } from '../core/loop'
 import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
@@ -19,7 +24,7 @@ import { DISPLAY } from '../core/display'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { padPlayOf, stepBarOf } from './padLook'
-import { attachPlugins, capturePluginStates, pluginChannels, reopenPlugins, setPluginParam } from './plugins'
+import { attachPlugins, capturePluginStates, pluginChannels, renderChannelOffline, reopenPlugins, setPluginParam } from './plugins'
 import {
   armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, pluginKnob, set, updateTrack, useStore, withSound,
   type PortInfo, type State, type View,
@@ -70,6 +75,13 @@ function banksInUse(state: State): string[] {
   const groove = state.groove.tracks.flatMap((track) => (track.kind === 'synth' ? banksFor('synth', track.sound) : []))
   return [...new Set([...loop, ...groove, ...banksFor('drums', state.groove.kit)])]
 }
+
+// The engine, and with it the plugin rack, would otherwise start at the first note, so a layer's plugin and its
+// window would wait until something is played on it. Once the installed plugins are known (main can only open a
+// listed one) and any layer uses one, the engine starts and the rack opens them. Electron needs no gesture for audio.
+useStore.subscribe((state) => {
+  if (!engine && state.pluginScan === 'ready' && pluginChannels(state).size > 0) audio()
+})
 
 useStore.subscribe((state, previous) => {
   if (engine && (state.tracks !== previous.tracks || state.groove !== previous.groove)) void loadBanks(banksInUse(state))
@@ -344,8 +356,9 @@ function restore(snap: Snapshot) {
       knobs: track.id in snap.knobs ? snap.knobs[track.id] : track.knobs,
     })),
     groove: snap.groove,
-    // Undoing an opened song can bring back a shorter pattern than the page shown.
+    // Undoing an opened song can bring back a shorter part than the page shown, or another part: the picked step goes.
     ...grooveCursor(snap.groove, state.grooveTrack, state.groovePage),
+    grooveStep: null,
   }))
   if (snap.bpm !== get().bpm) setBpm(snap.bpm)
   refreshMix()
@@ -675,17 +688,17 @@ function scheduleLoop(state: State, from: number, until: number, now: number) {
   }
 }
 
-/** Plays the Groove pattern's sixteenths in [from, until) beats, and walks a light over the steps the pads show. */
+/** Plays the Groove song's sixteenths in [from, until) beats, and walks a light over the steps the pads show. */
 function scheduleGroove(state: State, from: number, until: number, now: number) {
   const groove = state.groove
   const stepSeconds = secondsPerBeat() / 4
   const first = Math.ceil(Math.max(0, from) * 4 - 1e-9)
   const last = until * 4
   for (let step = first; step < last; step++) {
-    const index = step % groove.length
-    if (Math.floor(index / PAGE_STEPS) === state.groovePage) flash('pad', index % PAGE_STEPS, timeAt(step / 4), 0.09)
+    const at = positionAt(groove, step, state.grooveMode)
+    if (at.part === groove.part && Math.floor(at.step / PAGE_STEPS) === state.groovePage) flash('pad', at.step % PAGE_STEPS, timeAt(step / 4), 0.09)
   }
-  for (const event of grooveEvents(groove, first, last)) {
+  for (const event of grooveEvents(groove, first, last, state.grooveMode)) {
     // A note just recorded live is already sounding.
     if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
     const time = timeAt(event.step / 4)
@@ -1122,7 +1135,7 @@ let lastGrooveNotes: number[] = []
 const stepEntry = new Set<string>()
 let stepEntryNotes: number[] = []
 /** Keys recorded live, so their release sets the step's length. */
-const grooveLive = new Map<string, { index: number; step: number; beat: number }>()
+const grooveLive = new Map<string, { index: number; part: number; step: number; beat: number }>()
 /** `trackId:absoluteStep` of notes recorded live ahead of their step, which already sounded. */
 const grooveSkip = new Set<string>()
 /** A synth step held on a pad, and whether keys wrote into it while held. */
@@ -1177,11 +1190,12 @@ function grooveKeyDown(id: string, played: number[], velocity: number) {
   if (!state.recording || !state.playing || state.countingIn) return
   const beat = beatAt(audioTime())
   const absolute = Math.round(beat * 4)
-  const at = absolute % state.groove.length
+  // In Song mode the note goes into the part playing at that step.
+  const { part, step: at } = positionAt(state.groove, absolute, state.grooveMode)
   // Keys pressed together land as one chord on the same step.
-  const existing = chord ? track.steps[at]?.notes ?? [] : []
-  set({ groove: setStepNotes(state.groove, index, at, [...existing, ...notes], velocity) })
-  grooveLive.set(id, { index, step: at, beat })
+  const existing = chord ? stepsOf(state.groove, index, part)[at]?.notes ?? [] : []
+  set({ groove: setStepNotes(state.groove, index, at, [...existing, ...notes], velocity, 1, part) })
+  grooveLive.set(id, { index, part, step: at, beat })
   grooveSkip.add(`${track.id}:${absolute}`)
 }
 
@@ -1191,10 +1205,10 @@ function finishGrooveNote(id: string) {
   if (!live) return
   grooveLive.delete(id)
   const groove = get().groove
-  const cell = groove.tracks[live.index]?.steps[live.step]
+  const cell = stepsOf(groove, live.index, live.part)[live.step]
   if (!cell) return
   const gate = Math.min(GROOVE_STEPS, Math.max(1, Math.round((beatAt(audioTime()) - live.beat) * 4)))
-  set({ groove: setStepNotes(groove, live.index, live.step, cell.notes, cell.velocity, gate) })
+  set({ groove: setStepNotes(groove, live.index, live.step, cell.notes, cell.velocity, gate, live.part) })
 }
 
 /** A pad in Groove is a step of the picked track on the shown page. */
@@ -1203,11 +1217,11 @@ function groovePadDown(pad: number, velocity: number) {
   const index = state.grooveTrack
   const track = state.groove.tracks[index]
   const step = state.groovePage * PAGE_STEPS + pad
-  if (!track || step >= state.groove.length) return
+  if (!track || step >= partLength(state.groove)) return
   set((s) => ({ activePads: [...s.activePads.filter((p) => p !== pad), pad] }))
   if (track.kind === 'drums') return grooveCell(index, step, velocity)
   padHold = { step, entered: false }
-  const cell = track.steps[step]
+  const cell = stepsOf(state.groove, index)[step]
   if (cell) previewGrooveStep(track, cell.notes, cell.velocity)
   set({ grooveStep: step, lcd: { big: `Step ${step + 1}`, sub: cell ? cell.notes.map(noteLabel).join(' ') : grooveTrackName(state, index) } })
 }
@@ -1220,7 +1234,7 @@ function groovePadUp(pad: number) {
   if (!hold.entered) {
     // A tap with no keys: clears a filled step, or fills an empty one with the last notes.
     const track = state.groove.tracks[state.grooveTrack]
-    const filled = Boolean(track?.steps[hold.step])
+    const filled = Boolean(stepsOf(state.groove, state.grooveTrack)[hold.step])
     const notes = filled ? [] : lastGrooveNotes.length ? lastGrooveNotes : [60 + state.key]
     editGroove(setStepNotes(state.groove, state.grooveTrack, hold.step, notes))
     if (track && !filled) previewGrooveStep(track, notes)
@@ -1235,32 +1249,31 @@ function groovePadUp(pad: number) {
 export function grooveCell(index: number, step: number, velocity = 0.8) {
   const state = get()
   const track = state.groove.tracks[index]
-  if (!track || step >= state.groove.length) return
+  if (!track || step >= partLength(state.groove)) return
   if (track.kind === 'drums') {
     const groove = toggleHit(state.groove, index, step, velocity)
-    const on = Boolean(groove.tracks[index].steps[step])
+    const on = Boolean(stepsOf(groove, index)[step])
     editGroove(groove)
     if (on) previewGrooveStep(track, [], velocity)
     set({ grooveTrack: index, grooveStep: null, lcd: { big: on ? grooveTrackName(state, index) : '—', sub: `Step ${step + 1}` } })
     return
   }
   const picked = state.grooveTrack === index && state.grooveStep === step
-  const cell = track.steps[step]
+  const cell = stepsOf(state.groove, index)[step]
   if (!picked && cell) previewGrooveStep(track, cell.notes, cell.velocity)
   set({ grooveTrack: index, grooveStep: picked ? null : step, groovePage: Math.floor(step / PAGE_STEPS) })
 }
 
 export function clearGrooveStep() {
   const state = get()
-  if (state.grooveStep === null || !state.groove.tracks[state.grooveTrack]?.steps[state.grooveStep]) return
+  if (state.grooveStep === null || !stepsOf(state.groove, state.grooveTrack)[state.grooveStep]) return
   editGroove(clearStep(state.groove, state.grooveTrack, state.grooveStep))
 }
 
 export function clearGrooveTrack(index: number) {
   const state = get()
-  const track = state.groove.tracks[index]
-  if (!track || track.steps.every((step) => step === null)) return
-  editGroove(patchTrack(state.groove, index, { steps: track.steps.map(() => null) }))
+  if (!state.groove.tracks[index] || stepsOf(state.groove, index).every((step) => step === null)) return
+  editGroove(clearGrooveRow(state.groove, index))
 }
 
 export function selectGrooveTrack(index: number) {
@@ -1269,17 +1282,108 @@ export function selectGrooveTrack(index: number) {
   set({ grooveTrack: index, grooveStep: null, lcd: { big: grooveTrackName(state, index), sub: 'Groove' } })
 }
 
+/** The length of the part being edited. */
 export function setGrooveLength(length: GrooveLength) {
   const state = get()
-  if (state.groove.length === length) return
-  editGroove({ ...state.groove, length })
+  if (partLength(state.groove) === length) return
+  editGroove(setPartLength(state.groove, length))
   set({ groovePage: Math.min(state.groovePage, length / PAGE_STEPS - 1) })
 }
 
+/** Navigating by hand while playing stops the view following the playhead, or it would jump straight back. */
+const stopFollowing = () => (get().playing ? { grooveFollow: false } : {})
+
+/** Moves the pads and the grid by pages of 16 steps, wrapping around the part. */
 export function setGroovePage(delta: number) {
   const state = get()
-  const pages = state.groove.length / PAGE_STEPS
-  set({ groovePage: (((state.groovePage + delta) % pages) + pages) % pages, grooveStep: null })
+  const pages = partLength(state.groove) / PAGE_STEPS
+  const page = (((state.groovePage + delta) % pages) + pages) % pages
+  set({ groovePage: page, grooveStep: null, ...stopFollowing(), lcd: { big: `${page * PAGE_STEPS + 1}-${(page + 1) * PAGE_STEPS}`, sub: grooveSub(state) } })
+}
+
+export const showGroovePage = (page: number) => setGroovePage(page - get().groovePage)
+
+/** The screen's second line in Groove: the part being edited. */
+function grooveSub(state: State): string {
+  return `${STRINGS[state.lang].groovePart} ${state.groove.parts[state.groove.part]?.name ?? ''}`
+}
+
+/** Edits another part. The page goes back to the first one; the arrangement stays as it is. */
+export function selectGroovePart(index: number) {
+  const state = get()
+  const groove = selectPart(state.groove, index)
+  if (groove === state.groove) return
+  // In Part mode the part picked is the one that plays, so following it can go on.
+  set({ groove, groovePage: 0, grooveStep: null, ...(state.grooveMode === 'song' ? stopFollowing() : {}) })
+  set({ lcd: { big: groove.parts[index].name, sub: STRINGS[state.lang].groovePart } })
+}
+
+/** The encoder's SHIFT + push: the next part, wrapping around. */
+function nextGroovePart(delta: number) {
+  const groove = get().groove
+  selectGroovePart((groove.part + delta + groove.parts.length) % groove.parts.length)
+}
+
+/** A new part, empty or a copy of the one being edited, added to the end of the song and edited next. */
+export function addGroovePart(copy: boolean) {
+  const state = get()
+  const groove = addPart(state.groove, copy ? state.groove.part : undefined)
+  if (groove === state.groove) return
+  editGroove(groove)
+  set({ groovePage: 0, grooveStep: null })
+}
+
+export function removeGroovePart(index: number) {
+  const state = get()
+  const groove = removePart(state.groove, index)
+  if (groove === state.groove) return
+  editGroove(groove)
+  set({ groovePage: 0, grooveStep: null })
+}
+
+export function renameGroovePart(index: number, name: string) {
+  const state = get()
+  const groove = renamePart(state.groove, index, name)
+  if (groove !== state.groove) editGroove(groove)
+}
+
+/** Arrangement edits: add a slot for a part, remove, move or repeat one. Each is one undo step. */
+export function editGrooveSong(edit: { add: number } | { remove: number } | { move: number; delta: number } | { repeat: number; repeats: number }) {
+  const state = get()
+  const groove =
+    'add' in edit ? addSlot(state.groove, edit.add)
+    : 'remove' in edit ? removeSlot(state.groove, edit.remove)
+    : 'move' in edit ? moveSlot(state.groove, edit.move, edit.delta)
+    : setRepeats(state.groove, edit.repeat, edit.repeats)
+  if (groove !== state.groove) editGroove(groove)
+}
+
+/** Part loops the part being edited; Song plays the arrangement. */
+export function setGrooveMode(mode: State['grooveMode']) {
+  const state = get()
+  if (state.grooveMode === mode) return
+  set({ grooveMode: mode, lcd: { big: STRINGS[state.lang][mode === 'song' ? 'grooveSong' : 'groovePart'], sub: 'Groove' } })
+}
+
+export const toggleGrooveFollow = () => set({ grooveFollow: !get().grooveFollow })
+
+/**
+ * Where Groove is playing now, for the playhead, or null when it is not. With Follow on, the page (and in Song
+ * mode the part being edited) moves with it; called from the view's animation frame, so it changes what is shown
+ * when the step is heard, not when it is scheduled ahead.
+ */
+export function grooveNow(): { part: number; step: number; slot: number } | null {
+  const state = get()
+  if (!state.playing || state.view !== 'groove') return null
+  const beat = positionBeats()
+  if (beat < 0) return null
+  const at = positionAt(state.groove, Math.floor(beat * 4), state.grooveMode)
+  if (state.grooveFollow && state.grooveStep === null && padHold === null) {
+    const page = Math.floor(at.step / PAGE_STEPS)
+    if (at.part !== state.groove.part) set({ groove: { ...state.groove, part: at.part }, groovePage: page })
+    else if (page !== state.groovePage) set({ groovePage: page })
+  }
+  return at
 }
 
 export function setGrooveKit(kit: string) {
@@ -1322,8 +1426,11 @@ export function runAction(id: ActionId) {
     case 'play': return togglePlay()
     case 'record':
     case 'overdub': return toggleRecord()
-    // The loop always repeats here, so LOOP steps through its length instead: 1, 2, 4, 8 bars.
-    case 'loop': return setBars(state.bars >= 8 ? 1 : state.bars * 2)
+    // The loop always repeats here, so LOOP steps through its length instead: 1, 2, 4, 8 bars. In Groove it
+    // switches between playing the part and the whole song.
+    case 'loop':
+      if (state.view === 'groove') return setGrooveMode(state.grooveMode === 'part' ? 'song' : 'part')
+      return setBars(state.bars >= 8 ? 1 : state.bars * 2)
     case 'undo': return undo()
     case 'redo': return redo()
     case 'tapTempo': return tapTempo()
@@ -1525,7 +1632,11 @@ function handleSysex(data: Uint8Array) {
 let deviceShift = false
 
 /** The kits the encoder steps through with SHIFT: the app's own, then the plugins, as the library setting shows them. */
-const kitChoices = (state: State) => soundChoices(state.library, KITS.map((kit) => kit.id), state.plugins)
+const kitChoices = (state: State) => soundChoices(state.library, [...KITS.map((kit) => kit.id), ...userSoundIds(state, true)], state.plugins)
+
+/** The player's own kits, or instruments, from the sound folder: they belong to the app's own library. */
+const userSoundIds = (state: State, kits: boolean) =>
+  state.userSounds.filter((sound) => (sound.kind === 'kit') === kits).map((sound) => userSound(sound.id))
 
 const kitName = (kit: string, state: State) => (isPluginSound(kit) ? soundName(kit, state.plugins) : kitById(kit).name)
 
@@ -1557,7 +1668,7 @@ function browseSound(delta: number) {
     return set({ lcd: { big: kitName(kit, state), sub: 'Pads' } })
   }
   const track = armedTrack(state)
-  const sound = nextChoice(soundChoices(state.library, INSTRUMENTS.map((instrument) => instrument.id), state.plugins), track.sound, delta)
+  const sound = nextChoice(soundChoices(state.library, [...INSTRUMENTS.map((instrument) => instrument.id), ...userSoundIds(state, false)], state.plugins), track.sound, delta)
   if (!sound) return
   selectSound(track.id, sound)
   set({ lcd: { big: soundName(sound, state.plugins), sub: '' } })
@@ -1625,6 +1736,8 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
     case 'encoder':
       return browseSound(resolved.delta)
     case 'encoderPush':
+      // In Groove the push turns the page of steps; with SHIFT it moves to the next part.
+      if (state.view === 'groove') return deviceShift ? nextGroovePart(1) : setGroovePage(1)
       return armNextLayer()
     case 'step':
       return setBpm(state.bpm + resolved.direction * (deviceShift ? 10 : 1))
@@ -1685,21 +1798,29 @@ function download(blob: Blob, name: string) {
 
 const SONG_KEYS = ['bpm', 'bars', 'tracks', 'armed', 'key', 'scale', 'knobs', 'quantize'] as const
 
-/** A song file holds the loop, the Groove pattern and each layer's plugin state, read fresh from the plugins. */
+/**
+ * A project file holds the loop, the Groove song and each channel's plugin state, read fresh from the plugins. Its
+ * `kind` is the view it was saved from, where it opens again.
+ */
 export async function saveSong() {
   await capturePluginStates()
   const state = get()
+  const kind: SongKind = state.view === 'groove' ? 'groove' : 'loop'
   const song = {
     format: 'compas-song',
-    version: 1,
+    version: 2,
+    kind,
     ...Object.fromEntries(SONG_KEYS.map((key) => [key, state[key]])),
     groove: state.groove,
     pluginStates: state.pluginStates,
   }
-  download(new Blob([JSON.stringify(song)], { type: 'application/json' }), 'loop.compas.json')
+  download(new Blob([JSON.stringify(song)], { type: 'application/json' }), `${kind}${SONG_EXTENSION}`)
 }
 
-/** Files saved before the pattern was written have none: they leave the current pattern as it is. */
+/**
+ * Files saved before the Groove song was written have none: they leave the current one as it is. A file opens in
+ * the view it was saved from; one saved before files said so stays in the view open now.
+ */
 export async function openSong(file: File): Promise<boolean> {
   try {
     const raw: unknown = JSON.parse(await file.text())
@@ -1709,10 +1830,11 @@ export async function openSong(file: File): Promise<boolean> {
     const pluginStates = validPluginStates((raw as { pluginStates?: unknown }).pluginStates)
     stop()
     pushUndo()
-    const { bpm, groove, ...rest } = validated
+    const { bpm, groove, kind, ...rest } = validated
     const state = get()
-    const pattern = groove ? { groove, ...grooveCursor(groove, state.grooveTrack, state.groovePage), grooveStep: null } : {}
-    set({ ...rest, ...pattern, pluginStates, soloTrackId: null, presetId: null, editing: false })
+    const pattern = groove ? { groove, ...grooveCursor(groove, state.grooveTrack, 0), grooveStep: null } : {}
+    const view = kind === 'groove' ? { view: 'groove' as const, showGroove: true } : kind === 'loop' ? { view: 'play' as const } : {}
+    set({ ...rest, ...pattern, ...view, pluginStates, soloTrackId: null, presetId: null, editing: false })
     reopenPlugins()
     if (bpm !== undefined) setBpm(bpm)
     refreshMix()
@@ -1725,6 +1847,76 @@ export async function openSong(file: File): Promise<boolean> {
 export function exportMidi() {
   const state = get()
   download(new Blob([toMidiFile(state.tracks, state.bpm, state.mapping.padNotes) as BlobPart], { type: 'audio/midi' }), 'loop.mid')
+}
+
+/**
+ * Renders the Groove song, or only the part being edited, and saves it as a WAV file. Nothing plays: the built-in
+ * sounds render in an `OfflineAudioContext`, and each track on a plugin is rendered first by a separate instance of
+ * that plugin, opened from its current state, then mixed in on its own channel. Resolves with the names of tracks
+ * left out because their plugin did not open, or null when the export failed.
+ */
+export async function exportGrooveWav(mode: State['grooveMode']): Promise<string[] | null> {
+  stop()
+  await capturePluginStates()
+  const state = get()
+  const groove = state.groove
+  const beat = 60 / state.bpm
+  const stepSeconds = beat / 4
+  const steps = mode === 'song' ? songSteps(groove) : partLength(groove)
+  const rate = 44100
+  const lead = 0.05
+  const seconds = lead + steps * stepSeconds + 2.5
+  const frames = Math.ceil(seconds * rate)
+  await loadBanks(banksInUse(state))
+  const offline = new OfflineAudioContext(2, frames, rate)
+  const renderer = new Engine(offline)
+  applyMix(renderer, state)
+  for (const [index, buffer] of sampleBuffers) renderer.setSample(index, buffer)
+  // Plugin channel -> the notes its offline instance plays.
+  const plugged = new Map<string, { sound: string; name: string; notes: OfflineNote[] }>()
+  const pluginNote = (channelId: string, sound: string, name: string, pitch: number, velocity: number, at: number, length: number) => {
+    const entry = plugged.get(channelId) ?? { sound, name, notes: [] }
+    entry.notes.push({ frame: at * rate, on: true, pitch, velocity }, { frame: (at + length) * rate, on: false, pitch, velocity: 0 })
+    plugged.set(channelId, entry)
+  }
+  for (const event of grooveEvents(groove, 0, steps, mode)) {
+    const time = lead + event.step * stepSeconds
+    const index = groove.tracks.indexOf(event.track)
+    if (event.track.kind === 'drums') {
+      // The player's own audio file on a pad wins over the kit, as it does live (`Engine.drum`).
+      if (isPluginSound(groove.kit) && !sampleBuffers.has(event.notes[0])) pluginNote(GROOVE_DRUMS, groove.kit, soundName(groove.kit, state.plugins), drumNote(event.notes[0]), event.velocity, time, 0.2)
+      else renderer.drum(GROOVE_DRUMS, groove.kit, event.notes[0], event.velocity, time)
+      continue
+    }
+    const length = event.gate * stepSeconds * 0.9
+    for (const note of event.notes) {
+      if (isPluginSound(event.track.sound)) pluginNote(grooveChannel(event.track), event.track.sound, grooveTrackName(state, index), note, event.velocity, time, length)
+      else renderer.playNote(grooveChannel(event.track), event.track.sound, note, event.velocity, time, length)
+    }
+  }
+  const skipped: string[] = []
+  try {
+    // One at a time: each is its own instance in the host, next to the live ones.
+    for (const [channelId, entry] of plugged) {
+      const audio = await renderChannelOffline(channelId, entry.sound, rate, entry.notes, frames)
+      if ('error' in audio) {
+        skipped.push(entry.name)
+        continue
+      }
+      const buffer = offline.createBuffer(2, frames, rate)
+      buffer.copyToChannel(audio.left as Float32Array<ArrayBuffer>, 0)
+      buffer.copyToChannel(audio.right as Float32Array<ArrayBuffer>, 1)
+      const source = offline.createBufferSource()
+      source.buffer = buffer
+      source.connect(renderer.channelInput(channelId))
+      source.start(0)
+    }
+    const name = mode === 'song' ? 'groove-song' : `groove-${groove.parts[groove.part].name.replace(/[^\w-]+/g, '_')}`
+    download(encodeWav(await offline.startRendering()), `${name}.wav`)
+    return skipped
+  } catch {
+    return null
+  }
 }
 
 /** Renders the loop offline (faster than real time) and saves it as a WAV file. */
