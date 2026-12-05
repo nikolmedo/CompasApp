@@ -5,8 +5,8 @@ import { userSound } from '../core/userSounds'
 import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
-  addPart, addSlot, clearStep, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
-  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, type Groove, type GrooveLength, type GrooveTrack,
+  addPart, addSlot, clearStep, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
+  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { repeatVelocity } from '../core/pressure'
@@ -26,7 +26,7 @@ import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplay
 import { padPlayOf, stepBarOf } from './padLook'
 import { attachPlugins, capturePluginStates, pluginChannels, renderChannelOffline, reopenPlugins, setPluginParam } from './plugins'
 import {
-  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveSynthIndex, KNOBS, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, pluginKnob, set, updateTrack, useStore, withSound,
+  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveDrumKnobs, grooveKnob, grooveKnobIndex, grooveKnobs, grooveSynthIndex, KNOBS, withDrumKnobs, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, pluginKnob, set, updateTrack, useStore, withSound,
   type PortInfo, type State, type View,
 } from './store'
 
@@ -100,6 +100,18 @@ export const analyser = () => engine?.analyser
 
 const GROOVE_DRUMS = 'groove:drums'
 const grooveChannel = (track: GrooveTrack) => `groove:${track.id}`
+/** Groove's drums sit this much above their volume knob, as loud as they were when one knob set them all. */
+const DRUM_LEVEL = 1.1
+
+/**
+ * Where a Groove drum track's hit plays: its own channel, so its knobs shape it alone. A plugin kit is one instance on
+ * the shared kit channel, so there the track's volume scales the hit's velocity (it can lower a track, not raise it).
+ */
+function grooveDrumHit(state: State, track: GrooveTrack, pad: number, velocity: number, part = state.groove.part): { channel: string; velocity: number } {
+  if (!isPluginSound(state.groove.kit) || sampleBuffers.has(pad)) return { channel: grooveChannel(track), velocity }
+  const volume = grooveKnobs(state.groove, track, part)[KNOBS.indexOf('keysVolume')]
+  return { channel: GROOVE_DRUMS, velocity: Math.min(1, velocity * (volume / DEFAULT_KNOBS[KNOBS.indexOf('keysVolume')])) }
+}
 
 const isTrackMuted = (state: Pick<State, 'soloTrackId'>, track: Track) =>
   state.soloTrackId ? track.id !== state.soloTrackId : track.muted
@@ -116,7 +128,33 @@ function sendsOf(state: State, channelId: string, sound: string, reverb: number,
   return [mapped?.[REVERB_KNOB] ? 0 : reverb * 0.9, mapped?.[DELAY_KNOB] ? 0 : delay * 0.7]
 }
 
-function applyMix(target: Engine, state: State) {
+/**
+ * The Groove part whose knobs the live engine has, as scheduled by Song mode where each part starts; null when
+ * stopped. Part mode and a stopped song use the part being edited.
+ */
+let soundingPart: number | null = null
+/** A part's mix starts moving this long before the part, so its first hit already plays at its own level. */
+const MIX_LEAD = 0.05
+
+const mixPartOf = (state: State): number =>
+  state.playing && state.view === 'groove' && state.grooveMode === 'song' && soundingPart !== null && state.groove.parts[soundingPart]
+    ? soundingPart
+    : state.groove.part
+
+/**
+ * Sets every Groove channel to its track's knobs in one part. Volume and sends move at `time` on the audio clock; the
+ * shape is read when a note is scheduled, so it changes now, before that part's notes are.
+ */
+function applyGrooveMix(target: Engine, state: State, part: number, time?: number) {
+  for (const track of state.groove.tracks) {
+    const [tone, resonance, attack, release, reverb, delay, volume] = grooveKnobs(state.groove, track, part)
+    target.setVolume(grooveChannel(track), track.kind === 'drums' ? volume * DRUM_LEVEL : volume, time)
+    target.setSends(grooveChannel(track), ...sendsOf(state, grooveChannel(track), track.sound, reverb, delay), time)
+    target.setShape(grooveChannel(track), { tone, resonance, attack, release })
+  }
+}
+
+function applyMix(target: Engine, state: State, part = mixPartOf(state)) {
   for (const track of state.tracks) {
     const muted = isTrackMuted(state, track)
     if (track.kind === 'drums') {
@@ -130,16 +168,11 @@ function applyMix(target: Engine, state: State) {
     target.setSends(track.id, ...sendsOf(state, track.id, track.sound, reverb, delay))
     target.setShape(track.id, { tone, resonance, attack, release })
   }
-  // The Groove view's tracks have channels of their own, so its knobs never touch the loop's layers.
-  target.setVolume(GROOVE_DRUMS, state.knobs[PADS_VOLUME_KNOB] * 1.1)
+  // Every Groove track, drums included, has a channel and knobs of its own, so its knobs never touch the loop's layers.
+  // A plugin kit plays on one shared channel at the kit's level; each drum track's volume scales its hits instead.
+  target.setVolume(GROOVE_DRUMS, DEFAULT_KNOBS[KNOBS.indexOf('keysVolume')] * DRUM_LEVEL)
   target.setSends(GROOVE_DRUMS, kitById(state.groove.kit).reverb * 0.35, 0)
-  for (const track of state.groove.tracks) {
-    if (track.kind !== 'synth') continue
-    const [tone, resonance, attack, release, reverb, delay, volume] = track.knobs ?? state.knobs
-    target.setVolume(grooveChannel(track), volume)
-    target.setSends(grooveChannel(track), ...sendsOf(state, grooveChannel(track), track.sound, reverb, delay))
-    target.setShape(grooveChannel(track), { tone, resonance, attack, release })
-  }
+  applyGrooveMix(target, state, part)
   target.setTempo(state.bpm)
 }
 
@@ -221,6 +254,12 @@ export function stop() {
   finishTake()
   set({ playing: false, recording: false, countingIn: false })
   arpRun = repeatRun = null
+  if (soundingPart !== null) {
+    soundingPart = null
+    // A part's mix scheduled ahead would land after Stop and leave the engine on that part.
+    for (const track of get().groove.tracks) engine?.cancelMix(grooveChannel(track))
+    refreshMix()
+  }
   engine?.allNotesOff()
   sendRealtime(0xfc)
 }
@@ -698,13 +737,32 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
     const at = positionAt(groove, step, state.grooveMode)
     if (at.part === groove.part && Math.floor(at.step / PAGE_STEPS) === state.groovePage) flash('pad', at.step % PAGE_STEPS, timeAt(step / 4), 0.09)
   }
+  // Song mode moves the mix to each part's knobs where that part starts, before its notes are scheduled.
+  // Part mode plays the edited part's mix (`mixPartOf`); coming back to Song finds the part under the playhead again.
+  if (state.grooveMode === 'part') soundingPart = null
+  const changes = state.grooveMode === 'song' ? partChanges(groove, first, last, 'song') : []
+  // Checked every tick, not only after Stop: a switch from Part mode or an edit of the arrangement under the playhead
+  // can leave the engine on another part's mix.
+  if (state.grooveMode === 'song' && first < last && changes[0]?.step !== first) {
+    const part = positionAt(groove, first, 'song').part
+    if (part !== soundingPart) changes.unshift({ step: first, part })
+  }
+  const moveMix = (until: number) => {
+    while (changes.length && changes[0].step <= until) {
+      const change = changes.shift()!
+      soundingPart = change.part
+      applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD))
+    }
+  }
   for (const event of grooveEvents(groove, first, last, state.grooveMode)) {
+    moveMix(event.step)
     // A note just recorded live is already sounding.
     if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
     const time = timeAt(event.step / 4)
     if (event.track.kind === 'drums') {
       const hit = catchUp(time, DRUM_GRACE, now)
-      if (hit) engine!.drum(GROOVE_DRUMS, groove.kit, event.notes[0], event.velocity, hit.time)
+      const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part)
+      if (hit && to.velocity > 0) engine!.drum(to.channel, groove.kit, event.notes[0], to.velocity, hit.time)
       continue
     }
     const left = catchUp(time, event.gate * stepSeconds * 0.9, now)
@@ -715,6 +773,7 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
       if (shown) flash('key', note, left.time, left.seconds)
     }
   }
+  moveMix(Infinity)
 }
 
 /** The timeline grows with the first take, a bar at a time, and the take ends at the longest loop. */
@@ -1045,7 +1104,7 @@ export function knobPosition(index: number): number {
 
 /** The name the screen gives the layer the knobs act on: Layer N, or in Groove the synth track. */
 function knobTargetName(state: State): string {
-  if (state.view === 'groove') return grooveTrackName(state, grooveSynthIndex(state))
+  if (state.view === 'groove') return grooveTrackName(state, grooveKnobIndex(state))
   return `${STRINGS[state.lang].layer} ${state.tracks.filter((t) => t.kind === 'keys').indexOf(armedTrack(state)) + 1}`
 }
 
@@ -1073,12 +1132,13 @@ export function setKnob(index: number, value: number) {
     return
   }
   const label = KNOB_LABELS[KNOBS[index]][state.lang]
-  if (index !== PADS_VOLUME_KNOB && state.view === 'groove') {
-    const synth = grooveSynthIndex(state)
-    const track = state.groove.tracks[synth]
+  if (state.view === 'groove') {
+    const at = grooveKnobIndex(state)
+    const track = state.groove.tracks[at]
     if (track) {
-      const knobs = (track.knobs ?? state.knobs.slice(0, PADS_VOLUME_KNOB)).map((v, i) => (i === index ? clamped : v))
-      set({ groove: patchTrack(state.groove, synth, { knobs }), lcd: { big: `${Math.round(clamped * 100)}%`, sub: `${grooveTrackName(state, synth)} · ${label}` } })
+      const knobs = grooveKnobs(state.groove, track).map((v, i) => (i === grooveKnob(index) ? clamped : v))
+      const name = KNOB_LABELS[KNOBS[grooveKnob(index)]][state.lang]
+      set({ groove: setPartKnobs(state.groove, at, knobs), lcd: { big: `${Math.round(clamped * 100)}%`, sub: `${grooveTrackName(state, at)} · ${name}` } })
     }
   } else if (index === PADS_VOLUME_KNOB) {
     set({ knobs: state.knobs.map((v, i) => (i === index ? clamped : v)), lcd: { big: `${Math.round(clamped * 100)}%`, sub: label } })
@@ -1094,8 +1154,17 @@ export function setKnob(index: number, value: number) {
 
 /** Puts a knob back to its default: the plugin's own default for a plugin parameter. */
 export function resetKnob(index: number) {
-  setKnob(index, pluginKnob(get(), index)?.param.default ?? DEFAULT_KNOBS[index])
+  const state = get()
+  const track = state.view === 'groove' ? state.groove.tracks[grooveKnobIndex(state)] : undefined
+  // A Groove drum track's knobs go back to its kit's, not to the loop's.
+  const fallback = track?.kind === 'drums' ? grooveDrumKnobs(state.groove.kit)[grooveKnob(index)] : DEFAULT_KNOBS[index]
+  setKnob(index, pluginKnob(state, index)?.param.default ?? fallback)
 }
+
+// Each Groove part has its own knobs: a part picked, added, removed or synced, an undo, or another play mode moves the mix.
+useStore.subscribe((state, previous) => {
+  if (state.groove !== previous.groove || state.grooveMode !== previous.grooveMode) refreshMix()
+})
 
 useStore.subscribe((state, previous) => {
   if (state.pluginParams === previous.pluginParams) return
@@ -1150,8 +1219,10 @@ export function grooveTrackName(state: State, index: number): string {
 
 function previewGrooveStep(track: GrooveTrack, notes: number[], velocity = 0.8) {
   const engine = audio()
-  if (track.kind === 'drums') engine.drum(GROOVE_DRUMS, get().groove.kit, track.pad, velocity, audioTime())
-  else for (const note of notes) engine.playNote(grooveChannel(track), track.sound, note, velocity, audioTime(), 0.3)
+  if (track.kind === 'drums') {
+    const to = grooveDrumHit(get(), track, track.pad, velocity)
+    if (to.velocity > 0) engine.drum(to.channel, get().groove.kit, track.pad, to.velocity, audioTime())
+  } else for (const note of notes) engine.playNote(grooveChannel(track), track.sound, note, velocity, audioTime(), 0.3)
 }
 
 function editGroove(groove: Groove) {
@@ -1268,6 +1339,14 @@ export function clearGrooveStep() {
   const state = get()
   if (state.grooveStep === null || !stepsOf(state.groove, state.grooveTrack)[state.grooveStep]) return
   editGroove(clearStep(state.groove, state.grooveTrack, state.grooveStep))
+}
+
+/** Splits the picked synth step from the one before it, so a repeated note plays again, or joins it back. */
+export function toggleGrooveSplit() {
+  const state = get()
+  if (state.grooveStep === null) return
+  const groove = toggleSplit(state.groove, state.grooveTrack, state.grooveStep)
+  if (groove !== state.groove) editGroove(groove)
 }
 
 export function clearGrooveTrack(index: number) {
@@ -1389,7 +1468,15 @@ export function grooveNow(): { part: number; step: number; slot: number } | null
 export function setGrooveKit(kit: string) {
   const state = get()
   if (state.groove.kit === kit) return
-  editGroove({ ...state.groove, kit })
+  // A kit carries its own reverb, as on the loop's pads: the drum tracks' reverb knob moves to the new kit's.
+  // Every part keeps its own other knobs.
+  const reverb = grooveDrumKnobs(kit)[KNOBS.indexOf('reverb')]
+  const groove = state.groove.tracks.reduce(
+    (next, track, index) =>
+      track.kind === 'drums' ? mapTrackKnobs(next, index, (_, part) => grooveKnobs(state.groove, track, part).map((v, i) => (i === KNOBS.indexOf('reverb') ? reverb : v))) : next,
+    state.groove,
+  )
+  editGroove({ ...groove, kit })
   refreshMix()
 }
 
@@ -1401,14 +1488,31 @@ export function setGrooveDrumPad(index: number, pad: number) {
   previewGrooveStep({ ...track, pad }, [])
 }
 
-/** A synth track's new sound brings its recommended knobs, like a loop layer's, and selects the track so the knobs show them. */
+/**
+ * A synth track's new sound (for the whole song) brings its recommended knobs to every part, each part keeping its own
+ * volume, like a loop layer's; it selects the track so the knobs show them.
+ */
 export function selectGrooveSound(index: number, sound: string) {
   const state = get()
   const track = state.groove.tracks[index]
   if (!track || track.kind !== 'synth') return
-  const volume = (track.knobs ?? state.knobs)[KNOBS.indexOf('keysVolume')]
-  editGroove(patchTrack(state.groove, index, { sound, knobs: [...recommendedKnobs(sound), volume] }))
+  const volume = KNOBS.indexOf('keysVolume')
+  const knobs = mapTrackKnobs(state.groove, index, (_, part) => [...recommendedKnobs(sound), grooveKnobs(state.groove, track, part)[volume]])
+  editGroove(patchTrack(knobs, index, { sound }))
   if (state.grooveTrack !== index) set({ grooveTrack: index, grooveStep: null })
+  refreshMix()
+}
+
+/**
+ * Copies the knobs of the part being edited to every other part: the selected track's, or every track's. One undo
+ * step; after it each part is edited on its own again.
+ */
+export function syncGrooveKnobs(scope: 'track' | 'all') {
+  const state = get()
+  if (state.groove.parts.length < 2) return
+  editGroove(syncKnobs(state.groove, scope === 'track' ? grooveKnobIndex(state) : undefined))
+  const t = STRINGS[state.lang]
+  set({ lcd: { big: t.grooveSynced, sub: scope === 'track' ? grooveTrackName(state, grooveKnobIndex(state)) : t.grooveSyncAllShort } })
   refreshMix()
 }
 
@@ -1832,7 +1936,8 @@ export async function openSong(file: File): Promise<boolean> {
     pushUndo()
     const { bpm, groove, kind, ...rest } = validated
     const state = get()
-    const pattern = groove ? { groove, ...grooveCursor(groove, state.grooveTrack, 0), grooveStep: null } : {}
+    const opened = groove && withDrumKnobs(groove, (rest.knobs ?? state.knobs)[PADS_VOLUME_KNOB])
+    const pattern = opened ? { groove: opened, ...grooveCursor(opened, state.grooveTrack, 0), grooveStep: null } : {}
     const view = kind === 'groove' ? { view: 'groove' as const, showGroove: true } : kind === 'loop' ? { view: 'play' as const } : {}
     set({ ...rest, ...pattern, ...view, pluginStates, soloTrackId: null, presetId: null, editing: false })
     reopenPlugins()
@@ -1870,7 +1975,9 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
   await loadBanks(banksInUse(state))
   const offline = new OfflineAudioContext(2, frames, rate)
   const renderer = new Engine(offline)
-  applyMix(renderer, state)
+  // Each part plays with its own knobs: the mix moves where it starts, before its notes are scheduled.
+  const changes = partChanges(groove, 0, steps, mode)
+  applyMix(renderer, state, changes[0]?.part ?? groove.part)
   for (const [index, buffer] of sampleBuffers) renderer.setSample(index, buffer)
   // Plugin channel -> the notes its offline instance plays.
   const plugged = new Map<string, { sound: string; name: string; notes: OfflineNote[] }>()
@@ -1880,12 +1987,18 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
     plugged.set(channelId, entry)
   }
   for (const event of grooveEvents(groove, 0, steps, mode)) {
+    while (changes.length && changes[0].step <= event.step) {
+      const change = changes.shift()!
+      applyGrooveMix(renderer, state, change.part, Math.max(0, lead + change.step * stepSeconds - MIX_LEAD))
+    }
     const time = lead + event.step * stepSeconds
     const index = groove.tracks.indexOf(event.track)
     if (event.track.kind === 'drums') {
       // The player's own audio file on a pad wins over the kit, as it does live (`Engine.drum`).
-      if (isPluginSound(groove.kit) && !sampleBuffers.has(event.notes[0])) pluginNote(GROOVE_DRUMS, groove.kit, soundName(groove.kit, state.plugins), drumNote(event.notes[0]), event.velocity, time, 0.2)
-      else renderer.drum(GROOVE_DRUMS, groove.kit, event.notes[0], event.velocity, time)
+      const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part)
+      if (to.velocity <= 0) continue
+      if (to.channel === GROOVE_DRUMS) pluginNote(GROOVE_DRUMS, groove.kit, soundName(groove.kit, state.plugins), drumNote(event.notes[0]), to.velocity, time, 0.2)
+      else renderer.drum(to.channel, groove.kit, event.notes[0], to.velocity, time)
       continue
     }
     const length = event.gate * stepSeconds * 0.9
