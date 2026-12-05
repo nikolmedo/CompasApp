@@ -69,6 +69,15 @@ elseif(APPLE)
   target_link_libraries(compas-vst-host PRIVATE "-framework Cocoa" "-framework CoreFoundation")
 endif()
 
+# compas-midi-host: the MIDI ports on Windows, outside Chromium, whose Web MIDI freezes the page on unplug there.
+if(WIN32)
+  add_executable(compas-midi-host midi/main.cpp)
+  target_compile_definitions(compas-midi-host PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(compas-midi-host PRIVATE /utf-8 /W3)
+  target_link_libraries(compas-midi-host PRIVATE winmm)
+  install(TARGETS compas-midi-host RUNTIME DESTINATION .)
+endif()
+
 option(COMPAS_TEST_PLUGIN "Build the mda sample instruments used by native/test/smoke.cjs" OFF)
 if(COMPAS_TEST_PLUGIN AND WIN32)
   add_subdirectory(test)
