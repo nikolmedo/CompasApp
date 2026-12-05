@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import vst from './vst.cjs'
 
-const { commandFor, paramEvent, isState, MAX_STATE_CHARS, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, MAX_RENDER_FRAMES } = vst
+const { commandFor, paramEvent, isState, MAX_STATE_CHARS, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanFolders, HostProcess, CrashGuard, RestoreWatch, RESTORE_SETTLE_MS, MAX_RENDER_FRAMES } = vst
 
 /** A fake file system: paths ending in / are folders, others are files with a size and modification time. */
 function fakeFs(tree: Record<string, { size: number; mtimeMs: number } | 'dir'>) {
@@ -329,5 +329,43 @@ describe('FrameReader with a plugin state', () => {
     const frames = new FrameReader().push(Buffer.concat([head, body]))
     expect(frames).toHaveLength(1)
     expect(JSON.parse(frames[0].body.toString('utf8')).state).toHaveLength(MAX_STATE_CHARS)
+  })
+})
+
+describe('RestoreWatch', () => {
+  // AIR Studio Instrument Collection, through the helper: `restored` arrives at once, but `getstate` still reads its
+  // empty `<none>` preset for about a second while the saved preset loads, then the given state byte for byte.
+  const saved = 'U0FWRUQ='
+  const loading = 'Tk9ORQ=='
+  const edited = 'RURJVA=='
+
+  it('keeps the given state while the plugin still reads another one', () => {
+    const watch = new RestoreWatch(saved)
+    expect(watch.read(loading, 0)).toEqual({ state: saved, pending: true })
+    watch.restored(true, 100)
+    expect(watch.read(loading, 1100)).toEqual({ state: saved, pending: true })
+    expect(watch.read(null, 1200)).toEqual({ state: saved, pending: true })
+  })
+
+  it('settles when the plugin reads back the given state, and passes later edits on', () => {
+    const watch = new RestoreWatch(saved)
+    watch.restored(true, 100)
+    expect(watch.read(loading, 1100)).toEqual({ state: saved, pending: true })
+    expect(watch.read(saved, 1600)).toEqual({ state: saved, pending: false })
+    expect(watch.read(edited, 1700)).toEqual({ state: edited, pending: false })
+  })
+
+  it('gives up waiting a while after the restore, for plugins that never read back the same bytes', () => {
+    const watch = new RestoreWatch(saved)
+    watch.restored(true, 100)
+    expect(watch.read(edited, 100 + RESTORE_SETTLE_MS - 1).pending).toBe(true)
+    expect(watch.read(edited, 100 + RESTORE_SETTLE_MS)).toEqual({ state: edited, pending: false })
+  })
+
+  it('does not hold a refused restore or an instance opened without a state', () => {
+    const refused = new RestoreWatch(saved)
+    refused.restored(false, 100)
+    expect(refused.read(loading, 200)).toEqual({ state: loading, pending: false })
+    expect(new RestoreWatch(undefined).read(loading, 0)).toEqual({ state: loading, pending: false })
   })
 })

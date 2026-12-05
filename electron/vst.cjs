@@ -276,6 +276,39 @@ class CrashGuard {
   }
 }
 
+/** How long after a restore lands a plugin may read back other states before they count as its own sound. */
+const RESTORE_SETTLE_MS = 15_000
+
+/**
+ * An instance opened from a saved state. Some plugins take `setstate` at once but load the sound it names in the
+ * background: AIR's Studio Instrument Collection answers `restored` and then reads back its empty `<none>` preset for
+ * about a second, and raises no `changed` once the preset is in. A state read meanwhile is not the layer's sound, and
+ * kept it would replace the saved one. So until the plugin reads back the state it was given, or `RESTORE_SETTLE_MS`
+ * after the restore, a read is pending and the given state stands in for it.
+ */
+class RestoreWatch {
+  constructor(state) {
+    this.state = state
+    this.at = null
+    this.settled = !state
+  }
+
+  restored(ok, now) {
+    if (!ok) this.settled = true
+    else this.at ??= now
+  }
+
+  /** What a state read from the plugin means: the state to keep, and whether the plugin may still be loading. */
+  read(state, now) {
+    if (this.settled) return { state, pending: false }
+    if (state === this.state || (this.at !== null && now - this.at >= RESTORE_SETTLE_MS)) {
+      this.settled = true
+      return { state, pending: false }
+    }
+    return { state: this.state, pending: true }
+  }
+}
+
 const finite = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
@@ -368,4 +401,4 @@ function paramEvent(event) {
   }
 }
 
-module.exports = { MAX_RENDER_FRAMES, MAX_STATE_CHARS, isState, commandFor, paramEvent, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess, CrashGuard }
+module.exports = { MAX_RENDER_FRAMES, MAX_STATE_CHARS, isState, commandFor, paramEvent, finite, defaultFolders, findModules, FrameReader, readAudio, parseClasses, isInstrument, scanModule, moduleStamp, scanFolders, HostProcess, CrashGuard, RestoreWatch, RESTORE_SETTLE_MS }
