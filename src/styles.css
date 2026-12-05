@@ -266,6 +266,13 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .file-menu-list:popover-open { display: grid; gap: 2px; }
 .file-menu-list button { text-align: left; background: none; border: 0; padding: 7px 10px; white-space: nowrap; }
 .file-menu-list button:hover:not(:disabled) { background: #ffffff12; }
+.add-menu-list { right: auto; left: anchor(left); }
+.remove-layer {
+  margin-left: auto; padding: 0 5px; min-width: 0; height: 15px; line-height: 13px; font: 700 12px/13px var(--mono);
+  background: none; border: 1px solid transparent; border-radius: 4px; color: var(--mute); opacity: .55;
+}
+.remove-layer:hover, .remove-layer:focus-visible { opacity: 1; color: var(--red); border-color: #555864; }
+.seq-who small { display: flex; align-items: center; }
 
 /* The song: one block per slot, as wide as it lasts, the part being edited outlined and the one playing lit. */
 .song-lane { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }

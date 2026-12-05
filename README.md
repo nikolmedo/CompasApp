@@ -35,7 +35,7 @@ Compas removes the wall. There is one screen. The red button records. What you p
 
 ### A looper that stays out of the way
 
-One row for the pads and three layers for the keys, each with its own instrument. Count-in, metronome, tap tempo, quantize, undo and redo. The loop is saved when you close the app.
+Layers for the pads and layers for the keys, each with its own sound: a new loop starts with one pad layer and three keys layers, and **+ Add layer** adds a regular layer (an instrument for the keys) or a pad layer (another kit), up to 8 in all. The armed pad layer is the one the pads play and record on, the armed keys layer the one the keys do; **−** next to a layer's name removes it (undo brings it back). Count-in, metronome, tap tempo, quantize, undo and redo. The loop is saved when you close the app.
 
 The first recording in an empty loop sets its length. The timeline grows while you play, and when you stop recording every bar you reached is kept, at least 2 and at most 16. Stopping within the first beat of a new bar does not count that bar. After that the length only changes when you pick another one.
 
@@ -45,7 +45,7 @@ The first recording in an empty loop sets its length. The timeline grows while y
 
 **Step edit on the pads.** The same toggle has *Steps*: each pad becomes a sixteenth of one bar (bank A steps 1-8, bank B 9-16) and pressing it adds or removes a hit of the chosen drum sound, one undo step each. Pick the sound under the pads (it starts on the last pad you played) and move between bars with ‹ ›. Filled steps light in the sound's colour, empty ones go dark, and while the loop plays a white light walks over the steps, on screen and on the MPK.
 
-Not sure where to begin? **Starter loops** fills all four layers with a beat, chords, a bass line and a melody in one of 17 styles, each with its own tempo, key and sounds. Mute a layer and play it yourself, or open edit mode and change it.
+Not sure where to begin? **Starter loops** fills the first pad layer and the first three keys layers with a beat, chords, a bass line and a melody in one of 17 styles, each with its own tempo, key and sounds. Mute a layer and play it yourself, or open edit mode and change it.
 
 ### A coach that reads what you play
 
@@ -69,7 +69,7 @@ Drag a hit or a note to move it in time. It snaps to the quantize grid and wraps
 
 ### Groove: a step sequencer of its own
 
-The **Groove** tab is a groovebox-style sequencer with its own song, apart from the loop. Four drum tracks (each one pad of the kit you pick) and three synth tracks.
+The **Groove** tab is a groovebox-style sequencer with its own song, apart from the loop. Drum tracks (each one pad of the kit you pick) and synth tracks: a new song starts with four and three, and **+ Add track** adds a synth track or a drum track on another pad of the kit, up to 16 tracks.
 
 - A song is made of up to 8 **parts** (a verse, a chorus...), each with its own steps and a length of 16, 32 or 64 steps. Name them, duplicate one to start the next from it, and line them up in the **Song** lane, each repeated as many times as you want. Each track keeps its sound for the whole song, and has its own volume and knobs in each part, so a chorus can bring one instrument forward. A new part starts from the current part's knobs, then each part goes its own way; **Sync track** and **Sync all** copy the knobs of the part you are on to every other part.
 - **Plays: Part / Song** loops the part you are editing or plays the whole song and starts over. With **Follow** on, the grid, the pads and the part shown move with the playhead.

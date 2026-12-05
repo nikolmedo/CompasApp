@@ -1,4 +1,4 @@
-import { validateGroove, type Groove } from './groove'
+import { insertionIndex, validateGroove, type Groove } from './groove'
 import { SCALES, type ScaleId } from './theory'
 
 export interface LoopNote {
@@ -30,6 +30,37 @@ export interface Track {
 
 /** How many knobs each layer keeps for itself: all but the pad volume. */
 export const LAYER_KNOB_COUNT = 7
+
+/**
+ * Layers a loop may hold, pads and keys together. Every layer on a plugin is one instance, and Groove's synth tracks
+ * and kit share the helper's 32 with them.
+ */
+export const MAX_LOOP_TRACKS = 8
+
+/** The first id of the form `<prefix><n>` no track has; the first pad layer is plain `drums`, as it always was. */
+function freeTrackId(tracks: readonly Track[], kind: TrackKind): string {
+  const taken = new Set(tracks.map((track) => track.id))
+  if (kind === 'drums' && !taken.has('drums')) return 'drums'
+  const prefix = kind === 'drums' ? 'drums' : 'keys'
+  let n = kind === 'drums' ? 2 : 1
+  while (taken.has(`${prefix}${n}`)) n++
+  return `${prefix}${n}`
+}
+
+/** A new empty layer after the others of its kind: keys play an instrument, pads a kit. Unchanged at the limit. */
+export function addLayer(tracks: readonly Track[], kind: TrackKind, sound: string): Track[] {
+  if (tracks.length >= MAX_LOOP_TRACKS) return tracks as Track[]
+  const at = insertionIndex(tracks.map((track) => track.kind), kind)
+  const track: Track = { id: freeTrackId(tracks, kind), kind, sound, volume: 0.8, muted: false, notes: [] }
+  return [...tracks.slice(0, at), track, ...tracks.slice(at)]
+}
+
+/** Removes a layer, unless it is the last pad layer or the last keys layer: a loop always has both. */
+export function removeLayer(tracks: readonly Track[], id: string): Track[] {
+  const track = tracks.find((t) => t.id === id)
+  if (!track || tracks.filter((t) => t.kind === track.kind).length <= 1) return tracks as Track[]
+  return tracks.filter((t) => t.id !== id)
+}
 
 export const GRIDS = { off: 0, '1/4': 1, '1/8': 0.5, '1/8T': 1 / 3, '1/16': 0.25, '1/16T': 1 / 6, '1/32': 0.125 } as const
 export type GridId = keyof typeof GRIDS
@@ -440,7 +471,7 @@ function validateTrack(item: unknown, length: number): Track | null {
 }
 
 /**
- * The track set of a loop, sanitized; null unless there are drums and keys. Without `fallback` every track must
+ * The track set of a loop, sanitized; null unless there are drums and keys, at most `MAX_LOOP_TRACKS`, each id once. Without `fallback` every track must
  * be well formed. With it, a track that is not gives way to the fallback track at its place, unless a kept track
  * already has that id (two tracks must never share one), and is dropped when there is none: the set is never padded.
  */
@@ -459,6 +490,7 @@ function validateTracks(raw: unknown, length: number, fallback?: readonly Track[
       return replacement ? [replacement] : []
     })
   }
+  if (tracks.length > MAX_LOOP_TRACKS || new Set(tracks.map((t) => t.id)).size !== tracks.length) return null
   if (!tracks.some((t) => t.kind === 'drums') || !tracks.some((t) => t.kind === 'keys')) return null
   return tracks
 }

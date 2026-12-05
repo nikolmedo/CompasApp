@@ -3,15 +3,16 @@ import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames, soundName } from '../
 import { cssColor } from '../core/display'
 import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
 import { userSound } from '../core/userSounds'
-import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, heldNotes, sharedNotes, type GrooveStep } from '../core/groove'
+import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, heldNotes, sharedNotes, type GrooveStep } from '../core/groove'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
-  addGroovePart, clearGrooveStep, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
+  addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
   setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSplit,
 } from '../state/performer'
+import { AddMenu } from './AddMenu'
 import { Info } from './Info'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { grooveKnobs, KNOBS, set, useStore } from '../state/store'
@@ -309,6 +310,7 @@ function GrooveBar() {
   const kit = useStore((s) => s.groove.kit)
   const length = useStore((s) => partLength(s.groove))
   const steps = useStore((s) => stepsOf(s.groove, s.grooveTrack))
+  const full = useStore((s) => s.groove.tracks.length >= MAX_GROOVE_TRACKS)
   return (
     <div className="seq-bar">
       <div className="seq-field">
@@ -326,6 +328,10 @@ function GrooveBar() {
         <PluginWarning sound={kit} />
         <PluginEditorButton channelId="groove:drums" sound={kit} />
       </div>
+      <AddMenu
+        id="add-groove-track" label={t('grooveAddTrack')} disabled={full} title={t('grooveTrackLimit').replace('{n}', String(MAX_GROOVE_TRACKS))}
+        choices={[{ label: t('grooveAddSynth'), onPick: () => addGrooveTrackOf('synth') }, { label: t('grooveAddDrum'), onPick: () => addGrooveTrackOf('drums') }]}
+      />
       <span className="grow" />
       <SplitButton picked={picked} steps={steps} />
       <button type="button" disabled={picked === null || !steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
@@ -403,6 +409,9 @@ export function Groove() {
   const empty = groove.tracks.every((_, index) => stepsOf(groove, index).every((step) => step === null))
   const hint = picked !== null ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : t(empty ? 'grooveEmpty' : 'grooveHint')
   let synth = 0
+  let drums = 0
+  const drumTracks = groove.tracks.filter((track) => track.kind === 'drums').length
+  const synthTracks = groove.tracks.length - drumTracks
   return (
     <div className="seq-view" ref={root}>
       <section className="seq-panel" aria-label="Groove">
@@ -414,6 +423,8 @@ export function Groove() {
           {groove.tracks.map((track, index) => {
             const isSelected = index === selected
             if (track.kind === 'synth') synth++
+            else drums++
+            const removable = (track.kind === 'drums' ? drumTracks : synthTracks) > 1
             const steps = stepsOf(groove, index)
             const held = track.kind === 'synth' ? heldSteps(steps, length) : new Set<number>()
             const links = track.kind === 'synth' ? linksOf(steps, length) : () => ({ tie: false, joins: false, split: false })
@@ -434,8 +445,11 @@ export function Groove() {
                   </button>
                   <div className="seq-who">
                     <small>
-                      {track.kind === 'drums' ? t('drums') : `${t('grooveSynth')} ${synth}`}
+                      {track.kind === 'drums' ? `${t('drums')} ${drums}` : `${t('grooveSynth')} ${synth}`}
                       <TrackVolume index={index} />
+                      {removable && (
+                        <button type="button" className="remove-layer" title={t('grooveRemoveTrack')} aria-label={`${t('grooveRemoveTrack')} ${names[index]}`} onClick={() => removeGrooveTrackAt(index)}>−</button>
+                      )}
                     </small>
                     {track.kind === 'drums' ? (
                       <select aria-label={t('grooveDrumPad')} value={track.pad} onChange={(e) => setGrooveDrumPad(index, Number(e.target.value))}>
