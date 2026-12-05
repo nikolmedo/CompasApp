@@ -2,9 +2,9 @@ import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { KNOB_LABELS, SHIFT_PADS, STRINGS, useT } from '../i18n/strings'
 import { CHORD_TYPES, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type ScaleId } from '../core/theory'
 import { padNameOf } from '../audio/sounds'
-import { audio, grooveTrackName, keyDown, selectGrooveTrack, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar } from '../state/performer'
+import { audio, grooveTrackName, keyDown, selectGrooveTrack, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar, syncGrooveKnobs } from '../state/performer'
 import { padPlayOf, stepBarOf } from '../state/padLook'
-import { armedTrack, drumTrack, grooveSynthIndex, KNOBS, knobValue, loopBeats, pluginKnob, set, useStore } from '../state/store'
+import { armedTrack, drumTrack, grooveKnobIndex, KNOBS, knobValue, loopBeats, pluginKnob, set, useStore } from '../state/store'
 import { useDeviceOwnsKey, useDeviceOwnsKeys } from './hardware'
 import { Info } from './Info'
 import { usePadColors, usePadNames } from './pads'
@@ -230,7 +230,7 @@ function StepControls() {
 function KnobsTarget() {
   const t = useT()
   const target = useStore((s) =>
-    s.view === 'groove' ? grooveTrackName(s, grooveSynthIndex(s)) : `${STRINGS[s.lang].layer} ${s.tracks.filter((track) => track.kind === 'keys').indexOf(armedTrack(s)) + 1}`,
+    s.view === 'groove' ? grooveTrackName(s, grooveKnobIndex(s)) : `${STRINGS[s.lang].layer} ${s.tracks.filter((track) => track.kind === 'keys').indexOf(armedTrack(s)) + 1}`,
   )
   return (
     <div className="knobs-target">
@@ -292,30 +292,34 @@ function Knob({ index, showValue = false }: { index: number; showValue?: boolean
 }
 
 /**
- * Groove's knobs, in place of the keyboard: one dense row with the synth track they act on, then all eight with what
- * each one does and where it stands. Each track keeps its own knobs for the whole song.
+ * Groove's knobs, in place of the keyboard: one dense row with the track and part they act on, then all eight with what
+ * each one does and where it stands. Each track, drums included, has its own knobs in each part; sync copies them from
+ * this part to the others.
  */
 function KnobStrip() {
   const t = useT()
-  const synths = useStore((s) => s.groove.tracks.flatMap((track, index) => (track.kind === 'synth' ? [index] : [])).join(',')).split(',').filter(Boolean).map(Number)
-  const names = useStore((s) => synths.map((index) => grooveTrackName(s, index)).join('\n')).split('\n')
-  const target = useStore(grooveSynthIndex)
-  const drumsPicked = useStore((s) => s.groove.tracks[s.grooveTrack]?.kind === 'drums')
+  // Joined, so the selector returns the same value while the names stay the same.
+  const names = useStore((s) => s.groove.tracks.map((_, index) => grooveTrackName(s, index)).join('\n')).split('\n')
+  const target = useStore(grooveKnobIndex)
+  const part = useStore((s) => s.groove.parts[s.groove.part]?.name ?? '')
+  const single = useStore((s) => s.groove.parts.length < 2)
   return (
     <div className="knob-strip">
       <div className="knob-strip-head">
         <span>{t('knobsFor')}</span>
         <div className="segmented" role="group" aria-label={t('knobsFor')}>
-          {synths.map((index, i) => (
-            <button key={index} type="button" aria-pressed={index === target} onClick={() => selectGrooveTrack(index)}>{names[i]}</button>
+          {names.map((name, index) => (
+            <button key={index} type="button" aria-pressed={index === target} onClick={() => selectGrooveTrack(index)}>{name}</button>
           ))}
         </div>
-        <Info text={t('knobsInfo')} label={t('knobsFor')} />
+        <span className="knob-strip-part">{t('grooveKnobsPart')} <b>{part}</b></span>
+        <button type="button" className="small" title={t('grooveSyncTrackTitle')} disabled={single} onClick={() => syncGrooveKnobs('track')}>{t('grooveSyncTrack')}</button>
+        <button type="button" className="small" title={t('grooveSyncAllTitle')} disabled={single} onClick={() => syncGrooveKnobs('all')}>{t('grooveSyncAll')}</button>
+        <Info text={t('grooveKnobsInfo')} label={t('knobsFor')} />
       </div>
       <div className="knob-strip-row">
         {KNOBS.map((id, index) => <Knob key={id} index={index} showValue />)}
       </div>
-      {drumsPicked && <small className="hint">{t('grooveKnobsDrums')}</small>}
     </div>
   )
 }

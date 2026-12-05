@@ -4,7 +4,7 @@ const { app, dialog, ipcMain, MessageChannelMain, BrowserWindow } = require('ele
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { commandFor, CrashGuard, defaultFolders, finite, isState, MAX_RENDER_FRAMES, paramEvent, scanFolders, scanModule, HostProcess } = require('./vst.cjs')
+const { commandFor, CrashGuard, defaultFolders, finite, isState, MAX_RENDER_FRAMES, paramEvent, scanFolders, scanModule, HostProcess, RestoreWatch } = require('./vst.cjs')
 
 const CLASS_ID = /^[0-9A-F]{32}$/
 const LOAD_TIMEOUT_MS = 30_000
@@ -85,7 +85,7 @@ function rescan({ retry = false } = {}) {
 
 let host = null
 let nextInst = 1
-/** inst -> { id, port, sender, waiting, restoring, stateWaiters, stateTimer } */
+/** inst -> { id, port, sender, waiting, restoring, restore, stateWaiters, stateTimer } */
 const instances = new Map()
 
 function broadcast(payload) {
@@ -127,17 +127,27 @@ function readState(inst) {
   })
 }
 
+/** The instance's state as the layer should keep it: the state it was opened from while that is still loading. */
+async function keptState(inst) {
+  const entry = instances.get(inst)
+  const state = await readState(inst)
+  return entry ? entry.restore.read(state, Date.now()) : { state, pending: false }
+}
+
 /**
  * The plugin changed its sound (an edit in its window, a new preset): once the edits settle, read the state and hand
- * it to the page that owns the instance, which keeps it with the layer.
+ * it to the page that owns the instance, which keeps it with the layer. A plugin still loading a restored sound is
+ * read again later rather than reported; each read also lets the helper report its next change.
  */
 function pushStateSoon(inst) {
   const entry = instances.get(inst)
   if (!entry || entry.waiting) return
   clearTimeout(entry.stateTimer)
   entry.stateTimer = setTimeout(async () => {
-    const state = await readState(inst)
-    if (state && instances.get(inst) === entry && !entry.sender.isDestroyed()) entry.sender.send('plugins:event', { type: 'state', inst, state })
+    const { state, pending } = await keptState(inst)
+    if (instances.get(inst) !== entry) return
+    if (pending) pushStateSoon(inst)
+    else if (state && !entry.sender.isDestroyed()) entry.sender.send('plugins:event', { type: 'state', inst, state })
   }, STATE_SETTLE_MS)
 }
 
@@ -158,6 +168,8 @@ function getHost() {
       } else if (event.event === 'error' && event.message === 'state too large') {
         settleState(entry, null)
       } else if (event.event === 'restored') {
+        // It may land after `open` stopped waiting for it, when loads ahead of it held up the helper.
+        entry.restore.restored(event.ok === true, Date.now())
         entry.restoring?.(event.ok === true)
         entry.restoring = null
       } else if (event.event === 'state') {
@@ -200,7 +212,7 @@ async function open(event, id, sampleRate, maxBlock, state) {
   const helper = getHost()
   if (!helper) return { error: 'host unavailable' }
   const inst = nextInst++
-  const entry = { id, port: null, sender: event.sender, waiting: null, restoring: null, stateWaiters: [], stateTimer: null }
+  const entry = { id, port: null, sender: event.sender, waiting: null, restoring: null, restore: new RestoreWatch(state), stateWaiters: [], stateTimer: null }
   instances.set(inst, entry)
   let timer = null
   const reply = await new Promise((resolve) => {
@@ -285,7 +297,7 @@ function registerPlugins(fromApp) {
   ipcMain.handle('plugins:open', (event, id, sampleRate, maxBlock, state) =>
     fromApp(event) ? open(event, id, sampleRate, maxBlock, state) : { error: 'forbidden' },
   )
-  ipcMain.handle('plugins:state', (event, inst) => (fromApp(event) && ownInstance(event, inst) ? readState(inst) : null))
+  ipcMain.handle('plugins:state', (event, inst) => (fromApp(event) && ownInstance(event, inst) ? keptState(inst).then((read) => read.state) : null))
   ipcMain.handle('plugins:close', (event, inst) => {
     if (fromApp(event) && ownInstance(event, inst)) close(inst)
   })

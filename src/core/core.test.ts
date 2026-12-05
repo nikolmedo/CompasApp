@@ -9,7 +9,8 @@ import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssCo
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, releaseThenInstall, RELEASES_PAGE, type UpdateState } from './update'
 import {
   addPart, addSlot, clearStep, clearTrack, GROOVE_STEPS, grooveEvents, MAX_PARTS, MAX_REPEATS, moveSlot, newGroove, pageSteps, partLength, patchTrack, positionAt,
-  removePart, removeSlot, renamePart, selectPart, setPartLength, setRepeats, setStepNotes, slotStart, songSteps, stepsOf, toggleHit, validateGroove,
+  removePart, removeSlot, renamePart, selectPart, setPartLength, setRepeats, setStepNotes, slotStart, songSteps, stepsOf, heldNotes, toggleHit, toggleSplit, validateGroove,
+  mapTrackKnobs, partChanges, partKnobs, setPartKnobs, syncKnobs,
 } from './groove'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
@@ -612,6 +613,67 @@ describe('groove sequencer', () => {
     expect(grooveEvents(muted, 0, 16, 'part').some((event) => event.track.id === groove.tracks[0].id)).toBe(false)
   })
 
+  it('holds a note that repeats on consecutive steps instead of playing it again', () => {
+    let groove = setStepNotes(fresh(), 4, 0, [60], 0.6)
+    groove = setStepNotes(groove, 4, 1, [60])
+    groove = setStepNotes(groove, 4, 2, [60, 64], 0.9, 2)
+    groove = setStepNotes(groove, 4, 4, [64])
+    const events = grooveEvents(groove, 0, 8, 'part').map((event) => [event.step, event.notes, event.velocity, event.gate])
+    // 60 lasts steps 0-3 at the first step's velocity; 64 starts on step 2 and runs on through step 4.
+    expect(events).toEqual([[0, [60], 0.6, 4], [2, [64], 0.9, 3]])
+    // A window that starts inside a held note does not start it again.
+    expect(grooveEvents(groove, 1, 2, 'part')).toEqual([])
+  })
+
+  it('plays a step apart again once it is split from the step before it', () => {
+    let groove = setStepNotes(fresh(), 4, 0, [60])
+    groove = setStepNotes(groove, 4, 1, [60])
+    groove = setStepNotes(groove, 4, 2, [60])
+    expect(heldNotes(stepsOf(groove, 4), 1)).toEqual([60])
+    groove = toggleSplit(groove, 4, 1)
+    expect(heldNotes(stepsOf(groove, 4), 1)).toEqual([])
+    expect(grooveEvents(groove, 0, 3, 'part').map((event) => [event.step, event.gate])).toEqual([[0, 1], [1, 2]])
+    // Changing the step's notes keeps it split; joining it again holds the note across all three.
+    groove = setStepNotes(groove, 4, 1, [60], 0.5)
+    expect(stepsOf(groove, 4)[1]?.split).toBe(true)
+    groove = toggleSplit(groove, 4, 1)
+    expect(grooveEvents(groove, 0, 3, 'part').map((event) => [event.step, event.gate])).toEqual([[0, 3]])
+    // The split survives a save; a step with no note before it has nothing to split from.
+    expect(validateGroove(JSON.parse(JSON.stringify(toggleSplit(groove, 4, 2))))?.parts[0].steps[4][2]?.split).toBe(true)
+    expect(heldNotes(stepsOf(groove, 4), 0)).toEqual([])
+  })
+
+  it('holds a note recorded long enough to reach into the next step, and only the notes a chord shares', () => {
+    // A live take: the first C held into the second step, which plays C again.
+    let groove = setStepNotes(fresh(), 4, 0, [60], 0.8, 2)
+    groove = setStepNotes(groove, 4, 1, [60])
+    expect(grooveEvents(groove, 0, 4, 'part').map((event) => [event.step, event.notes, event.gate])).toEqual([[0, [60], 2]])
+    // C E then E G: E is held, G starts on the second step.
+    groove = setStepNotes(clearStep(groove, 4, 0), 4, 0, [60, 64])
+    groove = setStepNotes(groove, 4, 1, [64, 67])
+    expect(heldNotes(stepsOf(groove, 4), 1)).toEqual([64])
+    expect(grooveEvents(groove, 0, 4, 'part').map((event) => [event.step, event.notes, event.gate])).toEqual([[0, [60], 1], [0, [64], 2], [1, [67], 1]])
+  })
+
+  it('holds repeated notes in parts of 32 and 64 steps too, past the first bar', () => {
+    for (const length of [32, 64] as const) {
+      let groove = setPartLength(fresh(), length)
+      for (const step of [4, 5, 6, 7, length - 3, length - 2]) groove = setStepNotes(groove, 4, step, [64])
+      expect(grooveEvents(groove, 0, length * 2, 'part').map((event) => [event.step, event.gate])).toEqual([
+        [4, 4], [length - 3, 2], [length + 4, 4], [2 * length - 3, 2],
+      ])
+    }
+  })
+
+  it('starts a held note again at the start of every pass of a part, so edits are heard on the next one', () => {
+    let groove = fresh()
+    for (let step = 0; step < 16; step++) groove = setStepNotes(groove, 4, step, [60])
+    expect(grooveEvents(groove, 0, 32, 'part').map((event) => [event.step, event.gate])).toEqual([[0, 16], [16, 16]])
+    // In a song, a note at the end of one part and the start of the next is played again.
+    groove = setStepNotes(addPart(groove), 4, 0, [60])
+    expect(grooveEvents(groove, 0, 32, 'song').map((event) => [event.step, event.part, event.gate])).toEqual([[0, 0, 16], [16, 1, 1]])
+  })
+
   it('plays the song part after part', () => {
     // A has a kick on step 0, B a snare on step 0; the song is A then B.
     let groove = toggleHit(fresh(), 0, 0)
@@ -640,7 +702,7 @@ describe('groove sequencer', () => {
       ['drum2', 'drums', 1, '', true],
       ['synth1', 'synth', 0, 'epiano', false],
     ])
-    expect(groove.tracks[2].knobs).toEqual([0.5, 0.1, 0, 0.45, 0.25, 0.1, 0.8])
+    expect(groove.parts[0].knobs).toEqual([null, null, [0.5, 0.1, 0, 0.45, 0.25, 0.1, 0.8]])
     expect(groove.tracks[0]).not.toHaveProperty('steps')
     expect(groove.parts).toHaveLength(1)
     expect(groove.parts[0]).toMatchObject({ name: 'A', length: 32 })
@@ -689,6 +751,78 @@ describe('groove sequencer', () => {
     expect(groove.parts.map((part) => part.name)).toEqual(['A', 'C'])
     expect(groove.song).toEqual([{ part: 1, repeats: 2 }])
     expect(groove.part).toBe(1)
+  })
+})
+
+describe('groove knobs per part', () => {
+  const loud = [0.5, 0, 0, 0.5, 0.2, 0, 0.9]
+  const soft = [0.5, 0, 0, 0.5, 0.2, 0, 0.2]
+  const twoParts = () => addPart(setPartKnobs(newGroove(['epiano']), 4, loud))
+
+  it('keeps a knob change in the part being edited only', () => {
+    const groove = setPartKnobs(selectPart(twoParts(), 0), 4, soft)
+    expect(partKnobs(groove, 4, 0)).toEqual(soft)
+    expect(partKnobs(groove, 4, 1)).toEqual(loud)
+    expect(partKnobs(groove, 0, 0)).toBeNull()
+  })
+
+  it('starts a new part, empty or a copy, on the knobs of the part being edited, then lets each go its own way', () => {
+    const empty = twoParts()
+    expect(empty.part).toBe(1)
+    expect(stepsOf(empty, 4, 1).every((step) => step === null)).toBe(true)
+    expect(partKnobs(empty, 4, 1)).toEqual(loud)
+    const copy = addPart(selectPart(empty, 0), 0)
+    expect(partKnobs(copy, 4, 2)).toEqual(loud)
+    const edited = setPartKnobs(copy, 4, soft)
+    expect(partKnobs(edited, 4, 2)).toEqual(soft)
+    expect(partKnobs(edited, 4, 0)).toEqual(loud)
+    expect(partKnobs(edited, 4, 1)).toEqual(loud)
+  })
+
+  it('syncs one track, or every track, from the part being edited to all the others', () => {
+    let groove = twoParts()
+    groove = setPartKnobs(groove, 4, soft)
+    groove = setPartKnobs(groove, 0, soft)
+    groove = addPart(selectPart(groove, 0))
+    groove = selectPart(groove, 1)
+    const track = syncKnobs(groove, 4)
+    expect([0, 1, 2].map((part) => partKnobs(track, 4, part))).toEqual([soft, soft, soft])
+    expect([0, 1, 2].map((part) => partKnobs(track, 0, part))).toEqual([null, soft, null])
+    const all = syncKnobs(groove)
+    expect([0, 1, 2].map((part) => partKnobs(all, 0, part))).toEqual([soft, soft, soft])
+    // A copy, not a shared array: the parts stay independent after a sync.
+    expect(partKnobs(setPartKnobs(all, 0, loud, 0), 0, 2)).toEqual(soft)
+  })
+
+  it('changes a track in every part from each part’s own knobs', () => {
+    const groove = mapTrackKnobs(setPartKnobs(twoParts(), 4, soft), 4, (knobs, part) => [part, 0, 0, 0, 0, 0, knobs?.[6] ?? 1])
+    expect(partKnobs(groove, 4, 0)).toEqual([0, 0, 0, 0, 0, 0, 0.9])
+    expect(partKnobs(groove, 4, 1)).toEqual([1, 0, 0, 0, 0, 0, 0.2])
+  })
+
+  it('tells where a different part starts playing in Song mode', () => {
+    let groove = addPart(setPartLength(newGroove(['epiano']), 32))
+    groove = addSlot(selectPart(groove, 0), 0)
+    // Song: A (32 steps), B (16), A (32); starting over at 80 goes from A to A, no change.
+    expect(partChanges(groove, 0, 100, 'song')).toEqual([{ step: 0, part: 0 }, { step: 32, part: 1 }, { step: 48, part: 0 }])
+    expect(partChanges(groove, 33, 48, 'song')).toEqual([])
+    expect(partChanges(groove, 0, 40, 'part')).toEqual([{ step: 0, part: 0 }])
+  })
+
+  it('opens a song saved with knobs on its tracks with those knobs in every part, and keeps saved part knobs', () => {
+    const old = JSON.parse(JSON.stringify(addPart(newGroove(['epiano']))))
+    old.tracks[4].knobs = loud
+    for (const part of old.parts) delete part.knobs
+    const opened = validateGroove(old)!
+    expect([0, 1].map((part) => partKnobs(opened, 4, part))).toEqual([loud, loud])
+    expect(opened.tracks[4]).not.toHaveProperty('knobs')
+    expect(partKnobs(opened, 0, 0)).toBeNull()
+    const saved = JSON.parse(JSON.stringify(setPartKnobs(selectPart(opened, 1), 4, soft)))
+    saved.parts[0].knobs[0] = [2, 'x']
+    const again = validateGroove(saved)!
+    expect([0, 1].map((part) => partKnobs(again, 4, part))).toEqual([loud, soft])
+    expect(partKnobs(again, 0, 0)).toBeNull()
+    expect(partKnobs(validateGroove({ ...saved, parts: [{ ...saved.parts[0], knobs: [[2, 2, 2, 2, 2, 2, -1]] }] })!, 0, 0)).toEqual([1, 1, 1, 1, 1, 1, 0])
   })
 })
 

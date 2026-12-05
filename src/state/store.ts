@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import { recommendedKnobs } from '../audio/sounds'
+import { kitById, recommendedKnobs } from '../audio/sounds'
 import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
-import { newGroove, partLength, PAGE_STEPS, validateGroove, type Groove, type PlayMode } from '../core/groove'
+import { mapTrackKnobs, newGroove, partKnobs, partLength, PAGE_STEPS, validateGroove, type Groove, type GrooveTrack, type PlayMode } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
 import type { UserSoundInfo } from '../audio/userSounds'
 import { isLibrary, isPluginSound, validPluginStates, type KnobParam, type Library, type PluginFailure, type PluginInfo, type PluginKnobs, type PluginStates } from '../core/plugins'
@@ -187,10 +187,39 @@ export function withSound(track: Track, sound: string, shared: readonly number[]
   return { ...track, sound, knobs: [...recommendedKnobs(sound), volume] }
 }
 
-/** A new Groove pattern: the synth tracks start on the loop's default sounds, with their recommended knobs. */
+/**
+ * A Groove drum track's knobs before one is turned: neutral tone and envelope, no delay, the volume knob's default, and
+ * the reverb that sends what the kit asks for (the send is the knob times 0.9, as on every channel).
+ */
+export const grooveDrumKnobs = (kit: string): number[] => [...DEFAULT_KNOBS.slice(0, 4), Math.min(1, (kitById(kit).reverb * 0.35) / 0.9), 0, DEFAULT_KNOBS[6]]
+
+/** A Groove track's knobs before any is set: its sound's or kit's defaults. */
+const grooveDefaultKnobs = (groove: Groove, track: GrooveTrack): number[] =>
+  track.kind === 'drums' ? grooveDrumKnobs(groove.kit) : [...recommendedKnobs(track.sound), DEFAULT_KNOBS[6]]
+
+/**
+ * A Groove track's seven knobs in a part (by default the part being edited), tone to volume: that part's own, else its
+ * sound's or kit's defaults. Never the loop's knobs.
+ */
+export function grooveKnobs(groove: Groove, track: GrooveTrack, part = groove.part): number[] {
+  const index = groove.tracks.findIndex((t) => t.id === track.id)
+  return partKnobs(groove, index, part) ?? grooveDefaultKnobs(groove, track)
+}
+
+/**
+ * A Groove song saved when one knob, Pads vol, set every drum track: each drum track without knobs of its own in a part takes its
+ * kit's, at that volume, so the song opens as loud as it was.
+ */
+export function withDrumKnobs(groove: Groove, padsVolume: number): Groove {
+  const volume = KNOBS.indexOf('keysVolume')
+  const knobs = grooveDrumKnobs(groove.kit).map((v, i) => (i === volume ? padsVolume : v))
+  return groove.tracks.reduce((next, track, index) => (track.kind === 'drums' ? mapTrackKnobs(next, index, (current) => current ?? [...knobs]) : next), groove)
+}
+
+/** A new Groove pattern: the synth tracks start on the loop's default sounds with their recommended knobs, the drum tracks on the kit's. */
 export function defaultGroove(): Groove {
   const groove = newGroove(['epiano', 'subbass', 'pluck'])
-  return { ...groove, tracks: groove.tracks.map((track) => (track.kind === 'synth' ? { ...track, knobs: [...recommendedKnobs(track.sound), DEFAULT_KNOBS[6]] } : track)) }
+  return groove.tracks.reduce((next, track, index) => mapTrackKnobs(next, index, () => grooveDefaultKnobs(groove, track)), groove)
 }
 
 export const defaultTracks = (): Track[] => [
@@ -396,7 +425,8 @@ function load(): Partial<State> {
     if (saved.groove !== undefined) {
       keepOldGroove(saved.groove)
       const groove = validateGroove(saved.groove)
-      if (groove) saved.groove = groove
+      const padsVolume = saved.knobs?.[KNOBS.indexOf('padsVolume')] ?? DEFAULT_KNOBS[KNOBS.indexOf('padsVolume')]
+      if (groove) saved.groove = withDrumKnobs(groove, padsVolume)
       else delete saved.groove
     }
     Object.assign(saved, grooveCursor(saved.groove ?? initial.groove, saved.grooveTrack, saved.groovePage))
@@ -480,18 +510,24 @@ export const PADS_VOLUME_KNOB = KNOBS.indexOf('padsVolume')
 /** A layer's knobs: its own once one was turned on it, the loop's shared values before that. */
 export const layerKnobs = (state: Pick<State, 'knobs'>, track: Track): number[] => track.knobs ?? state.knobs.slice(0, PADS_VOLUME_KNOB)
 
-/** What a knob shows: the armed layer's value, or the shared pad volume. */
-/** The Groove track the knobs and keys play: the selected one when it is a synth, else the first synth. */
+/** The Groove track the keys play: the selected one when it is a synth, else the first synth. */
 export function grooveSynthIndex(state: Pick<State, 'groove' | 'grooveTrack'>): number {
   const tracks = state.groove.tracks
   return tracks[state.grooveTrack]?.kind === 'synth' ? state.grooveTrack : tracks.findIndex((track) => track.kind === 'synth')
 }
 
-/** The engine channel the knobs (all but the pad volume) act on: the armed layer, or in Groove the synth track. */
+/** The Groove track the knobs act on: the selected one, drums or synth, each with knobs of its own. */
+export const grooveKnobIndex = (state: Pick<State, 'groove' | 'grooveTrack'>): number => (state.groove.tracks[state.grooveTrack] ? state.grooveTrack : grooveSynthIndex(state))
+
+/**
+ * The engine channel the knobs (all but the pad volume) act on: the armed layer, or in Groove the selected track. A drum
+ * track on a plugin kit maps its knobs onto the kit's one instance, shared by the four drum tracks.
+ */
 function knobChannel(state: State): { channelId: string; sound: string } | null {
   if (state.view === 'groove') {
-    const track = state.groove.tracks[grooveSynthIndex(state)]
-    return track ? { channelId: `groove:${track.id}`, sound: track.sound } : null
+    const track = state.groove.tracks[grooveKnobIndex(state)]
+    if (!track) return null
+    return track.kind === 'drums' ? { channelId: 'groove:drums', sound: state.groove.kit } : { channelId: `groove:${track.id}`, sound: track.sound }
   }
   const track = armedTrack(state)
   return { channelId: track.id, sound: track.sound }
@@ -506,15 +542,20 @@ export function pluginKnob(state: State, index: number): { channelId: string; pa
   return param ? { channelId: target.channelId, param } : null
 }
 
-/** What a knob shows: the armed layer's value (in Groove, the synth track's), its plugin parameter's, or the shared pad volume. */
+/** In Groove the pad volume knob turns the selected track's volume: Groove has no volume shared by its tracks. */
+export const grooveKnob = (index: number) => (index === PADS_VOLUME_KNOB ? KNOBS.indexOf('keysVolume') : index)
+
+/** What a knob shows: the armed layer's value (in Groove, the selected track's), its plugin parameter's, or the shared pad volume. */
 export function knobValue(state: State, index: number): number {
+  if (state.view === 'groove') {
+    const plugin = pluginKnob(state, index)
+    if (plugin) return plugin.param.value
+    const track = state.groove.tracks[grooveKnobIndex(state)]
+    return track ? grooveKnobs(state.groove, track)[grooveKnob(index)] : DEFAULT_KNOBS[index]
+  }
   if (index === PADS_VOLUME_KNOB) return state.knobs[index]
   const plugin = pluginKnob(state, index)
   if (plugin) return plugin.param.value
-  if (state.view === 'groove') {
-    const track = state.groove.tracks[grooveSynthIndex(state)]
-    return (track?.knobs ?? state.knobs)[index]
-  }
   return layerKnobs(state, armedTrack(state))[index]
 }
 

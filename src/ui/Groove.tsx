@@ -3,18 +3,18 @@ import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames, soundName } from '../
 import { cssColor } from '../core/display'
 import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
 import { userSound } from '../core/userSounds'
-import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, type GrooveStep } from '../core/groove'
+import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, heldNotes, sharedNotes, type GrooveStep } from '../core/groove'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
   addGroovePart, clearGrooveStep, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
-  setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute,
+  setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSplit,
 } from '../state/performer'
 import { Info } from './Info'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
-import { KNOBS, PADS_VOLUME_KNOB, set, useStore } from '../state/store'
+import { grooveKnobs, KNOBS, set, useStore } from '../state/store'
 import { Controller } from './Controller'
 
 const STEPS_PER_BEAT = 4
@@ -118,6 +118,23 @@ function usePlayhead(root: React.RefObject<HTMLDivElement | null>) {
 /** Splits steps into beats of four, the way a drum machine groups its buttons. */
 const beatsOf = <T,>(items: T[]) =>
   Array.from({ length: Math.ceil(items.length / STEPS_PER_BEAT) }, (_, beat) => items.slice(beat * STEPS_PER_BEAT, (beat + 1) * STEPS_PER_BEAT))
+
+/**
+ * How a synth step joins its neighbours: `tie` when all its notes carry on from the step before (drawn as part of
+ * that note, without a label), `joins` when the next step carries all of its notes on, `split` when it plays again
+ * a note the step before still sounds.
+ */
+function linksOf(steps: (GrooveStep | null)[], length: number) {
+  const tied = (step: number) => {
+    const cell = steps[step]
+    return Boolean(cell && step < length && heldNotes(steps, step).length === cell.notes.length)
+  }
+  return (step: number) => ({
+    tie: tied(step),
+    joins: tied(step + 1),
+    split: Boolean(steps[step]?.split) && sharedNotes(steps, step).length > 0,
+  })
+}
 
 /** Steps a longer synth note still holds: drawn as its tail. */
 function heldSteps(steps: (GrooveStep | null)[], length: number): Set<number> {
@@ -273,6 +290,18 @@ function Pages() {
   )
 }
 
+/** Splits the picked step from a note held into it, or joins a split step back. */
+function SplitButton({ picked, steps }: { picked: number | null; steps: (GrooveStep | null)[] }) {
+  const t = useT()
+  const split = picked !== null && Boolean(steps[picked]?.split)
+  const usable = picked !== null && sharedNotes(steps, picked).length > 0
+  return (
+    <button type="button" disabled={!usable} aria-pressed={split} onClick={toggleGrooveSplit} title={t('grooveSplitInfo')}>
+      {t(split ? 'grooveJoin' : 'grooveSplit')}
+    </button>
+  )
+}
+
 function GrooveBar() {
   const t = useT()
   const selected = useStore((s) => s.grooveTrack)
@@ -298,6 +327,7 @@ function GrooveBar() {
         <PluginEditorButton channelId="groove:drums" sound={kit} />
       </div>
       <span className="grow" />
+      <SplitButton picked={picked} steps={steps} />
       <button type="button" disabled={picked === null || !steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
       <button type="button" disabled={steps.every((step) => step === null)} onClick={() => clearGrooveTrack(selected)}>{t('grooveClearTrack')}</button>
     </div>
@@ -326,12 +356,12 @@ function Ruler({ from, length }: { from: number; length: number }) {
 }
 
 /** The Groove view: a step sequencer with its own song of parts, played from the grid, the pads and the keys. */
-/** A track's volume knob (a drum track's is the shared pads volume), shown on its row since the knob shows only the selected synth's. */
+/** A track's own volume knob, shown on its row since the knobs show only the selected track's. */
 function TrackVolume({ index }: { index: number }) {
   const t = useT()
   const value = useStore((s) => {
     const track = s.groove.tracks[index]
-    return track?.kind === 'drums' ? s.knobs[PADS_VOLUME_KNOB] : (track?.knobs ?? s.knobs)[KNOBS.indexOf('keysVolume')]
+    return track ? grooveKnobs(s.groove, track)[KNOBS.indexOf('keysVolume')] : 0
   })
   return <span className="track-volume mono" title={t('volume')}>{t('volumeShort')} {Math.round(value * 100)}%</span>
 }
@@ -386,6 +416,7 @@ export function Groove() {
             if (track.kind === 'synth') synth++
             const steps = stepsOf(groove, index)
             const held = track.kind === 'synth' ? heldSteps(steps, length) : new Set<number>()
+            const links = track.kind === 'synth' ? linksOf(steps, length) : () => ({ tie: false, joins: false, split: false })
             const cells = steps.slice(from, from + shown).map((cell, i) => ({ cell, step: from + i }))
             const notesOf = (step: number) => steps[step]?.notes.map(noteLabel).join(' ') ?? ''
             return (
@@ -426,7 +457,9 @@ export function Groove() {
                 <div className="seq-steps">
                   {beatsOf(cells).map((beat, b) => (
                     <div key={b} className="seq-beat">
-                      {beat.map(({ cell, step }) => (
+                      {beat.map(({ cell, step }) => {
+                        const link = links(step)
+                        return (
                         <button
                           key={step}
                           type="button"
@@ -434,6 +467,9 @@ export function Groove() {
                           className={[
                             'cell',
                             cell ? 'on' : held.has(step) ? 'tail' : '',
+                            link.tie ? 'tie' : '',
+                            link.joins ? 'joins' : '',
+                            link.split ? 'split' : '',
                             isSelected && picked === step ? 'picked' : '',
                             isSelected && Math.floor(step / PAGE_STEPS) === page ? 'paged' : '',
                           ].filter(Boolean).join(' ')}
@@ -442,11 +478,12 @@ export function Groove() {
                           title={cell && track.kind === 'synth' ? notesOf(step) : undefined}
                           onClick={() => grooveCell(index, step)}
                         >
-                          {track.kind === 'synth' && cell && (
+                          {track.kind === 'synth' && cell && !link.tie && (
                             <span>{cell.notes.length > 1 ? `${noteLabel(cell.notes[0])}+${cell.notes.length - 1}` : noteLabel(cell.notes[0])}</span>
                           )}
                         </button>
-                      ))}
+                        )
+                      })}
                     </div>
                   ))}
                 </div>

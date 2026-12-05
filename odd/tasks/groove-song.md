@@ -69,3 +69,28 @@ Route evidence: each task depends on the one before; no parallel units, no write
   - Undo left a picked step selected; `restore` now clears it.
   - Left as is: the backup key is written once, so going upgrade -> `main` -> upgrade again backs up only the first old pattern.
   - `npm test`: 276 pass. `npm run build` passes. Commits: none yet. The tree also holds the earlier plugin-params work, and how to commit it is the user's call.
+- L8 (2026-12-04, user, verbatim): "Cada capa, incluido los pads deben tener su propio volumen por capa, no debe ser uno global de todas las capas (en el modo groove). Lo mismo para el resto de configs con knobs, los pads pueden ser ajustados con las macros o con los ajustes que se hacen en otras capas, deben tener su default, pero deben poder ser modificados." Done:
+  - Every Groove track, drums included, keeps its own seven knobs (`grooveKnobs` in `state/store.ts`); the knobs act on the selected track (`grooveKnobIndex`), the keys still on the selected synth (`grooveSynthIndex`). A track without knobs shows its sound's or kit's defaults, never the loop's knobs (the old `?? state.knobs` fallback leaked them).
+  - Drum tracks play on their own channels (`groove:<track id>`): volume, reverb and delay per track. Defaults: neutral tone and envelope, no delay, volume 0.8 (as loud as before, `DRUM_LEVEL`), and a reverb knob that sends the kit's `reverb * 0.35`. Changing kit moves the drum tracks' reverb knob to the new kit's.
+  - Tone, Resonance, Attack and Release now shape drum hits (`drumShaper` / `drumStretch` in `engine.ts`): a low-pass, a fade-in, and Release stretching synthesized decays (a quarter to four times) or fading recordings sooner below the middle. Neutral knobs leave hits as they were, so the loop's pads sound the same.
+  - Pads vol in Groove turns the selected track's volume and never writes the loop's pad volume.
+  - Plugin kits: still one instance on `groove:drums`. A drum track's volume scales its hits' velocity there (it can lower a track, not raise it past the hit's velocity), and the knobs a plugin maps are the kit's macros, shared by the four drum tracks. Opening one instance per drum track was not done: four editors and states for one kit, and four times the load.
+  - Tests: `src/state/grooveKnobs.test.ts` (RED on 5 of 6 before the change). `pluginParams.test.ts` now selects the synth track, since knobs follow the selected track.
+
+L9 (2026-12-04) — user request, verbatim:
+> Cuando una nota de teclado aparece en espacios consecutivos, no se debe ejecutar como pulsaciones simultaneas, si no como si se estuviese manteniendo la nota (en groove mode)
+> O se debe poder agrupar y desagrupar segun lo que se desee, pero por default se debe agrupar
+
+  - A synth note on a step whose previous cell ends exactly there with the same pitch is held: `grooveEvents` emits it once, at the first step, with the gates of the chain summed (velocity of the first step), grouped by length when a chord's notes hold for different lengths. Live playback and both WAV exports read the same events.
+  - `GrooveStep.split` (optional, saved, kept when the step's notes change) makes a step play again. The Split / Tie button next to Clear step toggles it on the picked step; tied steps are drawn joined (`.cell.tie`).
+  - Tests: two in `core.test.ts` (RED before the change). Checked in the preview: classes and the button on three C4 steps. Not heard by ear, not on the MPK.
+
+L10 (2026-12-04) — user, verbatim:
+> Visualmente está correcto (medio raro podria mejorar la UI, pero al menos se nota que está ligado), pero funcionalmente sigue sonando como varias notas y no mantiene el sonido como si yo mantuviese apretada la nota durante todo el periodo de tiempo, suena como si en cada box apretase de cero la nota
+> Igual revisalo y asegurate que este bien y fijate si puedes mejorar la UI
+> Creo que habia quedado mal grabado el anterior, ahora parece funcionar
+
+  - Not reproduced: in the preview the scheduler sent one `playNote` per held run; the user then found their earlier take had been recorded wrong.
+  - Review fixes: a tie now needs the previous step's note to still sound (gate reaching the step, so live takes that overlap tie), only shared chord notes are held, and ties stop at the start of a part (a full row used to become one ~10-minute voice that ignored Split, Clear and mute until Stop).
+  - UI: a held run is one bar (first step bright and labelled, the rest in a darker shade joined across the gaps, wider between beats); a split step has a light left edge; the playhead border shows on held steps.
+  - Checked in the preview: classes for runs inside and across beats, a partial chord and a split step, and the scheduled notes (start step, pitch, length) for all of them. Not heard by ear, not on the MPK.

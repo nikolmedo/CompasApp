@@ -207,18 +207,25 @@ export class Engine {
     return channel
   }
 
-  setVolume(channelId: string, volume: number) {
-    this.channel(channelId).input.gain.setTargetAtTime(volume, this.ctx.currentTime, 0.02)
+  /** `time` lets a change land on the audio clock, as a Groove part's mix does where that part starts. */
+  setVolume(channelId: string, volume: number, time = this.ctx.currentTime) {
+    this.channel(channelId).input.gain.setTargetAtTime(volume, time, 0.02)
   }
 
   setShape(channelId: string, shape: Partial<ChannelShape>) {
     Object.assign(this.channel(channelId).shape, shape)
   }
 
-  setSends(channelId: string, reverb: number, delay: number) {
+  /** Drops volume and send changes scheduled ahead on a channel, keeping where they stand now. */
+  cancelMix(channelId: string) {
     const channel = this.channel(channelId)
-    channel.reverbSend.gain.setTargetAtTime(reverb, this.ctx.currentTime, 0.03)
-    channel.delaySend.gain.setTargetAtTime(delay, this.ctx.currentTime, 0.03)
+    for (const param of [channel.input.gain, channel.reverbSend.gain, channel.delaySend.gain]) param.cancelAndHoldAtTime(this.ctx.currentTime)
+  }
+
+  setSends(channelId: string, reverb: number, delay: number, time = this.ctx.currentTime) {
+    const channel = this.channel(channelId)
+    channel.reverbSend.gain.setTargetAtTime(reverb, time, 0.03)
+    channel.delaySend.gain.setTargetAtTime(delay, time, 0.03)
   }
 
   /** Delay time follows the tempo: a dotted eighth note. */
@@ -664,11 +671,39 @@ export class Engine {
     return bus
   }
 
+  /**
+   * Where a drum hit goes once its channel's knobs shape it: Tone and Resonance set a low-pass, Attack fades the hit in,
+   * and on a recording Release below the middle fades it out sooner (synthesized pads stretch their decays instead,
+   * `drumStretch`). Neutral knobs, the loop's pads among them, leave the hit as it was.
+   */
+  private drumShaper(channelId: string, out: AudioNode, time: number, recording: boolean): AudioNode {
+    const shape = this.channel(channelId).shape
+    const fade = recording && shape.release < 0.5
+    if (shape.tone === 0.5 && shape.resonance === 0 && shape.attack === 0 && !fade) return out
+    const filter = this.ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = Math.min(20000, 16000 * 2 ** ((shape.tone - 0.5) * 5))
+    filter.Q.value = 0.5 + shape.resonance * 14
+    const amp = this.ctx.createGain()
+    const attack = shape.attack * 0.3
+    amp.gain.setValueAtTime(attack > 0 ? 0 : 1, time)
+    if (attack > 0) amp.gain.linearRampToValueAtTime(1, time + attack)
+    if (fade) amp.gain.setTargetAtTime(0, time + attack + 0.01, 0.4 * this.drumStretch(channelId))
+    filter.connect(amp)
+    amp.connect(out)
+    return filter
+  }
+
+  /** How much a channel's Release knob stretches synthesized drum decays: none in the middle, a quarter to four times. */
+  private drumStretch(channelId: string): number {
+    return 2 ** ((this.channel(channelId).shape.release - 0.5) * 4)
+  }
+
   drum(channelId: string, kitId: string, padIndex: number, velocity: number, time = this.ctx.currentTime, group?: string) {
     const sample = this.samples.get(padIndex)
     if (sample) {
       // The player's own audio files play as recorded, without the kit's effects.
-      const out = this.channel(channelId).input
+      const out = this.drumShaper(channelId, this.channel(channelId).input, time, true)
       const source = this.ctx.createBufferSource()
       source.buffer = sample
       const gain = this.ctx.createGain()
@@ -686,11 +721,14 @@ export class Engine {
     const kit = kitById(kitId)
     const spec: DrumSpec | undefined = kit.pads[padIndex]
     if (!spec) return
-    const out = this.kitBus(channelId, kit)
-    if (spec.sample && this.sampledHit(spec.sample, velocity, time, out, group)) return
+    const bus = this.kitBus(channelId, kit)
+    if (spec.sample && this.sampledHit(spec.sample, velocity, time, this.drumShaper(channelId, bus, time, true), group)) return
+    const out = this.drumShaper(channelId, bus, time, false)
+    const stretch = this.drumStretch(channelId)
     const level = 0.3 + 0.7 * velocity
     if (spec.tone) {
-      const [from, to, decay, gain, type = 'sine'] = spec.tone
+      const [from, to, shortDecay, gain, type = 'sine'] = spec.tone
+      const decay = shortDecay * stretch
       const osc = this.ctx.createOscillator()
       const amp = this.ctx.createGain()
       osc.type = type
@@ -705,7 +743,8 @@ export class Engine {
       osc.stop(time + decay + 0.05)
     }
     if (spec.metal) {
-      const [base, highpass, decay, gain] = spec.metal
+      const [base, highpass, shortDecay, gain] = spec.metal
+      const decay = shortDecay * stretch
       const filter = this.ctx.createBiquadFilter()
       filter.type = 'highpass'
       filter.frequency.value = highpass
@@ -725,7 +764,8 @@ export class Engine {
       }
     }
     if (spec.noise) {
-      const [type, frequency, q, decay, gain] = spec.noise
+      const [type, frequency, q, shortDecay, gain] = spec.noise
+      const decay = shortDecay * stretch
       for (let burst = 0; burst < (spec.bursts ?? 1); burst++) {
         const start = time + burst * 0.013
         const source = this.ctx.createBufferSource()

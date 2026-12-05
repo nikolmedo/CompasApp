@@ -182,13 +182,14 @@ describe('knobs in Groove on a synth track playing a plugin', () => {
     const { store, performer, report } = await start()
     const index = store.grooveSynthIndex(store.get())
     const track = store.get().groove.tracks[index]
-    store.set({ view: 'groove', groove: { ...store.get().groove, tracks: store.get().groove.tracks.map((t, i) => (i === index ? { ...t, sound: PIANO } : t)) } })
+    const knobs = store.get().groove.parts.map((part) => part.knobs[index])
+    store.set({ view: 'groove', grooveTrack: index, groove: { ...store.get().groove, tracks: store.get().groove.tracks.map((t, i) => (i === index ? { ...t, sound: PIANO } : t)) } })
     const cutoff = param('Cutoff', { text: '1 kHz' })
     report(`groove:${track.id}`, { program: null, params: [cutoff] })
     performer.setKnob(0, 0.8)
     expect(sent).toEqual([{ channelId: `groove:${track.id}`, id: cutoff.id, value: 0.8 }])
     expect(store.get().lcd.sub).toBe(`${performer.grooveTrackName(store.get(), index)} · Cutoff`)
-    expect(store.get().groove.tracks[index].knobs).toEqual(track.knobs)
+    expect(store.get().groove.parts.map((part) => part.knobs[index])).toEqual(knobs)
   })
 })
 
