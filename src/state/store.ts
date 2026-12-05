@@ -128,6 +128,8 @@ export interface State {
   armedPads: string
   /** When set, only this track sounds in the loop; null plays all unmuted tracks. */
   soloTrackId: string | null
+  /** When set, only this Groove track sounds; ignored once the song has no track with this id. */
+  grooveSoloId: string | null
   /** Id of the starter preset currently loaded, if any. */
   presetId: string | null
   sampleNames: Record<number, string>
@@ -294,6 +296,7 @@ const initial: State = {
   armed: 'keys1',
   armedPads: 'drums',
   soloTrackId: null,
+  grooveSoloId: null,
   presetId: null,
   sampleNames: {},
   canUndo: false,
@@ -335,7 +338,7 @@ const PERSISTED = [
   'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'grooveMode', 'grooveFollow', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
-  'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
+  'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId', 'grooveSoloId',
 ] as const satisfies readonly (keyof State)[]
 
 /**
@@ -438,6 +441,7 @@ function load(): Partial<State> {
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
     if (typeof saved.armedPads !== 'string') delete saved.armedPads
+    if (saved.grooveSoloId !== undefined && typeof saved.grooveSoloId !== 'string') delete saved.grooveSoloId
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {

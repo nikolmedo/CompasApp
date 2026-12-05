@@ -69,7 +69,7 @@ Drag a hit or a note to move it in time. It snaps to the quantize grid and wraps
 
 ### Groove: a step sequencer of its own
 
-The **Groove** tab is a groovebox-style sequencer with its own song, apart from the loop. Drum tracks (each one pad of the kit you pick) and synth tracks: a new song starts with four and three, and **+ Add track** adds a synth track or a drum track on another pad of the kit, up to 16 tracks.
+The **Groove** tab is a groovebox-style sequencer with its own song, apart from the loop. Drum tracks (each one pad of the kit you pick) and synth tracks: a new song starts with four and three, and **+ Add track** adds a synth track or a drum track on another pad of the kit, up to 16 tracks. Each track has **S** (solo: only that track sounds, so you can follow one melody) and **M** (mute).
 
 - A song is made of up to 8 **parts** (a verse, a chorus...), each with its own steps and a length of 16, 32 or 64 steps. Name them, duplicate one to start the next from it, and line them up in the **Song** lane, each repeated as many times as you want. Each track keeps its sound for the whole song, and has its own volume and knobs in each part, so a chorus can bring one instrument forward. A new part starts from the current part's knobs, then each part goes its own way; **Sync track** and **Sync all** copy the knobs of the part you are on to every other part.
 - **Plays: Part / Song** loops the part you are editing or plays the whole song and starts over. With **Follow** on, the grid, the pads and the part shown move with the playhead.

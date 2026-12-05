@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addGrooveTrack, MAX_GROOVE_TRACKS, newGroove, removeGrooveTrack, setStepNotes, toggleHit, addPart, setPartKnobs, validateGroove } from './groove'
+import { addGrooveTrack, grooveEvents, grooveSolo, patchTrack, MAX_GROOVE_TRACKS, newGroove, removeGrooveTrack, setStepNotes, toggleHit, addPart, setPartKnobs, validateGroove } from './groove'
 import { addLayer, MAX_LOOP_TRACKS, removeLayer, validateSong, type Track } from './loop'
 
 const track = (id: string, kind: Track['kind'], sound = kind === 'drums' ? '808' : 'epiano'): Track => ({ id, kind, sound, volume: 0.8, muted: false, notes: [] })
@@ -114,5 +114,29 @@ describe('adding and removing Groove tracks', () => {
     const groove = addGrooveTrack(addGrooveTrack(newGroove(['epiano']), { kind: 'synth', sound: 'pad' }, knobs), { kind: 'drums' }, knobs)
     expect(validateGroove(JSON.parse(JSON.stringify(groove)))).toEqual(groove)
     expect(validateGroove({ ...groove, tracks: [...groove.tracks, groove.tracks[0]] })).toBeNull()
+  })
+})
+
+describe('soloing a Groove track', () => {
+  const groove = () => {
+    let g = newGroove(['epiano', 'subbass'])
+    g = toggleHit(g, 0, 0)
+    g = toggleHit(g, 1, 0)
+    g = setStepNotes(g, 4, 0, [60])
+    return setStepNotes(g, 5, 0, [36])
+  }
+  const playing = (g: ReturnType<typeof groove>, solo?: string | null) => grooveEvents(g, 0, 1, 'part', solo).map((e) => e.track.id)
+
+  it('plays only the soloed track, even when it is muted, and every unmuted track without a solo', () => {
+    const g = patchTrack(groove(), 1, { muted: true })
+    expect(playing(g)).toEqual(['drum1', 'synth1', 'synth2'])
+    expect(playing(g, 'synth1')).toEqual(['synth1'])
+    expect(playing(g, 'drum2')).toEqual(['drum2'])
+  })
+
+  it('ignores a solo on a track the song no longer has', () => {
+    expect(playing(groove(), 'synth9')).toEqual(['drum1', 'drum2', 'synth1', 'synth2'])
+    expect(grooveSolo(groove(), 'synth9')).toBeNull()
+    expect(grooveSolo(groove(), 'synth2')).toBe('synth2')
   })
 })

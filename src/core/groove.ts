@@ -389,17 +389,27 @@ export interface GrooveEvent {
   gate: number
 }
 
+/** The soloed track's id, or null when there is no solo or the song no longer has that track. */
+export function grooveSolo(groove: Groove, solo: string | null | undefined): string | null {
+  return solo && groove.tracks.some((track) => track.id === solo) ? solo : null
+}
+
+/** Whether a track is silent: with a solo, every other track is, the soloed one sounds even if muted. */
+export const grooveTrackSilent = (track: GrooveTrack, solo: string | null) => (solo ? track.id !== solo : track.muted)
+
 /**
  * The events of the absolute sixteenths in [from, to). A synth note that the next steps of its part repeat while it
  * still sounds, without being split, is one event held across them (`heldNotes`); those steps do not start it again.
+ * `solo` is the soloed track's id (see `grooveSolo`).
  */
-export function grooveEvents(groove: Groove, from: number, to: number, mode: PlayMode): GrooveEvent[] {
+export function grooveEvents(groove: Groove, from: number, to: number, mode: PlayMode, solo?: string | null): GrooveEvent[] {
   const out: GrooveEvent[] = []
+  const soloed = grooveSolo(groove, solo)
   for (let step = Math.max(0, Math.ceil(from)); step < to; step++) {
     const at = positionAt(groove, step, mode)
     groove.tracks.forEach((track, index) => {
       const cell = stepsOf(groove, index, at.part)[at.step]
-      if (!cell || track.muted) return
+      if (!cell || grooveTrackSilent(track, soloed)) return
       if (track.kind === 'drums') {
         out.push({ track, step, part: at.part, notes: [track.pad], velocity: cell.velocity, gate: cell.gate })
         return

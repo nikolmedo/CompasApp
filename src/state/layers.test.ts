@@ -150,3 +150,25 @@ describe('Groove tracks', () => {
     expect(store.get().grooveTrack).toBe(4)
   })
 })
+
+describe('Groove solo', () => {
+  it('toggles a solo, keeps it across a restart, and drops it when its track is removed or a song opens', async () => {
+    const first = await start()
+    first.performer.toggleGrooveSolo(4)
+    expect(first.store.get().grooveSoloId).toBe('synth1')
+    first.performer.toggleGrooveSolo(4)
+    expect(first.store.get().grooveSoloId).toBeNull()
+    first.performer.toggleGrooveSolo(5)
+    const { store, performer } = await start({ grooveSoloId: 'synth2' })
+    expect(store.get().grooveSoloId).toBe('synth2')
+    performer.removeGrooveTrackAt(5)
+    expect(store.get().grooveSoloId).toBeNull()
+    performer.addGrooveTrackOf('synth')
+    expect(store.get().groove.tracks.at(-1)?.id).toBe('synth2')
+    expect(store.get().grooveSoloId).toBeNull()
+    performer.toggleGrooveSolo(0)
+    const song = { format: 'compas-song', version: 2, kind: 'groove', tracks: store.get().tracks, bars: 2, groove: store.get().groove }
+    expect(await performer.openSong({ text: async () => JSON.stringify(song) } as File)).toBe(true)
+    expect(store.get().grooveSoloId).toBeNull()
+  })
+})

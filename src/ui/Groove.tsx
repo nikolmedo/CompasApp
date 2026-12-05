@@ -3,14 +3,14 @@ import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames, soundName } from '../
 import { cssColor } from '../core/display'
 import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
 import { userSound } from '../core/userSounds'
-import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, heldNotes, sharedNotes, type GrooveStep } from '../core/groove'
+import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, heldNotes, sharedNotes, grooveSolo, grooveTrackSilent, type GrooveStep } from '../core/groove'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
   addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
-  setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSplit,
+  setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
@@ -378,6 +378,7 @@ export function Groove() {
   const selected = useStore((s) => s.grooveTrack)
   const picked = useStore((s) => s.grooveStep)
   const page = useStore((s) => s.groovePage)
+  const solo = useStore((s) => grooveSolo(s.groove, s.grooveSoloId))
   // A kit from the sound folder names its pads once main's scan arrives.
   useStore((s) => s.userSounds)
   // Joined, so the selector returns the same value while the names stay the same.
@@ -430,10 +431,11 @@ export function Groove() {
             const links = track.kind === 'synth' ? linksOf(steps, length) : () => ({ tie: false, joins: false, split: false })
             const cells = steps.slice(from, from + shown).map((cell, i) => ({ cell, step: from + i }))
             const notesOf = (step: number) => steps[step]?.notes.map(noteLabel).join(' ') ?? ''
+            const isSolo = solo === track.id
             return (
               <div
                 key={track.id}
-                className={`seq-row ${track.kind}${isSelected ? ' selected' : ''}${track.muted ? ' muted' : ''}`}
+                className={`seq-row ${track.kind}${isSelected ? ' selected' : ''}${grooveTrackSilent(track, solo) ? ' muted' : ''}`}
                 style={{ '--track': cssColor(grooveTrackColor(groove, index)) } as React.CSSProperties}
               >
                 <div className="seq-head">
@@ -463,6 +465,10 @@ export function Groove() {
                       </>
                     )}
                   </div>
+                  <button
+                    type="button" className={`small solo${isSolo ? ' on' : ''}`} aria-pressed={isSolo} title={t('solo')} aria-label={t('solo')}
+                    onClick={() => toggleGrooveSolo(index)}
+                  >S</button>
                   <button
                     type="button" className={`small${track.muted ? ' on' : ''}`} aria-pressed={track.muted} title={t('mute')} aria-label={t('mute')}
                     onClick={() => toggleGrooveMute(index)}

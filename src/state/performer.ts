@@ -5,7 +5,7 @@ import { userSound } from '../core/userSounds'
 import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
-  addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
+  addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
   selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
@@ -794,7 +794,7 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
       applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD))
     }
   }
-  for (const event of grooveEvents(groove, first, last, state.grooveMode)) {
+  for (const event of grooveEvents(groove, first, last, state.grooveMode, state.grooveSoloId)) {
     moveMix(event.step)
     // A note just recorded live is already sounding.
     if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
@@ -1557,6 +1557,13 @@ export function syncGrooveKnobs(scope: 'track' | 'all') {
   refreshMix()
 }
 
+/** Soloes a Groove track, or clears the solo when it is already the soloed one. */
+export function toggleGrooveSolo(index: number) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (track) set({ grooveSoloId: grooveSolo(state.groove, state.grooveSoloId) === track.id ? null : track.id })
+}
+
 export function toggleGrooveMute(index: number) {
   const state = get()
   const track = state.groove.tracks[index]
@@ -1584,7 +1591,9 @@ export function removeGrooveTrackAt(index: number) {
   if (groove === state.groove) return
   editGroove(groove)
   const selected = state.grooveTrack > index ? state.grooveTrack - 1 : Math.min(state.grooveTrack, groove.tracks.length - 1)
-  set({ ...grooveCursor(groove, selected, state.groovePage), grooveStep: null })
+  // A later track can take the removed one's id: the solo must not pass to it.
+  const grooveSoloId = state.grooveSoloId === state.groove.tracks[index].id ? null : state.grooveSoloId
+  set({ ...grooveCursor(groove, selected, state.groovePage), grooveStep: null, grooveSoloId })
   refreshMix()
 }
 
@@ -2026,7 +2035,7 @@ export async function openSong(file: File): Promise<boolean> {
     const { bpm, groove, kind, ...rest } = validated
     const state = get()
     const opened = groove && withDrumKnobs(groove, (rest.knobs ?? state.knobs)[PADS_VOLUME_KNOB])
-    const pattern = opened ? { groove: opened, ...grooveCursor(opened, state.grooveTrack, 0), grooveStep: null } : {}
+    const pattern = opened ? { groove: opened, ...grooveCursor(opened, state.grooveTrack, 0), grooveStep: null, grooveSoloId: null } : {}
     const view = kind === 'groove' ? { view: 'groove' as const, showGroove: true } : kind === 'loop' ? { view: 'play' as const } : {}
     set({ ...rest, ...pattern, ...view, pluginStates, soloTrackId: null, presetId: null, editing: false })
     reopenPlugins()
@@ -2075,7 +2084,7 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
     entry.notes.push({ frame: at * rate, on: true, pitch, velocity }, { frame: (at + length) * rate, on: false, pitch, velocity: 0 })
     plugged.set(channelId, entry)
   }
-  for (const event of grooveEvents(groove, 0, steps, mode)) {
+  for (const event of grooveEvents(groove, 0, steps, mode, state.grooveSoloId)) {
     while (changes.length && changes[0].step <= event.step) {
       const change = changes.shift()!
       applyGrooveMix(renderer, state, change.part, Math.max(0, lead + change.step * stepSeconds - MIX_LEAD))
