@@ -122,6 +122,7 @@ struct Input
 	std::string id;
 	HMIDIIN handle = nullptr;
 	std::atomic<bool> closing {false};
+	std::atomic<bool> gone {false}; // its device went away: the handle is dead even if a replug brings the name back
 	MIDIHDR headers[SYSEX_BUFFERS] {};
 	std::vector<char> memory = std::vector<char> (SYSEX_BUFFERS * SYSEX_BUFFER_SIZE);
 	std::vector<unsigned char> sysex; // a SysEx message longer than one buffer arrives in pieces
@@ -182,7 +183,9 @@ void inputThread (HANDLE started)
 		}
 		else if (msg.message == MSG_CLOSED)
 		{
-			if (!input->closing && onDeviceGone) onDeviceGone ();
+			if (input->closing) continue;
+			input->gone = true;
+			if (onDeviceGone) onDeviceGone ();
 		}
 		else if (msg.message == MSG_FREE)
 			delete input; // every message about it was posted before this one
@@ -195,6 +198,7 @@ struct Output
 {
 	std::string id;
 	HMIDIOUT handle = nullptr;
+	bool failed = false; // a send failed: the device is likely gone, so the handle is opened again
 };
 
 struct PortList
@@ -282,6 +286,7 @@ public:
 	void connect ()
 	{
 		connected = true;
+		reported.clear (); // a page that connects always gets the list, even an unchanged one
 		reopen (listPorts ());
 	}
 
@@ -302,38 +307,57 @@ private:
 	{
 		nextPoll = Clock::now () + POLL_EVERY;
 		PortList now = listPorts ();
-		bool missing = false;
-		for (auto& input : inputs) missing |= input.second == nullptr;
-		for (auto& output : outputs) missing |= output.second.handle == nullptr;
-		if (!(now == ports)) reopen (now);
+		bool missing = false, dead = false;
+		for (auto& input : inputs) { missing |= input.second == nullptr; dead |= input.second && input.second->gone; }
+		for (auto& output : outputs) { missing |= output.second.handle == nullptr; dead |= output.second.failed; }
+		if (!(now == ports) || dead) reopen (now);
 		else if (missing && Clock::now () >= nextRetry) reopen (now); // a port another program held may be free now
 	}
 
+	/**
+	 * Brings the open ports in line with `list`, touching only what changed: a port still listed keeps its handle
+	 * (WinMM handles stay valid while their device does, though the indexes shift), a port gone is closed, a new or
+	 * unopened one is opened. Closing the ports that work, to retry one another program holds, would drop their
+	 * note-offs and reset the outputs every few seconds.
+	 */
 	void reopen (const PortList& list)
 	{
-		closeAll ();
 		ports = list;
 		nextRetry = Clock::now () + RETRY_EVERY;
 		auto inIds = idsFor (list.inputs, "in:");
 		auto outIds = idsFor (list.outputs, "out:");
+		std::vector<std::pair<std::string, Input*>> nextInputs;
+		std::vector<std::pair<std::string, Output>> nextOutputs;
 		for (size_t i = 0; i < list.inputs.size (); ++i)
 		{
-			auto* input = new Input;
-			input->id = inIds[i];
-			if (openInput (list.inputs[i].first, input)) inputs.emplace_back (list.inputs[i].second, input);
-			else
+			Input* input = nullptr;
+			for (size_t k = 0; k < inputIds.size (); ++k)
+				if (inputIds[k] == inIds[i] && inputs[k].second && !inputs[k].second->gone) std::swap (input, inputs[k].second);
+			if (!input)
 			{
-				PostThreadMessageW (inputThreadId, MSG_FREE, (WPARAM) input, 0);
-				inputs.emplace_back (list.inputs[i].second, nullptr);
+				auto* made = new Input;
+				made->id = inIds[i];
+				if (openInput (list.inputs[i].first, made)) input = made;
+				else PostThreadMessageW (inputThreadId, MSG_FREE, (WPARAM) made, 0);
 			}
-			inputIds.push_back (inIds[i]);
+			nextInputs.emplace_back (list.inputs[i].second, input);
 		}
 		for (size_t i = 0; i < list.outputs.size (); ++i)
 		{
 			Output output {outIds[i]};
-			if (midiOutOpen (&output.handle, list.outputs[i].first, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) output.handle = nullptr;
-			outputs.emplace_back (list.outputs[i].second, output);
+			for (auto& [name, old] : outputs)
+				if (old.id == outIds[i] && !old.failed) std::swap (output.handle, old.handle);
+			if (!output.handle)
+			{
+				if (midiOutOpen (&output.handle, list.outputs[i].first, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) output.handle = nullptr;
+			}
+			nextOutputs.emplace_back (list.outputs[i].second, output);
 		}
+		closeAll (); // only what was not carried over is still in these lists
+		inputs = std::move (nextInputs);
+		inputIds = inIds;
+		outputs = std::move (nextOutputs);
+		ports = list;
 		report ();
 	}
 
@@ -387,29 +411,35 @@ private:
 		for (size_t i = 0; i < outputs.size (); ++i)
 			line += (i ? "," : "") + std::string ("{\"id\":") + quoted (outputs[i].second.id) + ",\"name\":" + quoted (outputs[i].first) +
 			        ",\"open\":" + (outputs[i].second.handle ? "true" : "false") + "}";
-		emit (line + "]}");
+		line += "]}";
+		if (line == reported) return; // a retry that opened nothing new says nothing
+		reported = line;
+		emit (line);
 	}
 
 	void deliver (const Send& send)
 	{
-		HMIDIOUT handle = nullptr;
+		Output* target = nullptr;
 		for (auto& [name, output] : outputs)
-			if (output.id == send.port) handle = output.handle;
-		if (!handle || send.data.empty ()) return;
+			if (output.id == send.port && output.handle) target = &output;
+		if (!target || send.data.empty ()) return;
+		HMIDIOUT handle = target->handle;
+		auto failed = [&] { target->failed = true; recheck (); };
 		if (send.data[0] == 0xF0)
 		{
 			MIDIHDR header {};
 			header.lpData = (LPSTR) send.data.data ();
 			header.dwBufferLength = header.dwBytesRecorded = (DWORD) send.data.size ();
-			if (midiOutPrepareHeader (handle, &header, sizeof header) != MMSYSERR_NOERROR) return;
-			if (midiOutLongMsg (handle, &header, sizeof header) == MMSYSERR_NOERROR)
+			if (midiOutPrepareHeader (handle, &header, sizeof header) != MMSYSERR_NOERROR) return failed ();
+			if (midiOutLongMsg (handle, &header, sizeof header) != MMSYSERR_NOERROR) failed ();
+			else
 				for (int waited = 0; !(header.dwFlags & MHDR_DONE) && waited < 1000; ++waited) Sleep (1);
 			midiOutUnprepareHeader (handle, &header, sizeof header);
 			return;
 		}
 		DWORD packed = 0;
 		for (size_t i = 0; i < send.data.size () && i < 3; ++i) packed |= DWORD (send.data[i]) << (8 * i);
-		midiOutShortMsg (handle, packed);
+		if (midiOutShortMsg (handle, packed) != MMSYSERR_NOERROR) failed ();
 	}
 
 	std::mutex mutex;
@@ -423,6 +453,7 @@ private:
 	std::vector<std::string> inputIds;
 	std::vector<std::pair<std::string, Output>> outputs;
 	Clock::time_point nextPoll {}, nextRetry {};
+	std::string reported;
 };
 
 [[noreturn]] void leave ()
