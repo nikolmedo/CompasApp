@@ -171,7 +171,7 @@ npm run dist:win   # Windows installer, run on Windows
 npm run dist:mac   # macOS dmg, run on a Mac
 ```
 
-Output goes to `release/`. To include VST3 support, build the plugin host first (CMake and a C++ compiler: Visual Studio 2022 Build Tools on Windows, Xcode on macOS):
+Output goes to `release/`. To include VST3 support and, on Windows, the MIDI helper, build the native helpers first (CMake and a C++ compiler: Visual Studio 2022 Build Tools on Windows, Xcode on macOS):
 
 ```bash
 git submodule update --init
@@ -180,7 +180,7 @@ cmake --build native/build --config Release
 cmake --install native/build --config Release --prefix native/out
 ```
 
-Without `native/out` the installer is built without it and the app reports that plugins are unavailable.
+Without `native/out` the installer is built without them: the app reports that plugins are unavailable and, on Windows, falls back to Web MIDI, which freezes the window when the MPK is unplugged.
 
 ### Publishing a release
 
@@ -205,7 +205,7 @@ Installed apps see a new release once its installer for their platform is attach
 
 ## Under the hood
 
-Electron, React and TypeScript. Audio is the Web Audio API with a lookahead scheduler on the audio clock; MIDI is the Web MIDI API, including SysEx for the device reports and the screen. The core logic (music theory, arpeggiator, loop timing, MIDI mapping, lesson scoring) is pure TypeScript with unit tests.
+Electron, React and TypeScript. Audio is the Web Audio API with a lookahead scheduler on the audio clock; MIDI is the Web MIDI API on macOS and a small WinMM helper process on Windows (Chromium's Web MIDI there freezes the window when the device is unplugged), including SysEx for the device reports and the screen. The core logic (music theory, arpeggiator, loop timing, MIDI mapping, lesson scoring) is pure TypeScript with unit tests.
 
 ```bash
 npm test         # unit tests
