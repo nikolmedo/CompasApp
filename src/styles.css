@@ -269,7 +269,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .add-menu-list { right: auto; left: anchor(left); }
 .remove-layer {
   margin-left: auto; padding: 0 5px; min-width: 0; height: 15px; line-height: 13px; font: 700 12px/13px var(--mono);
-  background: none; border: 1px solid transparent; border-radius: 4px; color: var(--mute); opacity: .55;
+  background: none; border: 1px solid transparent; border-radius: 4px; color: var(--mute); opacity: .8;
 }
 .remove-layer:hover, .remove-layer:focus-visible { opacity: 1; color: var(--red); border-color: #555864; }
 .seq-who small { display: flex; align-items: center; }

@@ -12,9 +12,9 @@ vi.mock('../audio/engine', () => ({
 }))
 
 /** A fresh store and performer on an empty save, as the app starts. */
-async function start() {
+async function start(save?: object) {
   vi.resetModules()
-  const items = new Map<string, string>()
+  const items = new Map<string, string>(save ? [['compas.v1', JSON.stringify(save)]] : [])
   vi.stubGlobal('localStorage', { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value), removeItem: (key: string) => void items.delete(key) })
   const page = { addEventListener: () => undefined, visibilityState: 'visible', querySelectorAll: () => [] }
   vi.stubGlobal('window', page)
@@ -48,6 +48,15 @@ describe('loop layers', () => {
     expect(store.drumTrack(store.get()).id).toBe('drums')
   })
 
+  it('arms the pad layer whose kit was chosen', async () => {
+    const { store, performer } = await start()
+    performer.addLoopLayer('drums')
+    performer.armPads('drums')
+    performer.selectSound('drums2', 'trap')
+    expect(store.drumTrack(store.get())).toMatchObject({ id: 'drums2', sound: 'trap' })
+    expect(store.get().armed).toBe('keys1')
+  })
+
   it('undoes adding a layer and removing one with notes', async () => {
     const { store, performer } = await start()
     performer.addLoopLayer('drums')
@@ -64,6 +73,18 @@ describe('loop layers', () => {
     expect(store.get().tracks[2].notes).toHaveLength(1)
     performer.redo()
     expect(ids(store)).toEqual(['drums', 'keys1', 'keys3'])
+  })
+
+  it('opens a saved session with added layers and the armed pad layer it had', async () => {
+    const first = await start()
+    first.performer.addLoopLayer('drums')
+    first.performer.addLoopLayer('keys')
+    first.store.updateTrack('drums2', { notes: [{ start: 1, duration: 0.25, note: 3, velocity: 0.9 }] })
+    const saved = { tracks: first.store.get().tracks, armed: 'keys4', armedPads: 'drums2' }
+    const { store } = await start(saved)
+    expect(ids(store)).toEqual(['drums', 'drums2', 'keys1', 'keys2', 'keys3', 'keys4'])
+    expect(store.drumTrack(store.get()).notes).toHaveLength(1)
+    expect(store.get().armed).toBe('keys4')
   })
 
   it('never removes the last pad layer', async () => {

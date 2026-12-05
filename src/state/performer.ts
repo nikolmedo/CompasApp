@@ -1223,13 +1223,15 @@ export function setOctave(octave: number) {
 
 /**
  * Switches a track's sound; a layer's knobs move to that sound's recommended settings. Choosing a layer's sound
- * also arms it, so the knobs on screen show those settings and the next key played previews the sound.
+ * also arms it, so the knobs on screen show those settings and the next key played previews the sound; choosing a pad
+ * layer's kit arms it for the pads, so they show and play that kit.
  */
 export function selectSound(trackId: string, sound: string) {
   set((state) => {
     const tracks = state.tracks.map((track) => (track.id === trackId ? withSound(track, sound, state.knobs) : track))
-    const layer = tracks.find((track) => track.id === trackId && track.kind === 'keys')
-    return layer ? { tracks, armed: layer.id } : { tracks }
+    const track = tracks.find((t) => t.id === trackId)
+    if (!track) return { tracks }
+    return track.kind === 'keys' ? { tracks, armed: track.id } : { tracks, armedPads: track.id }
   })
   refreshMix()
   signal('sound')
