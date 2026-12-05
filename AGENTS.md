@@ -23,7 +23,8 @@ Guide for AI agents and new contributors working on Compas, a desktop looper and
 | `node native/test/smoke.cjs <helper> <mda.vst3>` | Smoke test of the helper: scan, sample-accurate note, every block back, `alloff`, editor flag |
 | `node native/test/state.cjs <helper> <mda.vst3>` | Plugin state: two instances of one plugin keep two states and two sounds, a bad state is refused, unloading one leaves the other playing |
 | `node native/test/params.cjs <helper> <mda.vst3>` | Plugin parameters: the list with titles, defaults, values and texts, the selected program, `param` reaching the controller and the processor and echoed with its text, a reset to the default, bad ids and values ignored |
-| `cmake --install native/build --config Release --prefix native/out` | Stages the helper and the SDK license; `extraResources` ships `native/out` as `resources/vst-host` |
+| `node native/test/midi.cjs <compas-midi-host.exe>` | MIDI helper (Windows, no device needed): ports on connect, pings answered after bad input, release, quit, and exit when its parent process is gone |
+| `cmake --install native/build --config Release --prefix native/out` | Stages both helpers and the SDK license; `extraResources` ships `native/out` as `resources/vst-host` |
 
 CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm test` and `npm run build` on every pull request and on pushes to `main`. Node is pinned to one major version in `.nvmrc`, which both that workflow and the release workflow read through `node-version-file`; the lock file must be written by the npm that ships with that version, or `npm ci` fails. Releases are built by `.github/workflows/release.yml` when a GitHub release is published: it sets the version from the tag, runs the tests, packages Windows and macOS and attaches the installers. Keep the installer file patterns in that workflow in step with `artifactName` in `package.json`. Windows releases also need `latest.yml` (uploaded after the installer) and the `.blockmap`, or the background updater finds nothing.
 
@@ -36,9 +37,12 @@ electron/main.cjs        Window, navigation lock, MIDI + SysEx permission, updat
 electron/preload.cjs     The renderer's only bridge to main: app version, the app's own updates, VST3 plugins, the sound folder
 electron/sounds.cjs      The player's sound folder (userData/sounds.json), its scan, and the checked reads of its files
 electron/soundFolder.cjs The sound folder without Electron: what it holds, which file a request may read (tested)
+electron/midi.cjs        MIDI on Windows: starts compas-midi-host, restarts it when it exits or stops answering, passes checked messages
+electron/midiHost.cjs    The MIDI helper without Electron: what the page may send, what the helper reports, the supervised process (tested)
 electron/plugins.cjs     VST3: scan cache and chosen folder (userData/plugins.json), the serve helper, one MessagePort per instance
 electron/vst.cjs         VST3 without Electron: folder search, scan, the helper's framed protocol, renderer message checks (tested)
-native/                  compas-vst-host, the C++ helper that loads VST3 plugins (Steinberg SDK submodules in native/vst3sdk)
+native/                  compas-vst-host, the C++ helper that loads VST3 plugins (Steinberg SDK submodules in native/vst3sdk),
+                         and native/midi, compas-midi-host, the WinMM helper that owns the MIDI ports on Windows
 public/plugin-stream.js  AudioWorklet that plays one plugin instance on the audio clock
 src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   theory.ts              19 scales, chord building, snapping to scale
@@ -68,6 +72,7 @@ src/state/
   updates.ts             Talks to the main process about the app's own updates and feeds the update state
   deviceDisplay.ts       Keeps the MPK screen and pad lights in step with the store
   plugins.ts             Plugin list, folder and rescan through the bridge; attaches the rack to the live engine
+  midiHelper.ts          The MIDI helper's ports through the bridge, shaped like the part of Web MIDI the performer uses
   padLook.ts             What each pad does and how it looks, in the loop views and in Groove: drums, chord pads or step edit (`padPlay`)
 src/lessons/
   lessons.ts             Lesson content (data, English + Spanish)
@@ -81,7 +86,7 @@ src/ui/                  React views: Controller, Loop, Groove, SidePanel, Learn
 
 ### How a note travels
 
-1. Input arrives from Web MIDI (`handleMidi` in `performer.ts`), the on-screen controller, or the computer keyboard.
+1. Input arrives from MIDI (`handleMidi` in `performer.ts`; through the MIDI helper on Windows, Web MIDI elsewhere), the on-screen controller, or the computer keyboard.
 2. MIDI is decoded by `parseMidi`, then `resolve` in `core/mapping.ts` turns it into a meaning: key, pad, knob, action, shift, encoder.
 3. `keyDown` / `padDown` apply octave, scale, chord and arp when the input is on-screen (or when `processMidi` is on), sound the note through `Engine`, and record it if recording.
 4. `performer.ts` emits a `PerformEvent`. The lesson runner listens to these to validate steps.
@@ -117,6 +122,17 @@ Third-party instruments run in `compas-vst-host`, a separate process, never in E
 - **Engine.** A sound `vst3:<class id>` routes `noteOn`, `playNote`, sustain, bend and mod to `PluginRack`; `allNotesOff` sends `alloff` to every channel, `cancelGroup` only to the channels that group played on. Once the plugin scan is ready and any layer, Groove track or kit uses a plugin, `performer.ts` starts the engine without waiting for a note, so the rack opens those plugins (and their windows and knobs are ready) at startup and when a layer takes one; Electron needs no gesture for audio. The rack sends the song tempo, and a channel whose plugin fails to open waits 5 s before trying again; the reason shows beside the sound and in Setup (`pluginFailures`). The loop's WAV export builds an engine without a rack, so plugin layers are left out of it. Groove's (`exportGrooveWav`) renders each plugin track offline instead: `renderPluginOffline` opens a separate instance from the channel's state, sends every note up front and pulls 2048-frame blocks as fast as the helper renders them (no speakers, live instances untouched), then mixes the result into that channel of the `OfflineAudioContext`; a plugin that does not open is left out and named to the user. Before the notes it warms the instance up: AIR's instruments load their samples in the background after `load`, and a note that starts meanwhile stays silent, so a probe note restarts every 8 blocks until a block sounds (at most 30 s), then fades for 3 s and the song renders from a later frame (checked against AIR Studio Instrument Collection through the helper: sound after about 2.5 s). If the helper exits, main broadcasts `stopped`; the rack drops its channels and the next note opens them again.
 - **Packaging.** CI builds the helper on Windows (with the smoke test) and macOS (universal, build only). The release ships the x64 helper in both Windows installers (on Windows on ARM it runs emulated and loads x64 plugins, which most vendors ship) and one universal helper on macOS. electron-builder signs it with its default entitlements, which already include `disable-library-validation` (the helper loads plugins signed by other teams); the app sets no entitlements file of its own.
 - **Verified on Windows on ARM (x64 helper, emulated)** with Steinberg's mda Piano: scan, tabs, live notes, loop playback, Stop, crash recovery, editor flag, quit, and the packaged layout (`electron-builder --dir`). **Not verified:** any macOS build or signing; editing inside a plugin's window beyond opening it (AIR Studio Instrument Collection, several instances; the first window of a session used to open behind the app, which `focus` in `ui_win32.cpp` now raises through the topmost band); the AIR DrumSynth and Studio Instrument Collection plugins load but render silence, cause not diagnosed; Groove synth tracks on a plugin were not played; the Groove WAV's offline plugin render was run against the helper from node, not inside Electron. Pads on a plugin and per-layer states across a restart were checked in Electron with mda Piano and mda JX10; the state push after an edit in a plugin's own window was not (the mda instruments have no window). Knobs on plugin parameters were checked against mda Piano and JX10 through the helper and main's checks (`params.cjs`, names, texts, echoes) and in unit tests; not in Electron, not by ear, not on the MPK's screen, and not with a plugin window following a knob.
+
+## MIDI on Windows
+
+Chromium's Web MIDI on Windows with Windows MIDI Services (Windows 11 26H2, `wdmaud2.drv`) freezes the whole page that holds a MIDI session when a device is unplugged, with no app code running; a minimal Electron app froze the same way (decision log L73). So on Windows the page never calls `requestMIDIAccess`: `compas-midi-host` (`native/midi/main.cpp`), a small WinMM process, owns the ports. macOS, and a dev checkout without the helper built, keep Web MIDI.
+
+- **Helper.** Line commands on stdin (`connect`, `release`, `send <port> <delayMs> <hex>`, `ping <n>`, `quit`), JSON lines on stdout (`ready`, `ports`, `midi`, `pong`); the comment at the top of `main.cpp` has the fields. It opens every input and output and re-lists the devices every 500 ms. When they change it opens what is new and closes what went away, but never closes a port that still works: a port whose device reported a close, or whose send failed, is opened again. It tries a port another program holds again every 2 s, again without touching the open ones (closing them dropped note-offs). Under Windows MIDI Services the MPK's ports are shared, so two programs can both open them and the busy path was not seen on the device. Port ids are `in:<name>#<n>` / `out:<name>#<n>`, stable across a replug although WinMM's indexes shift. Every WinMM call that opens, closes, lists or sends runs on one worker thread, so a `pong` means WinMM is answering; input reaches a callback that only posts it to the input thread (a WinMM callback may call almost nothing), which re-adds the SysEx buffers.
+- **Supervision.** `electron/midi.cjs` pings every second and kills a helper that has not answered for 4 s; a helper that exits is started again after 1 s while the page wants MIDI. The page sees every port go first, which releases what the device held (`releaseDevice`), then the new list.
+- **No orphans.** On quit (and quit to update) main holds `will-quit` until the helper has given the ports back and exited, and kills it after 1.5 s. The helper also ends itself when stdin closes or when the process named by `--parent` (main) is gone, with `TerminateProcess`, so a stuck driver cannot keep it alive. `native/test/midi.cjs` checks both.
+- **The page's side.** `helperAccess` in `src/state/midiHelper.ts` turns the helper's reports into the part of `MIDIAccess` the performer uses (`AccessLike`), so `performer.ts` and `deviceDisplay.ts` work the same on both paths. A send with a MIDI timestamp becomes a delay from now.
+- **Security decision: the bridge carries MIDI.** `window.compas.midi` lets the page list, connect, release and send. Main sends only to an output the helper reported open, only one whole short message or one Akai SysEx (`F0 47 00 5D`) with an id the app uses (`10`, `14`, `19`, `1C`, `70`), at most 4096 bytes, with a delay clamped to 0..2000 ms (`sendCommand` in `midiHost.cjs`). Keep it that way: never pass a raw command or a path through it.
+- **Verified** on Windows 11 26H2 with the MPK mini IV through a WinMM probe in its own process: three unplugs and two replugs, every close under 1 ms, ports reopened in under 0.1 s, messages flowing again. The app on the helper: see the decision log.
 
 ## The player's sound folder
 
@@ -204,7 +220,7 @@ Instruments with a fitting recording play it; the rest are synthesized. The reco
 ## Gotchas
 
 - **Vite dev and module identity.** After hot reload, importing a module by URL from the console can give a second copy with its own state. Restart the dev server before driving the app from DevTools.
-- **Windows MIDI is exclusive.** An open DAW locks the ports and `input.open()` rejects. The app shows this as `portBusy`. Setup's Disconnect (`disconnectMidi`) closes every port so another program can take them.
+- **Windows MIDI is exclusive.** An open DAW locks the ports and the helper cannot open them (`input.open()` rejects on Web MIDI). The app shows this as `portBusy`. Setup's Disconnect (`disconnectMidi`) closes every port so another program can take them.
 - **Unplugging mid-press.** The device never sends the release of a key, pad, SHIFT or sustain held when the cable comes out. `releaseDevice` clears them when an input disappears; a stuck SHIFT used to keep the pads silent even after reconnecting.
 - **`--dev` only works unpackaged.** `isDev` in `electron/main.cjs` requires `!app.isPackaged`, so a packaged build ignores the flag and always loads `dist/`. `isAppUrl`, `fromApp` and the permission handlers all read that one `isDev`.
 - **One instance.** `electron/main.cjs` takes `app.requestSingleInstanceLock()`; a second launch quits and the first window is restored and focused. Windows MIDI ports are exclusive, so two instances could not both open them.
@@ -224,7 +240,7 @@ Instruments with a fitting recording play it; the rest are synthesized. The reco
 
 ## Do not
 
-- Do not add network calls, telemetry or remote assets. The app is offline by design and the CSP enforces it. The one exception is updates, handled in the main process so the renderer CSP stays closed: on Windows `electron-updater` reads the repository in `build.publish` and downloads the installer; on macOS `electron/main.cjs` fetches `RELEASES_API`. Keep that URL in step with `src/core/update.ts`, and do not widen the preload bridge beyond updates, the VST3 calls described in "VST3 plugins" and the sound folder calls in "The player's sound folder".
+- Do not add network calls, telemetry or remote assets. The app is offline by design and the CSP enforces it. The one exception is updates, handled in the main process so the renderer CSP stays closed: on Windows `electron-updater` reads the repository in `build.publish` and downloads the installer; on macOS `electron/main.cjs` fetches `RELEASES_API`. Keep that URL in step with `src/core/update.ts`, and do not widen the preload bridge beyond updates, the MIDI calls described in "MIDI on Windows", the VST3 calls described in "VST3 plugins" and the sound folder calls in "The player's sound folder".
 - Never call `quitAndInstall` on your own. The user may be mid-take; only the Restart button installs, otherwise the update installs on quit.
 - Do not send SysEx ids other than the ones listed above. Several ids in Akai's scripts change device settings or enter firmware update mode.
 - Do not add a dependency for something the platform already does (Web Audio, Web MIDI, Popover, CSS anchor positioning).

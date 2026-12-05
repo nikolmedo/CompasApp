@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, net, session, shell } = require('electron')
 const path = require('node:path')
+const { registerMidi } = require('./midi.cjs')
 const { registerPlugins } = require('./plugins.cjs')
 const { registerSounds } = require('./sounds.cjs')
 
@@ -133,6 +134,7 @@ ipcMain.handle('updates:latest', async (event) => {
   }
 })
 
+registerMidi(fromApp)
 registerPlugins(fromApp)
 registerSounds(fromApp)
 

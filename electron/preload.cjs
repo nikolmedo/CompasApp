@@ -1,7 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
-// The renderer's only door to the main process: the app version, its own updates, VST3 instruments named by class
-// id, and the player's sound folder, whose sounds are named by id and whose files main checks before reading.
+// The renderer's only door to the main process: the app version, its own updates, MIDI ports on Windows (named by
+// id, every send checked by main), VST3 instruments named by class id, and the player's sound folder, whose sounds
+// are named by id and whose files main checks before reading.
 // The plugin host's commands, and every path the renderer could ask for, stay in the main process.
 contextBridge.exposeInMainWorld('compas', {
   appInfo: () => ipcRenderer.invoke('updates:info'),
@@ -12,6 +13,17 @@ contextBridge.exposeInMainWorld('compas', {
     const handler = (_event, payload) => listener(payload)
     ipcRenderer.on('updates:event', handler)
     return () => ipcRenderer.removeListener('updates:event', handler)
+  },
+  midi: {
+    available: () => ipcRenderer.invoke('midi:available'),
+    connect: () => ipcRenderer.invoke('midi:connect'),
+    release: () => ipcRenderer.invoke('midi:release'),
+    send: (port, data, delayMs) => ipcRenderer.send('midi:send', port, data, delayMs),
+    onEvent: (listener) => {
+      const handler = (_event, payload) => listener(payload)
+      ipcRenderer.on('midi:event', handler)
+      return () => ipcRenderer.removeListener('midi:event', handler)
+    },
   },
   sounds: {
     list: () => ipcRenderer.invoke('sounds:list'),

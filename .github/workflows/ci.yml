@@ -79,3 +79,7 @@ jobs:
       - name: Plugin parameters test
         if: runner.os == 'Windows'
         run: node native/test/params.cjs native/build/Release/compas-vst-host.exe native/build/test/Release/mda.vst3
+
+      - name: MIDI helper test
+        if: runner.os == 'Windows'
+        run: node native/test/midi.cjs native/build/Release/compas-midi-host.exe

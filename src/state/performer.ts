@@ -23,6 +23,7 @@ import { chordFor, chordName, chordPad, noteLabel, romanNumeral, snapToScale, ty
 import { DISPLAY } from '../core/display'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
+import { helperAccess, webAccess, type AccessLike, type OutputLike, type PortLike } from './midiHelper'
 import { padPlayOf, stepBarOf } from './padLook'
 import { attachPlugins, capturePluginStates, pluginChannels, renderChannelOffline, reopenPlugins, setPluginParam } from './plugins'
 import {
@@ -834,7 +835,7 @@ function runRepeat(state: State, horizon: number) {
 
 // ---------- MIDI clock out ----------
 
-let outputs: MIDIOutput[] = []
+let outputs: OutputLike[] = []
 const midiTimestamp = (time: number) => performance.now() + (time - audioTime()) * 1000
 
 /** A port that went away while the app was sending is dropped, so the scheduler never stops on it. */
@@ -1574,15 +1575,37 @@ function refreshTip() {
 
 // ---------- MIDI in ----------
 
-let midiAccess: MIDIAccess | undefined
+let midiAccess: AccessLike | undefined
 
-export async function connectMidi() {
-  if (!('requestMIDIAccess' in navigator)) return set({ midiStatus: 'unsupported' })
-  try {
-    // SysEx is only read (shown in the monitor); the app works the same without it.
-    midiAccess = await navigator.requestMIDIAccess({ sysex: true }).catch(() => navigator.requestMIDIAccess({ sysex: false }))
-  } catch {
-    return set({ midiStatus: 'denied' })
+/**
+ * Opens the MIDI ports: through the app's helper process where there is one (Windows), else through Web MIDI. On
+ * Windows the page must never ask for Web MIDI when the helper runs: Chromium's session there freezes the whole page
+ * when the device is unplugged.
+ */
+let connecting: Promise<void> | undefined
+
+export function connectMidi(): Promise<void> {
+  connecting ??= openMidi().finally(() => (connecting = undefined))
+  return connecting
+}
+
+async function openMidi() {
+  if (midiAccess) return
+  const bridge = window.compas?.midi
+  if (bridge && (await bridge.available().catch(() => false))) {
+    try {
+      midiAccess = await helperAccess(bridge)
+    } catch {
+      return set({ midiStatus: 'denied' })
+    }
+  } else {
+    if (!('requestMIDIAccess' in navigator)) return set({ midiStatus: 'unsupported' })
+    try {
+      // SysEx is only read (shown in the monitor); the app works the same without it.
+      midiAccess = webAccess(await navigator.requestMIDIAccess({ sysex: true }).catch(() => navigator.requestMIDIAccess({ sysex: false })))
+    } catch {
+      return set({ midiStatus: 'denied' })
+    }
   }
   midiAccess.onstatechange = scheduleAttach
   attachPorts()
@@ -1600,9 +1623,10 @@ export async function disconnectMidi() {
   midiAccess = undefined
   outputs = []
   connectedInputs = new Set()
-  const ports: MIDIPort[] = [...access.inputs.values(), ...access.outputs.values()]
-  for (const port of ports) if (port.type === 'input') (port as MIDIInput).onmidimessage = null
+  const ports: PortLike[] = [...access.inputs.values(), ...access.outputs.values()]
+  for (const port of ports) if (port.type === 'input') port.onmidimessage = null
   await Promise.all(ports.map((port) => port.close().catch(() => undefined)))
+  await access.release?.().catch(() => undefined)
   set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false })
 }
 
@@ -1636,7 +1660,7 @@ function releaseDevice() {
 
 function attachPorts() {
   if (!midiAccess) return
-  const describe = (port: MIDIPort): PortInfo => ({ id: port.id, name: port.name ?? port.id, role: portRole(port.name ?? '') })
+  const describe = (port: PortLike): PortInfo => ({ id: port.id, name: port.name ?? port.id, role: portRole(port.name ?? '') })
   const inputs = [...midiAccess.inputs.values()].filter((port) => port.state === 'connected')
   const ids = new Set(inputs.map((input) => input.id))
   if ([...connectedInputs].some((id) => !ids.has(id))) releaseDevice()
@@ -1655,7 +1679,7 @@ function attachPorts() {
 }
 
 /** The screen and the pad lights are driven through the MPK's DAW port (see `isScreenPort`). */
-function dawOutput(): MIDIOutput | undefined {
+function dawOutput(): OutputLike | undefined {
   if (!midiAccess?.sysexEnabled) return undefined
   return [...midiAccess.outputs.values()].find((port) => port.state === 'connected' && isScreenPort(port.name ?? ''))
 }

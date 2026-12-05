@@ -1,6 +1,7 @@
 import { soundName } from '../audio/sounds'
 import { BUTTON_LED, buttonLedMessage, displayRows, PAD_LIGHT_HIT, padColorMessage, transportLeds, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, type DisplayRow } from '../core/display'
 import { NOTE_NAMES } from '../core/theory'
+import type { OutputLike } from './midiHelper'
 import { padColors as colorsFor, padContext, sameContext } from './padLook'
 import { armedTrack, useStore, type State } from './store'
 
@@ -11,7 +12,7 @@ const REFRESH_MS = 60
 /** How long a pad stays white after it plays. */
 const HIT_MS = 90
 
-let output: MIDIOutput | undefined
+let output: Pick<OutputLike, 'send'> | undefined
 let sent: (string | undefined)[] = []
 let timer: ReturnType<typeof setTimeout> | undefined
 let owned = false
@@ -63,7 +64,7 @@ function release() {
 }
 
 /** Called when the MIDI ports change. `port` is the DAW-port output, or undefined when it is not available. */
-export function setDisplayOutput(port: MIDIOutput | undefined) {
+export function setDisplayOutput(port: Pick<OutputLike, 'send'> | undefined) {
   if (port === output) return
   output = port
   owned = false

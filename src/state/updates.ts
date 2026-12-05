@@ -1,6 +1,7 @@
 import { checkRelease, DOWNLOAD_STALL_MS, needsCheck, nextUpdateState, releaseThenInstall, type UpdaterEvent } from '../core/update'
 import type { PluginBridge } from '../audio/pluginRack'
 import type { SoundBridge } from '../audio/userSounds'
+import type { MidiBridge } from './midiHelper'
 import { disconnectMidi } from './performer'
 import { get, set } from './store'
 
@@ -20,6 +21,7 @@ interface CompasBridge {
   checkUpdates(): Promise<void>
   installUpdate(): Promise<void>
   onUpdateEvent(listener: (event: UpdaterEvent) => void): () => void
+  midi?: MidiBridge
   plugins?: PluginBridge
   sounds?: SoundBridge
 }
