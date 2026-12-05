@@ -180,7 +180,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 
 /* ---------- groove ---------- */
 
-.seq-view { padding: 8px 16px 4px; display: flex; flex-direction: column; gap: 10px; max-width: 1320px; }
+.seq-view { padding: 8px 16px 4px; display: flex; flex-direction: column; gap: 10px; max-width: 1320px; margin-inline: auto; }
 .seq-panel { display: grid; gap: 8px; padding: 10px 14px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 .seq-panel > .hint { margin: 0; font-size: 12px; }
 .seq-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
@@ -509,7 +509,7 @@ li.done .number { color: var(--lime); }
 .nav-chip { width: 12px; height: 12px; border-radius: 3px; flex: none; background: color-mix(in srgb, var(--accent) 30%, var(--raised)); transition: background .15s; }
 .setup-nav button[aria-current] .nav-chip { background: var(--accent); }
 .setup-page { overflow: auto; padding: 30px 40px 60px; }
-.setup-page > section { max-width: 780px; display: flex; flex-direction: column; gap: 16px; }
+.setup-page > section { max-width: 780px; margin-inline: auto; display: flex; flex-direction: column; gap: 16px; }
 .setup-head { display: grid; gap: 4px; padding-bottom: 6px; }
 .setup-head h2 { font-size: 26px; font-weight: 800; font-stretch: 110%; letter-spacing: -.01em; }
 .setup-head .hint { font-size: 13.5px; }
