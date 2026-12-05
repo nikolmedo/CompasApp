@@ -25,7 +25,7 @@ export const MAX_GROOVE_TRACKS = 16
 export const MAX_SLOTS = 64
 export const MAX_REPEATS = 16
 const MAX_NAME = 16
-/** The drum pads the four drum tracks start on: kick, snare, closed hat and clap. */
+/** The drum pads a new song's four drum tracks start on: kick, snare, closed hat and clap. */
 const START_PADS = [0, 1, 2, 4]
 const LAYER_KNOB_COUNT = 7
 

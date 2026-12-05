@@ -529,7 +529,7 @@ export const grooveKnobIndex = (state: Pick<State, 'groove' | 'grooveTrack'>): n
 
 /**
  * The engine channel the knobs (all but the pad volume) act on: the armed layer, or in Groove the selected track. A drum
- * track on a plugin kit maps its knobs onto the kit's one instance, shared by the four drum tracks.
+ * track on a plugin kit maps its knobs onto the kit's one instance, shared by the drum tracks.
  */
 function knobChannel(state: State): { channelId: string; sound: string } | null {
   if (state.view === 'groove') {
