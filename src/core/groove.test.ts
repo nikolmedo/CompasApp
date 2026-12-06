@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addPart, addSlot, grooveEvents, partChanges, heldNotes, newGroove, positionAt, setPartLength, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, sharedNotes, stepsOf, toggleHit, trackLength, validateGroove, type Groove } from './groove'
+import { addPart, addSlot, grooveEvents, partChanges, heldNotes, newGroove, positionAt, setPartLength, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, sharedNotes, stepsOf, toggleHit, trackLength, validateGroove, type Groove, type GrooveStep } from './groove'
 import { ACCENT_BOOST } from './grooveSteps'
 
 /** Events as plain tuples, so a whole song's output reads in one assertion. */
@@ -7,6 +7,7 @@ const tuples = (groove: Groove, from: number, to: number, mode: 'part' | 'song')
   grooveEvents(groove, from, to, mode).map((e) => `${e.step} ${e.track.id} ${e.part} ${e.notes.join('+')} ${e.velocity} ${e.gate}`)
 
 const row = (filled: Record<number, unknown>) => Array.from({ length: 64 }, (_, i) => filled[i] ?? null)
+const emptyRow = (): (GrooveStep | null)[] => Array.from({ length: 64 }, () => null)
 
 /** A song as saved before step options, track swing and track length existed: no seed, no new fields. */
 const OLD_SONG = {
@@ -317,5 +318,86 @@ describe('track length', () => {
     expect(validateGroove(saved)?.tracks[4].length).toBe(12)
     saved.tracks[4].length = 'long'
     expect('length' in validateGroove(saved)!.tracks[4]).toBe(false)
+  })
+})
+
+describe('verifier probes', () => {
+  it('opens a pattern saved before parts and seeds as the same song built by hand', () => {
+    const old = {
+      kit: '808',
+      length: 32,
+      tracks: [
+        { id: 'drum1', kind: 'drums', pad: 0, sound: '', muted: false, steps: row({ 0: { notes: [], velocity: 0.9, gate: 1 }, 20: { notes: [], velocity: 0.6, gate: 1 } }) },
+        { id: 'synth1', kind: 'synth', pad: 0, sound: 'epiano', muted: false, steps: row({ 2: { notes: [60], velocity: 0.7, gate: 2 }, 3: { notes: [60], velocity: 0.7, gate: 1 }, 30: { notes: [64, 67], velocity: 0.8, gate: 4 } }) },
+      ],
+    }
+    const loaded = validateGroove(JSON.parse(JSON.stringify(old)))!
+    let built: Groove = { ...newGroove([], '808'), tracks: loaded.tracks, parts: [{ name: 'A', length: 32, steps: [emptyRow(), emptyRow()], knobs: [null, null] }] }
+    built = toggleHit(toggleHit(built, 0, 0, 0.9), 0, 20, 0.6)
+    built = setStepNotes(setStepNotes(setStepNotes(built, 1, 2, [60], 0.7, 2), 1, 3, [60], 0.7), 1, 30, [64, 67], 0.8, 4)
+    expect(loaded.seed).toBe(1)
+    expect(tuples(loaded, 0, 96, 'part')).toEqual(tuples(built, 0, 96, 'part'))
+    expect(tuples(loaded, 0, 96, 'song')).toEqual(tuples(built, 0, 96, 'song'))
+    expect(tuples(loaded, 0, 32, 'part')).toEqual(['0 drum1 0 0 0.9 1', '2 synth1 0 60 0.7 2', '20 drum1 0 0 0.6 1', '30 synth1 0 64+67 0.8 4'])
+  })
+
+  it('brings garbage back into range without throwing', () => {
+    const groove = fresh()
+    const cases = [
+      { probability: -5, ratchet: 0, swing: 49, length: 0, seed: -3 },
+      { probability: NaN, ratchet: 9, swing: 80, length: 64, seed: NaN },
+      { probability: 250, ratchet: 2.5, swing: NaN, length: 1.5, seed: 2 ** 40 },
+      { probability: 'x', ratchet: 'x', swing: 'x', length: 'x', seed: 'x' },
+    ]
+    for (const bad of cases) {
+      const saved = JSON.parse(JSON.stringify(toggleHit(groove, KICK, 0)))
+      saved.parts[0].steps[KICK][0] = { notes: [], velocity: 0.8, gate: 1, probability: bad.probability, ratchet: bad.ratchet }
+      Object.assign(saved.tracks[KICK], { swing: bad.swing, length: bad.length })
+      saved.seed = bad.seed
+      const loaded = validateGroove(saved)!
+      const step = loaded.parts[0].steps[KICK][0]!
+      const track = loaded.tracks[KICK]
+      expect(step.probability === undefined || (Number.isInteger(step.probability) && step.probability >= 0 && step.probability < 100)).toBe(true)
+      expect(step.ratchet === undefined || (Number.isInteger(step.ratchet) && step.ratchet >= 2 && step.ratchet <= 4)).toBe(true)
+      expect(track.swing === undefined || (Number.isInteger(track.swing) && track.swing > 50 && track.swing <= 75)).toBe(true)
+      expect(track.length === undefined || (Number.isInteger(track.length) && track.length >= 1 && track.length < 64)).toBe(true)
+      expect(Number.isInteger(loaded.seed) && loaded.seed >= 0 && loaded.seed < 2 ** 32).toBe(true)
+      expect(() => grooveEvents(loaded, 0, 64, 'song')).not.toThrow()
+    }
+    // A few exact landings.
+    const saved = JSON.parse(JSON.stringify(toggleHit(groove, KICK, 0)))
+    saved.parts[0].steps[KICK][0] = { notes: [], velocity: 0.8, gate: 1, probability: -5, ratchet: 2.5 }
+    Object.assign(saved.tracks[KICK], { swing: 80, length: 1.5 })
+    const loaded = validateGroove(saved)!
+    expect(loaded.parts[0].steps[KICK][0]).toMatchObject({ probability: 0, ratchet: 3 })
+    expect(loaded.tracks[KICK]).toMatchObject({ swing: 75, length: 2 })
+  })
+
+  it('does not tie a ratcheted step to the same note after it', () => {
+    let groove = setStepNotes(setStepNotes(fresh(), SYNTH, 0, [60]), SYNTH, 1, [60])
+    groove = setStepOptions(groove, SYNTH, 0, { ratchet: 3 })
+    expect(sharedNotes(stepsOf(groove, SYNTH), 1)).toEqual([])
+    expect(grooveEvents(groove, 0, 2, 'part').map((e) => e.step)).toEqual([0, 0, 0, 1])
+  })
+
+  it('never ties a length-3 track across its wrap', () => {
+    let groove = fresh()
+    for (const step of [0, 1, 2]) groove = setStepNotes(groove, SYNTH, step, [60])
+    groove = setTrackLength(groove, SYNTH, 3)
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.step, e.gate])).toEqual([[0, 3], [3, 3], [6, 3], [9, 3], [12, 3], [15, 3]])
+  })
+
+  it('gives the same Song mode events in one-step windows as in one call, with parts of different lengths', () => {
+    let groove = toggleHit(setStepNotes(fresh(), SYNTH, 5, [60], 0.8, 3), KICK, 0)
+    groove = setTrackSwing(setStepOptions(groove, KICK, 0, { probability: 50, ratchet: 2 }), KICK, 66)
+    groove = setTrackLength(groove, KICK, 5)
+    groove = setPartLength(addPart(groove, 0), 32)
+    groove = setStepNotes(groove, SYNTH, 30, [62], 0.6, 4)
+    groove = addSlot(groove, 0)
+    const timed = (from: number, to: number) => grooveEvents(groove, from, to, 'song').map((e) => `${e.at} ${e.step} ${e.track.id} ${e.part} ${e.notes.join('+')} ${e.velocity} ${e.gate}`)
+    const whole = timed(0, 160)
+    const windows = Array.from({ length: 160 }, (_, s) => timed(s, s + 1)).flat()
+    expect(windows).toEqual(whole)
+    expect(whole.length).toBeGreaterThan(10)
   })
 })
