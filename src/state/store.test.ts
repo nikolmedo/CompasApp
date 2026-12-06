@@ -285,6 +285,15 @@ describe('saving', () => {
   })
 })
 
+describe('screen theme setting', () => {
+  it('starts on the default, keeps a saved theme and drops one it does not know', async () => {
+    expect((await startStore()).store.get().screenTheme).toBe('default')
+    expect((await startStore({ screenTheme: 'amber' })).store.get().screenTheme).toBe('amber')
+    expect((await startStore({ screenTheme: 'neon' })).store.get().screenTheme).toBe('default')
+    expect((await startStore({ screenTheme: 'toString' })).store.get().screenTheme).toBe('default')
+  })
+})
+
 describe('library setting', () => {
   it('starts on both libraries, keeps a saved choice and drops a value it does not know', async () => {
     expect((await startStore()).store.get().library).toBe('both')

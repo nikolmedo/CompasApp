@@ -49,7 +49,7 @@ src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   arp.ts                 Arpeggiator: modes, divisions, swing, pattern steps
   loop.ts                Loop notes, quantize, windowed scheduling, edit ops, MIDI file export
   mapping.ts             MIDI parsing, control mapping, MIDI learn, device SysEx reports
-  display.ts             Messages that draw on the MPK's own screen
+  display.ts             Messages that draw on the MPK's own screen, and the screen themes (`SCREEN_THEMES`; `default` is the original colours and must stay byte-identical; the `screenTheme` setting picks one for the three rows, pad lights are not themed)
   coach.ts               Lesson scoring and the next-step suggestion rules
   lesson.ts              Pure lesson step logic: echo rounds, count and attempt progress, merged timing results
   samples.ts             Sample zones: which recording, layer and playback rate play a note (key and velocity ranges first)

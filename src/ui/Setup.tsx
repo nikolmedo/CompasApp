@@ -1,6 +1,7 @@
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
 import { soundName } from '../audio/sounds'
+import { SCREEN_THEME_IDS, type ScreenThemeId } from '../core/display'
 import { LIBRARIES, type Library } from '../core/plugins'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi, disconnectMidi } from '../state/performer'
@@ -50,6 +51,10 @@ function Card({ title, children }: { title?: string; children: ReactNode }) {
   )
 }
 
+const THEME_LABELS = {
+  default: 'themeDefault', amber: 'themeAmber', lcd: 'themeLcd', paper: 'themePaper', phosphor: 'themePhosphor', ice: 'themeIce',
+} as const satisfies Record<ScreenThemeId, string>
+
 function General() {
   const t = useT()
   const lang = useStore((s) => s.lang)
@@ -86,6 +91,7 @@ function Device() {
   const processMidi = useStore((s) => s.processMidi)
   const clockOut = useStore((s) => s.clockOut)
   const deviceDisplay = useStore((s) => s.deviceDisplay)
+  const screenTheme = useStore((s) => s.screenTheme)
   const padLights = useStore((s) => s.padLights)
   return (
     <>
@@ -114,6 +120,13 @@ function Device() {
       </Card>
       <Card title={t('mpkHeading')}>
         <Toggle label={t('deviceDisplay')} hint={t('deviceDisplayHint')} checked={deviceDisplay} onChange={(on) => set({ deviceDisplay: on })} />
+        <Setting label={t('screenTheme')} hint={t('screenThemeHint')}>
+          {(id, hintId) => (
+            <select id={id} aria-describedby={hintId} value={screenTheme} onChange={(e) => set({ screenTheme: e.target.value as ScreenThemeId })}>
+              {SCREEN_THEME_IDS.map((choice) => <option key={choice} value={choice}>{t(THEME_LABELS[choice])}</option>)}
+            </select>
+          )}
+        </Setting>
         <Toggle label={t('padLights')} hint={t('padLightsHint')} checked={padLights} onChange={(on) => set({ padLights: on })} />
       </Card>
       <Card title={t('midiHeading')}>

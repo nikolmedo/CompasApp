@@ -103,24 +103,103 @@ export interface DisplayInput {
   bpm: number
   keyName: string
   scale: string
+  /** Colours of the rows; `default` when missing. */
+  theme?: ScreenThemeId
+}
+
+/** Colours (0xRRGGBB) of one row: text on background. */
+export interface RowColors {
+  foreground: number
+  background: number
+}
+
+/** The colours of everything the app draws on the MPK screen. */
+export interface ScreenTheme {
+  countIn: RowColors
+  recording: RowColors
+  playing: RowColors
+  idle: RowColors
+  /** The row with the note, chord or sound name. */
+  body: RowColors
+  /** The row with tempo and key. */
+  info: RowColors
 }
 
 const WHITE = 0xffffff
 const BLACK = 0x000000
 
+const rowColors = (foreground: number, background: number): RowColors => ({ foreground, background })
+
+/** Original palettes. `default` is what the app always drew and must not change: a save without a theme gets it. */
+export const SCREEN_THEMES = {
+  default: {
+    countIn: rowColors(BLACK, 0xff8a2a),
+    recording: rowColors(WHITE, 0xe2382a),
+    playing: rowColors(BLACK, 0xb5f23a),
+    idle: rowColors(WHITE, 0x34363f),
+    body: rowColors(WHITE, BLACK),
+    info: rowColors(0xff8a2a, BLACK),
+  },
+  amber: {
+    countIn: rowColors(BLACK, 0xffd27a),
+    recording: rowColors(BLACK, 0xff9d00),
+    playing: rowColors(BLACK, 0xffc233),
+    idle: rowColors(0xffb000, 0x241800),
+    body: rowColors(0xffb000, BLACK),
+    info: rowColors(0xb87800, BLACK),
+  },
+  lcd: {
+    countIn: rowColors(0x1f2a0e, 0xc5d17a),
+    recording: rowColors(0xc5d17a, 0x1f2a0e),
+    playing: rowColors(0x1f2a0e, 0x9fb04a),
+    idle: rowColors(0x1f2a0e, 0x8a9b3e),
+    body: rowColors(0x1f2a0e, 0xa6b84f),
+    info: rowColors(0x2f3d14, 0x8a9b3e),
+  },
+  paper: {
+    countIn: rowColors(WHITE, 0xd9702a),
+    recording: rowColors(WHITE, 0xc0392b),
+    playing: rowColors(WHITE, 0x2f8f5b),
+    idle: rowColors(0x2b2b2b, 0xd8d2c4),
+    body: rowColors(0x1a1a1a, 0xf1ede2),
+    info: rowColors(0x5a5547, 0xf1ede2),
+  },
+  phosphor: {
+    countIn: rowColors(BLACK, 0x7dffa0),
+    recording: rowColors(BLACK, 0x33ff66),
+    playing: rowColors(BLACK, 0x1fcc50),
+    idle: rowColors(0x33ff66, 0x062010),
+    body: rowColors(0x33ff66, BLACK),
+    info: rowColors(0x1fa044, BLACK),
+  },
+  ice: {
+    countIn: rowColors(BLACK, 0xf2f8ff),
+    recording: rowColors(WHITE, 0x2a6fe2),
+    playing: rowColors(BLACK, 0x7fd8ff),
+    idle: rowColors(0xe6f4ff, 0x10243d),
+    body: rowColors(0xe6f4ff, 0x081624),
+    info: rowColors(0x6fb8f0, 0x081624),
+  },
+} as const satisfies Record<string, ScreenTheme>
+
+export type ScreenThemeId = keyof typeof SCREEN_THEMES
+export const SCREEN_THEME_IDS = Object.keys(SCREEN_THEMES) as ScreenThemeId[]
+export const isScreenTheme = (value: unknown): value is ScreenThemeId => typeof value === 'string' && Object.hasOwn(SCREEN_THEMES, value)
+
 /** The three rows the app shows on the controller: transport state, what is being played, tempo and key. */
 export function displayRows(input: DisplayInput): DisplayRow[] {
+  const theme: ScreenTheme = SCREEN_THEMES[input.theme ?? 'default']
   const header: DisplayRow = input.countingIn
-    ? { text: 'COUNT IN', foreground: BLACK, background: 0xff8a2a }
+    ? { text: 'COUNT IN', ...theme.countIn }
     : input.recording
-      ? { text: 'REC', foreground: WHITE, background: 0xe2382a }
+      ? { text: 'REC', ...theme.recording }
       : input.playing
-        ? { text: 'PLAY', foreground: BLACK, background: 0xb5f23a }
-        : { text: 'COMPAS', foreground: WHITE, background: 0x34363f }
+        ? { text: 'PLAY', ...theme.playing }
+        : { text: 'COMPAS', ...theme.idle }
   return [
     header,
-    { text: input.headline || input.sound, foreground: WHITE, background: BLACK },
-    { text: `${input.bpm} BPM  ${input.keyName} ${input.scale}`, foreground: 0xff8a2a, background: BLACK },
+    { text: input.headline || input.sound, ...theme.body },
+    { text: `${input.bpm} BPM  ${input.keyName} ${input.scale}`, ...theme.info },
   ]
 }
 

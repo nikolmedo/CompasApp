@@ -36,6 +36,7 @@ function rowsFor(state: State): DisplayRow[] {
     bpm: state.bpm,
     keyName: NOTE_NAMES[state.key],
     scale: state.scale,
+    theme: state.screenTheme,
   })
 }
 

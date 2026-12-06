@@ -5,6 +5,7 @@ import type { Tip } from '../core/coach'
 import { mapTrackKnobs, newGroove, partKnobs, partLength, PAGE_STEPS, validateGroove, type Groove, type GrooveTrack, type PlayMode } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
 import type { UserSoundInfo } from '../audio/userSounds'
+import { isScreenTheme, type ScreenThemeId } from '../core/display'
 import { isLibrary, isPluginSound, validPluginStates, type KnobParam, type Library, type PluginFailure, type PluginInfo, type PluginKnobs, type PluginStates } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
 import type { ChordType, NonScale, ScaleId } from '../core/theory'
@@ -150,6 +151,8 @@ export interface State {
   clockOut: boolean
   /** Show transport, tempo and what is being played on the controller's own screen. */
   deviceDisplay: boolean
+  /** Colours of what the app draws on the MPK screen. */
+  screenTheme: ScreenThemeId
   /** Light each MPK pad with the colour of its drum sound, flashing when it plays. */
   padLights: boolean
   /** What the pads do: play drums, play the chords of the key, or edit the drum steps of one bar (lessons always get drums). */
@@ -311,6 +314,7 @@ const initial: State = {
   processMidi: false,
   clockOut: false,
   deviceDisplay: true,
+  screenTheme: 'default',
   padLights: true,
   padPlay: 'drums',
   stepPad: 0,
@@ -334,7 +338,7 @@ const initial: State = {
 /** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
-  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'armedPads', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
+  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'armedPads', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'screenTheme', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
   'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'grooveMode', 'grooveFollow', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
@@ -438,6 +442,7 @@ function load(): Partial<State> {
     Object.assign(saved, grooveCursor(saved.groove ?? initial.groove, saved.grooveTrack, saved.groovePage))
     if (saved.grooveMode !== 'part' && saved.grooveMode !== 'song') delete saved.grooveMode
     if (typeof saved.grooveFollow !== 'boolean') delete saved.grooveFollow
+    if (saved.screenTheme !== undefined && !isScreenTheme(saved.screenTheme)) delete saved.screenTheme
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
     if (typeof saved.armedPads !== 'string') delete saved.armedPads
