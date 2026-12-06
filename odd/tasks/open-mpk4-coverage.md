@@ -31,7 +31,7 @@ Branch: `feat/open-mpk4-coverage`. Delivery: ask-on-risk (local work-unit commit
 | T4 | S1, S3, S2 | delegated, wave 1, opus (parallel units; format change, risk item 3) | pending | |
 | T5 | S11, S10 | delegated, wave 2, opus (risk items 3, 4) | pending | |
 | T6 | S4 | delegated, wave 2, sonnet (needs T4 fields) | pending | |
-| T7 | S9 | delegated, wave 2, sonnet | pending | |
+| T7 | S9 | delegated, wave 2, sonnet | done (glide skipped; effects on live notes only) | 4e034a9 |
 | T8 | S14, S15 | delegated, wave 2, sonnet (bridge allow-list: risk item 2, own commit + verifier) | done; verifier PASS S14+S15, probes pinned | 8b7f725 (risk 2), 1654a92, 5103c66 |
 | T9 | S5 | delegated, wave 3, opus (design first; risk items 3, 4) | pending | |
 | T10 | S13 | not started: blocked on device captures | blocked | |
