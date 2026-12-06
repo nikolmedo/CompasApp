@@ -854,7 +854,7 @@ function runArp(state: State, horizon: number) {
   for (;;) {
     const time = arpRun.origin + stepStart(arpRun.index, stepBeats, state.arp.swing) * secondsPerBeat()
     if (time >= horizon) break
-    const event = arpeggiator.next(arpHeld, state.arp, arpRun.index)
+    const event = arpeggiator.next(arpHeld, state.arp, arpRun.index, { key: state.key, scale: state.scale })
     arpRun.index++
     if (!event) continue
     const hits = event.ratchet ? [0, stepSeconds / 2] : [0]

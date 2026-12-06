@@ -46,7 +46,7 @@ native/                  compas-vst-host, the C++ helper that loads VST3 plugins
 public/plugin-stream.js  AudioWorklet that plays one plugin instance on the audio clock
 src/core/                Pure TypeScript. No DOM, no Web Audio, no Web MIDI.
   theory.ts              19 scales, chord building, snapping to scale
-  arp.ts                 Arpeggiator: modes, divisions, swing, pattern steps
+  arp.ts                 Arpeggiator: modes (new ones are appended; saved ids must stay valid, `validArp` checks them), divisions, swing, pattern steps
   loop.ts                Loop notes, quantize, windowed scheduling, edit ops, MIDI file export
   mapping.ts             MIDI parsing, control mapping, MIDI learn, device SysEx reports
   display.ts             Messages that draw on the MPK's own screen
