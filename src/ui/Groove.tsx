@@ -9,7 +9,7 @@ import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
-  addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
+  addGroovePart, addGrooveTrackOf, generateGrooveTrack, mutateGrooveTrack, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, setGrooveWheel, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
   pickGrooveStep, setGrooveStepOptions, setGrooveTrackLength, setGrooveTrackSwing, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
@@ -412,6 +412,8 @@ function GrooveBar() {
       <StepOptionsBar cell={picked === null ? null : steps[picked] ?? null} />
       <SplitButton picked={picked} steps={steps} />
       <button type="button" disabled={picked === null || !steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
+      <button type="button" title={t('grooveGenerateInfo')} onClick={generateGrooveTrack}>{t('grooveGenerate')}</button>
+      <button type="button" disabled={steps.every((step) => step === null)} title={t('grooveMutateInfo')} onClick={mutateGrooveTrack}>{t('grooveMutate')}</button>
       <button type="button" disabled={steps.every((step) => step === null)} onClick={() => clearGrooveTrack(selected)}>{t('grooveClearTrack')}</button>
     </div>
   )

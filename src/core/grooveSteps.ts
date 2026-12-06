@@ -50,3 +50,9 @@ export function ratchetHits(start: number, length: number, ratchet: number | und
 
 /** A step that may play differently from pass to pass (ratchet or probability) never ties to its neighbours. */
 export const neverTies = (step: { probability?: number; ratchet?: number }) => (step.ratchet ?? 1) > 1 || (step.probability ?? 100) < 100
+
+/** A stream of numbers in [0, 1) from a seed: the same seed gives the same stream (used to generate and mutate a track). */
+export function seededRandom(seed: number): () => number {
+  let n = 0
+  return () => draw((seed >>> 0) + Math.imul(n++, 0x9e3779b1))
+}
