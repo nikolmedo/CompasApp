@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { kitById, recommendedKnobs } from '../audio/sounds'
-import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
+import { DEFAULT_ARP, validArp, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { mapTrackKnobs, newGroove, partKnobs, partLength, PAGE_STEPS, validateGroove, type Groove, type GrooveTrack, type PlayMode } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
@@ -445,6 +445,7 @@ function load(): Partial<State> {
     if (saved.screenTheme !== undefined && !isScreenTheme(saved.screenTheme)) delete saved.screenTheme
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
+    if (saved.arp !== undefined) saved.arp = validArp(saved.arp)
     if (typeof saved.armedPads !== 'string') delete saved.armedPads
     if (saved.grooveSoloId !== undefined && typeof saved.grooveSoloId !== 'string') delete saved.grooveSoloId
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId

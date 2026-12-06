@@ -355,3 +355,19 @@ describe('plugin states', () => {
     expect(stored(storage).pluginStates).toEqual({})
   })
 })
+
+describe('load: the saved arpeggiator', () => {
+  it('keeps a saved mode, including the newer ones', async () => {
+    const { store } = await startStore({ arp: { mode: 'Wlk', octaves: 2 } })
+    expect(store.get().arp.mode).toBe('Wlk')
+    expect(store.get().arp.octaves).toBe(2)
+  })
+
+  it('loads an unknown mode as the default and keeps the other settings', async () => {
+    const { store } = await startStore({ arp: { mode: 'Nope', division: '1/16', swing: 60 } })
+    expect(store.get().arp.mode).toBe('Up')
+    expect(store.get().arp.division).toBe('1/16')
+    expect(store.get().arp.swing).toBe(60)
+    expect(store.get().arp.steps).toHaveLength(16)
+  })
+})

@@ -85,7 +85,7 @@ The **Groove** tab is a groovebox-style sequencer with its own song, apart from 
 
 ### Pro mode when you are ready
 
-The same engine with every control visible: arpeggiator with seven modes, swing, gate, mutate and a 16-step pattern editor with accents, sustain and ratchets; per-layer volume; your own audio files on the pads; export to WAV or MIDI.
+The same engine with every control visible: arpeggiator with thirteen modes (including Down/Up, Converge, Pinky, Thumb, Bounce and ScaleWalk, which walks the scale between the held notes), swing, gate, mutate and a 16-step pattern editor with accents, sustain and ratchets; per-layer volume; your own audio files on the pads; export to WAV or MIDI.
 
 ![Pro mode with the arpeggiator pattern editor open](docs/screenshots/pro.png)
 

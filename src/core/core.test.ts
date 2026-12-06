@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CATEGORIES, INSTRUMENTS, kitById, KITS, recommendedKnobs, PAD_NAMES, padColorsOf, padKinds, padNameOf, padNames } from '../audio/sounds'
 import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
 import { chordFor, chordName, chordPad, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
-import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
+import { ARP_MODES, arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
 import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { assistTake, catchUp, drumSteps, firstTakeBars, magneticBeat, MAX_BARS, notesInRange, notesInWindow, placeNote, steadyTiming, quantizeBeat, duplicateNotes, removeNotes, resizeNotes, shiftNotes, snapDelta, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssColor, PAD_KIND_COLORS, PAD_LIGHT_HIT, padColorMessage, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText, transportLeds } from './display'
@@ -90,6 +90,55 @@ describe('arpeggiator', () => {
     expect(arpCycle(held, 'Inc', 1)).toEqual([60, 64, 67, 67, 64, 60])
     expect(arpCycle(held, 'Ord', 1)).toEqual([64, 60, 67])
     expect(arpCycle(held, 'Up', 2)).toEqual([60, 64, 67, 72, 76, 79])
+  })
+
+  it('keeps the first seven modes in the same order and output as before', () => {
+    expect(ARP_MODES.slice(0, 7)).toEqual(['Up', 'Dwn', 'Exc', 'Inc', 'Ord', 'Rnd', 'Chor'])
+    expect(arpCycle([64, 60, 67], 'Exc', 2)).toEqual([60, 64, 67, 72, 76, 79, 76, 72, 67, 64])
+    expect(arpCycle([64, 60, 67], 'Rnd', 1)).toEqual([60, 64, 67])
+  })
+
+  it('orders the extra modes for held C E G, one octave', () => {
+    const held = [64, 60, 67]
+    expect(arpCycle(held, 'DnU', 1)).toEqual([67, 64, 60, 64])
+    expect(arpCycle(held, 'Cnv', 1)).toEqual([60, 67, 64])
+    expect(arpCycle(held, 'Pnk', 1)).toEqual([60, 67, 64, 67])
+    expect(arpCycle(held, 'Thm', 1)).toEqual([60, 64, 60, 67])
+    expect(arpCycle(held, 'Bnc', 1)).toEqual([60, 64, 64, 67, 67])
+  })
+
+  it('builds the extra modes over the notes of every octave', () => {
+    const held = [60, 64, 67]
+    expect(arpCycle(held, 'DnU', 2)).toEqual([79, 76, 72, 67, 64, 60, 64, 67, 72, 76])
+    expect(arpCycle(held, 'Cnv', 2)).toEqual([60, 79, 64, 76, 67, 72])
+    expect(arpCycle(held, 'Pnk', 2)).toEqual([60, 79, 64, 79, 67, 79, 72, 79, 76, 79])
+    expect(arpCycle(held, 'Thm', 2)).toEqual([60, 64, 60, 67, 60, 72, 60, 76, 60, 79])
+    expect(arpCycle(held, 'Bnc', 2)).toEqual([60, 64, 64, 67, 67, 72, 72, 76, 76, 79, 79])
+  })
+
+  it('handles one and two held notes in the extra modes', () => {
+    for (const mode of ['DnU', 'Cnv', 'Pnk', 'Thm', 'Bnc'] as const) expect(arpCycle([60], mode, 1)).toEqual([60])
+    expect(arpCycle([60, 64], 'DnU', 1)).toEqual([64, 60])
+    expect(arpCycle([60, 64], 'Cnv', 1)).toEqual([60, 64])
+    expect(arpCycle([60, 64], 'Pnk', 1)).toEqual([60, 64])
+    expect(arpCycle([60, 64], 'Thm', 1)).toEqual([60, 64])
+    expect(arpCycle([60, 64], 'Bnc', 1)).toEqual([60, 64, 64])
+  })
+
+  it('walks the scale from the lowest to the highest held note, and plays Up without a scale', () => {
+    const cMajor = { key: 0, scale: 'Maj' as const }
+    expect(arpCycle([67, 60, 64], 'Wlk', 1, cMajor)).toEqual([60, 62, 64, 65, 67])
+    expect(arpCycle([60, 64, 67], 'Wlk', 2, cMajor)).toEqual([60, 62, 64, 65, 67, 72, 74, 76, 77, 79])
+    expect(arpCycle([60, 64, 67], 'Wlk', 1)).toEqual([60, 64, 67])
+    // One held note climbs `octaves` octaves of the scale.
+    expect(arpCycle([60], 'Wlk', 1, cMajor)).toEqual([60, 62, 64, 65, 67, 69, 71, 72])
+    expect(arpCycle([60], 'Wlk', 1)).toEqual([60])
+  })
+
+  it('the Arpeggiator hands the scale to ScaleWalk', () => {
+    const arp = new Arpeggiator(() => 0.99)
+    const walk = { ...DEFAULT_ARP, mode: 'Wlk' as const }
+    expect([0, 1, 2].map((i) => arp.next([60, 67], walk, i, { key: 0, scale: 'Maj' })?.notes[0])).toEqual([60, 62, 64])
   })
 
   it('computes step lengths and swing', () => {
