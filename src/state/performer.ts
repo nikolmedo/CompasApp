@@ -21,6 +21,8 @@ import {
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
 import { chordFor, chordName, chordPad, mapKey, noteLabel, romanNumeral, type ScaleId } from '../core/theory'
 import { DISPLAY } from '../core/display'
+import { generateTrack, MUTATE_DEFAULT, mutateTrack, withRow } from '../core/generate'
+import { seededRandom } from '../core/grooveSteps'
 import { densityDivision, shimmerEchoes, strumNotes, stutterBeats, swellRamp, swellVelocity, wheelOf, type WheelMode } from '../core/wheelFx'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
@@ -1548,6 +1550,27 @@ export function clearGrooveTrack(index: number) {
   const state = get()
   if (!state.groove.tracks[index] || stepsOf(state.groove, index).every((step) => step === null)) return
   editGroove(clearGrooveRow(state.groove, index))
+}
+
+/** A new random stream for one Generate or Mutate press; the seed is kept nowhere, so each press differs. */
+const freshRandom = () => seededRandom(Math.floor(Math.random() * 2 ** 32))
+
+/** Fills the selected track of the edited part from the song's key and scale. One undo step. */
+export function generateGrooveTrack() {
+  const state = get()
+  if (!state.groove.tracks[state.grooveTrack]) return
+  const row = generateTrack(state.groove, state.groove.part, state.grooveTrack, { key: state.key, scale: state.scale }, freshRandom())
+  editGroove(withRow(state.groove, state.grooveTrack, row))
+  set({ grooveStep: null })
+}
+
+/** Changes some of the selected track's hits in the edited part. One undo step, and none when the track is empty. */
+export function mutateGrooveTrack() {
+  const state = get()
+  if (stepsOf(state.groove, state.grooveTrack).every((step) => step === null)) return
+  const row = mutateTrack(state.groove, state.groove.part, state.grooveTrack, MUTATE_DEFAULT, { key: state.key, scale: state.scale }, freshRandom())
+  editGroove(withRow(state.groove, state.grooveTrack, row))
+  set({ grooveStep: null })
 }
 
 export function selectGrooveTrack(index: number) {
