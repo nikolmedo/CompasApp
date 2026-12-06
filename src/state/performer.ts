@@ -19,7 +19,7 @@ import {
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
-import { chordFor, chordName, chordPad, noteLabel, romanNumeral, snapToScale, type ScaleId } from '../core/theory'
+import { chordFor, chordName, chordPad, mapKey, noteLabel, romanNumeral, type ScaleId } from '../core/theory'
 import { DISPLAY } from '../core/display'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
@@ -968,9 +968,10 @@ export function keyDown(raw: number, velocity: number, source: InputSource, shif
   let note = raw + state.transpose + (source === 'ui' ? state.octave * 12 : 0)
   let notes = [note]
   if (processed && (state.scaleOn || state.chordOn)) {
-    const snapped = snapToScale(note, state.key, state.scale, state.nonScale)
-    if (snapped === null) return
-    note = snapped
+    // A key map other than snap belongs to Scale: with Scale off, a chord alone keeps the keys as played.
+    const mapped = state.scaleOn || state.keyMap === 'snap' ? mapKey(note, state.key, state.scale, state.keyMap, state.nonScale) : note
+    if (mapped === null) return
+    note = mapped
     notes = state.chordOn
       ? chordFor(note, { type: state.chordType, key: state.key, scale: state.scale, inversion: shifted ? state.inversion || 1 : 0 })
       : [note]

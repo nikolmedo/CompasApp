@@ -15,8 +15,8 @@ import {
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
 
 describe('theory', () => {
-  it('has the 19 scales of the MPK mini IV, each starting on its root', () => {
-    expect(SCALE_IDS).toHaveLength(19)
+  it('has the 19 scales of the MPK mini IV and 12 more, each starting on its root', () => {
+    expect(SCALE_IDS).toHaveLength(31)
     for (const id of SCALE_IDS) expect(SCALES[id][0]).toBe(0)
   })
 

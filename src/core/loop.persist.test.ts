@@ -48,7 +48,7 @@ describe('validateLoop: the saved loop, field by field', () => {
   it('returns a loop saved by the app value for value, for every length, scale and grid', () => {
     const grids = Object.keys(GRIDS) as GridId[]
     expect(grids).toHaveLength(7)
-    expect(SCALE_IDS).toHaveLength(19)
+    expect(SCALE_IDS).toHaveLength(31)
     for (let bars = 1; bars <= MAX_BARS; bars++) {
       for (const scale of SCALE_IDS) {
         for (const quantize of grids) {

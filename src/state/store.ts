@@ -8,7 +8,7 @@ import type { UserSoundInfo } from '../audio/userSounds'
 import { isScreenTheme, type ScreenThemeId } from '../core/display'
 import { isLibrary, isPluginSound, validPluginStates, type KnobParam, type Library, type PluginFailure, type PluginInfo, type PluginKnobs, type PluginStates } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
-import type { ChordType, NonScale, ScaleId } from '../core/theory'
+import { isKeyMap, type ChordType, type KeyMap, type NonScale, type ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
 
 export type Lang = 'es' | 'en'
@@ -83,6 +83,8 @@ export interface State {
   key: number
   scale: ScaleId
   nonScale: NonScale
+  /** How keys meet the scale when the app owns it: snap to it, one white key per degree, or ignore it. */
+  keyMap: KeyMap
   scaleOn: boolean
   chordOn: boolean
   chordType: ChordType
@@ -265,6 +267,7 @@ const initial: State = {
   key: 0,
   scale: 'Maj',
   nonScale: 'Trans',
+  keyMap: 'snap',
   scaleOn: false,
   chordOn: false,
   chordType: '1-3-5',
@@ -337,7 +340,7 @@ const initial: State = {
 
 /** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
 const PERSISTED = [
-  'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
+  'lang', 'mode', 'key', 'scale', 'nonScale', 'keyMap', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
   'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'armedPads', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'screenTheme', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
   'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'grooveMode', 'grooveFollow', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
@@ -443,6 +446,7 @@ function load(): Partial<State> {
     if (saved.grooveMode !== 'part' && saved.grooveMode !== 'song') delete saved.grooveMode
     if (typeof saved.grooveFollow !== 'boolean') delete saved.grooveFollow
     if (saved.screenTheme !== undefined && !isScreenTheme(saved.screenTheme)) delete saved.screenTheme
+    if (saved.keyMap !== undefined && !isKeyMap(saved.keyMap)) delete saved.keyMap
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
     if (saved.arp !== undefined) saved.arp = validArp(saved.arp)
