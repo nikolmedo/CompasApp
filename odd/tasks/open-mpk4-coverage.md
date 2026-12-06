@@ -27,7 +27,7 @@ Branch: `feat/open-mpk4-coverage`. Delivery: ask-on-risk (local work-unit commit
 | --- | --- | --- | --- | --- |
 | T1 | S6, S7 | delegated, wave 1, sonnet (parallel units) | pending | |
 | T2 | S8 | delegated, wave 1, sonnet (parallel units) | pending | |
-| T3 | S12 | delegated, wave 1, sonnet (parallel units) | pending | |
+| T3 | S12 | delegated, wave 1, sonnet (parallel units) | done (pad lights not themed: colours shared with on-screen pads) | c5caf0a, merge e575594 |
 | T4 | S1, S3, S2 | delegated, wave 1, opus (parallel units; format change, risk item 3) | pending | |
 | T5 | S11, S10 | delegated, wave 2, opus (risk items 3, 4) | pending | |
 | T6 | S4 | delegated, wave 2, sonnet (needs T4 fields) | pending | |
