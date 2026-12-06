@@ -37,6 +37,12 @@ export function parseMidi(data: ArrayLike<number>): MidiEvent | null {
   }
 }
 
+/**
+ * OPEN MPK4 (open firmware for the MPK mini 4) shows one port, "MIDI Port" under the product "OPEN MPK4". It does not
+ * answer the screen, pad light or device report SysEx, so the app only plays and records with it. Unverified on a device.
+ */
+export const isOpenMpk4 = (name: string) => /open mpk4/i.test(name)
+
 export type PortRole = 'performance' | 'control' | 'din'
 
 /**
@@ -45,6 +51,7 @@ export type PortRole = 'performance' | 'control' | 'din'
  * ports "MIDIIN2 (...)", macOS uses the descriptive names from the manual.
  */
 export function portRole(name: string): PortRole {
+  if (isOpenMpk4(name)) return 'performance'
   if (/\bdin\b|MIDIIN5|MIDIOUT5|port 5/i.test(name)) return 'din'
   if (/daw|plugin|software control|MIDIIN[2-4]|MIDIOUT[2-4]|port [2-4]/i.test(name)) return 'control'
   return 'performance'
@@ -55,7 +62,7 @@ export function portRole(name: string): PortRole {
  * and "MPK mini IV DAW Port" on macOS. Another controller's DAW port must never get the MPK's SysEx.
  */
 export function isScreenPort(name: string): boolean {
-  return /MIDIOUT2|daw/i.test(name) && /mpk/i.test(name)
+  return !isOpenMpk4(name) && /MIDIOUT2|daw/i.test(name) && /mpk/i.test(name)
 }
 
 export const ACTIONS = [

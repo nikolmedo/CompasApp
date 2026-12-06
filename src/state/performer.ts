@@ -15,7 +15,7 @@ import {
   addLayer, ASSIST_GRID, assistTake, removeLayer, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, SONG_EXTENSION, validateSong, type LoopNote, type SongKind, type TakeHit, type Track, type TrackKind,
 } from '../core/loop'
 import {
-  clockBpm, describeEvent, DEVICE_PARAM, identityVersion, IDENTITY_REQUEST, inferOctave, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, parseMidi, portRole, readDeviceReport, resolve,
+  clockBpm, describeEvent, DEVICE_PARAM, identityVersion, IDENTITY_REQUEST, inferOctave, isOpenMpk4, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
@@ -1717,7 +1717,7 @@ export async function disconnectMidi() {
   await Promise.all(ports.map((port) => port.close().catch(() => undefined)))
   await access.release?.().catch(() => undefined)
   identityAsked = undefined
-  set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false, firmware: null })
+  set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false, firmware: null, openMpk4: false })
 }
 
 /**
@@ -1767,7 +1767,7 @@ function attachPorts() {
   const daw = dawOutput()
   setDisplayOutput(daw)
   askIdentity(daw)
-  set({ inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
+  set({ openMpk4: inputs.some((input) => isOpenMpk4(input.name ?? '')), inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
 }
 
 /** The screen and the pad lights are driven through the MPK's DAW port (see `isScreenPort`). */

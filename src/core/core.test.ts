@@ -3,7 +3,7 @@ import { CATEGORIES, INSTRUMENTS, kitById, KITS, recommendedKnobs, PAD_NAMES, pa
 import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
 import { chordFor, chordName, chordPad, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
-import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, identityVersion, IDENTITY_REQUEST, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
+import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, identityVersion, IDENTITY_REQUEST, isOpenMpk4, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { assistTake, catchUp, drumSteps, firstTakeBars, magneticBeat, MAX_BARS, notesInRange, notesInWindow, placeNote, steadyTiming, quantizeBeat, duplicateNotes, removeNotes, resizeNotes, shiftNotes, snapDelta, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssColor, PAD_KIND_COLORS, PAD_LIGHT_HIT, padColorMessage, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText, transportLeds } from './display'
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, releaseThenInstall, RELEASES_PAGE, type UpdateState } from './update'
@@ -181,6 +181,17 @@ describe('midi mapping', () => {
     expect(portRole('MIDIIN2 (MPK mini IV)')).toBe('control')
     expect(portRole('MPK Mini IV Software Control Port')).toBe('control')
     expect(portRole('MPK Mini IV Din Port')).toBe('din')
+    expect(portRole('OPEN MPK4')).toBe('performance')
+    expect(portRole('MIDI Port (OPEN MPK4)')).toBe('performance')
+  })
+
+  it('recognises OPEN MPK4 by its port name and never gives it the MPK screen', () => {
+    expect(isOpenMpk4('OPEN MPK4')).toBe(true)
+    expect(isOpenMpk4('MIDI Port (OPEN MPK4)')).toBe(true)
+    expect(isOpenMpk4('open mpk4 MIDI Port')).toBe(true)
+    for (const name of ['MPK mini IV', 'MIDIOUT2 (MPK mini IV)', 'MPK Mini IV DAW Port', 'MPK mini 3', '']) expect(isOpenMpk4(name)).toBe(false)
+    expect(isScreenPort('OPEN MPK4')).toBe(false)
+    expect(isScreenPort('MIDIOUT2 (MPK mini IV)')).toBe(true)
   })
 
   it('routes notes to pads or keys and decodes knobs', () => {
