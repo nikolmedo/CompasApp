@@ -124,8 +124,12 @@ export interface State {
   tracks: Track[]
   /** Id of the keys track that live playing goes to. */
   armed: string
+  /** Id of the pad layer the pads play and record on, when the loop has more than one. */
+  armedPads: string
   /** When set, only this track sounds in the loop; null plays all unmuted tracks. */
   soloTrackId: string | null
+  /** When set, only this Groove track sounds; ignored once the song has no track with this id. */
+  grooveSoloId: string | null
   /** Id of the starter preset currently loaded, if any. */
   presetId: string | null
   sampleNames: Record<number, string>
@@ -290,7 +294,9 @@ const initial: State = {
   timingAssist: false,
   tracks: defaultTracks(),
   armed: 'keys1',
+  armedPads: 'drums',
   soloTrackId: null,
+  grooveSoloId: null,
   presetId: null,
   sampleNames: {},
   canUndo: false,
@@ -328,11 +334,11 @@ const initial: State = {
 /** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
 const PERSISTED = [
   'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
-  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
+  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'armedPads', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
   'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'grooveMode', 'grooveFollow', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
-  'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId',
+  'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId', 'grooveSoloId',
 ] as const satisfies readonly (keyof State)[]
 
 /**
@@ -434,6 +440,8 @@ function load(): Partial<State> {
     if (typeof saved.grooveFollow !== 'boolean') delete saved.grooveFollow
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
+    if (typeof saved.armedPads !== 'string') delete saved.armedPads
+    if (saved.grooveSoloId !== undefined && typeof saved.grooveSoloId !== 'string') delete saved.grooveSoloId
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
     return Object.fromEntries(PERSISTED.filter((key) => saved[key] !== undefined).map((key) => [key, saved[key]]))
   } catch {
@@ -483,8 +491,12 @@ if (typeof window !== 'undefined') {
 }
 
 export const loopBeats = (state: Pick<State, 'bars' | 'openTake'>) => (state.openTake ? MAX_BARS : state.bars) * 4
-export const armedTrack = (state: State) => state.tracks.find((track) => track.id === state.armed) ?? state.tracks[1]
-export const drumTrack = (state: State) => state.tracks[0]
+/** The keys layer the keys play: the armed one, else the first. A loop always has one. */
+export const armedTrack = (state: Pick<State, 'tracks' | 'armed'>): Track =>
+  state.tracks.find((track) => track.id === state.armed && track.kind === 'keys') ?? state.tracks.find((track) => track.kind === 'keys')!
+/** The pad layer the pads play: the armed one, else the first. A loop always has one. */
+export const drumTrack = (state: Pick<State, 'tracks' | 'armedPads'>): Track =>
+  state.tracks.find((track) => track.id === state.armedPads && track.kind === 'drums') ?? state.tracks.find((track) => track.kind === 'drums')!
 
 /** The tabs the header shows: Groove and Learn can be turned off in Setup. */
 export const visibleViews = (state: Pick<State, 'showGroove' | 'showLessons'>): View[] =>
@@ -521,7 +533,7 @@ export const grooveKnobIndex = (state: Pick<State, 'groove' | 'grooveTrack'>): n
 
 /**
  * The engine channel the knobs (all but the pad volume) act on: the armed layer, or in Groove the selected track. A drum
- * track on a plugin kit maps its knobs onto the kit's one instance, shared by the four drum tracks.
+ * track on a plugin kit maps its knobs onto the kit's one instance, shared by the drum tracks.
  */
 function knobChannel(state: State): { channelId: string; sound: string } | null {
   if (state.view === 'groove') {

@@ -1,7 +1,8 @@
 /**
  * The Groove view's song: a step sequencer with its own data, apart from the loop.
- * Four drum tracks each play one pad of the Groove kit; three synth tracks play an
- * instrument. A step is a sixteenth note.
+ * Drum tracks each play one pad of the Groove kit (a new song starts with four); synth tracks
+ * play an instrument (it starts with three). Tracks of either kind can be added and removed, as
+ * long as one of each stays. A step is a sixteenth note.
  *
  * The song is made of parts (a verse, a chorus), each with its own steps and length, and an
  * arrangement: the parts in the order they play, each repeated some times. The tracks, their
@@ -18,11 +19,13 @@ export type GrooveLength = (typeof GROOVE_LENGTHS)[number]
 /** Steps the 16 pads show at a time. */
 export const PAGE_STEPS = 16
 export const MAX_PARTS = 8
+/** Tracks a song may hold, drums and synths together. Each synth track on a plugin is one instance of the helper's 32. */
+export const MAX_GROOVE_TRACKS = 16
 /** Slots the arrangement may hold, and how often one slot may repeat its part. */
 export const MAX_SLOTS = 64
 export const MAX_REPEATS = 16
 const MAX_NAME = 16
-/** The drum pads the four drum tracks start on: kick, snare, closed hat and clap. */
+/** The drum pads a new song's four drum tracks start on: kick, snare, closed hat and clap. */
 const START_PADS = [0, 1, 2, 4]
 const LAYER_KNOB_COUNT = 7
 
@@ -68,7 +71,7 @@ export interface SongSlot {
 }
 
 export interface Groove {
-  /** Kit for all four drum tracks. */
+  /** Kit for every drum track. */
   kit: string
   tracks: GrooveTrack[]
   parts: GroovePart[]
@@ -127,6 +130,46 @@ export function syncKnobs(groove: Groove, index?: number, from = groove.part): G
     p === from ? part : { ...part, knobs: part.knobs.map((current, i) => (index === undefined || i === index ? (source.knobs[i] ? [...source.knobs[i]!] : null) : current)) },
   )
   return { ...groove, parts }
+}
+
+/** Where a new track of a kind goes: after the last one of that kind, so drums stay together and so do the instruments. */
+export function insertionIndex(kinds: readonly string[], kind: string): number {
+  const last = kinds.lastIndexOf(kind)
+  return last >= 0 ? last + 1 : kinds.length
+}
+
+/** The first `drum<n>` or `synth<n>` no track has. Never plain `drums`: `groove:drums` is the kit's channel. */
+function freeGrooveId(groove: Groove, kind: GrooveTrack['kind']): string {
+  const prefix = kind === 'drums' ? 'drum' : 'synth'
+  const taken = new Set(groove.tracks.map((track) => track.id))
+  let n = 1
+  while (taken.has(`${prefix}${n}`)) n++
+  return `${prefix}${n}`
+}
+
+/**
+ * A new track after the last one of its kind, with empty steps and `knobs` in every part. A drum track plays `pad`, else the first
+ * pad of the kit no drum track plays yet. Unchanged at the limit.
+ */
+export function addGrooveTrack(groove: Groove, spec: { kind: 'drums'; pad?: number } | { kind: 'synth'; sound: string }, knobs: number[]): Groove {
+  if (groove.tracks.length >= MAX_GROOVE_TRACKS) return groove
+  const used = new Set(groove.tracks.flatMap((track) => (track.kind === 'drums' ? [track.pad] : [])))
+  const track: GrooveTrack =
+    spec.kind === 'drums'
+      ? { id: freeGrooveId(groove, 'drums'), kind: 'drums', pad: Math.round(clamp(spec.pad ?? Array.from({ length: 16 }, (_, i) => i).find((pad) => !used.has(pad)) ?? 0, 0, 15)), sound: '', muted: false }
+      : { id: freeGrooveId(groove, 'synth'), kind: 'synth', pad: 0, sound: spec.sound, muted: false }
+  const at = insertionIndex(groove.tracks.map((t) => t.kind), track.kind)
+  const insert = <T>(row: T[], item: T) => [...row.slice(0, at), item, ...row.slice(at)]
+  const parts = groove.parts.map((part) => ({ ...part, steps: insert(part.steps, emptySteps()), knobs: insert(part.knobs, [...knobs]) }))
+  return { ...groove, tracks: insert(groove.tracks, track), parts }
+}
+
+/** Removes a track and its steps and knobs in every part, unless it is the last drum track or the last synth track. */
+export function removeGrooveTrack(groove: Groove, index: number): Groove {
+  const track = groove.tracks[index]
+  if (!track || groove.tracks.filter((t) => t.kind === track.kind).length <= 1) return groove
+  const without = <T>(row: T[]) => row.filter((_, i) => i !== index)
+  return { ...groove, tracks: without(groove.tracks), parts: groove.parts.map((part) => ({ ...part, steps: without(part.steps), knobs: without(part.knobs) })) }
 }
 
 export function patchTrack(groove: Groove, index: number, patch: Partial<GrooveTrack>): Groove {
@@ -346,17 +389,27 @@ export interface GrooveEvent {
   gate: number
 }
 
+/** The soloed track's id, or null when there is no solo or the song no longer has that track. */
+export function grooveSolo(groove: Groove, solo: string | null | undefined): string | null {
+  return solo && groove.tracks.some((track) => track.id === solo) ? solo : null
+}
+
+/** Whether a track is silent: with a solo, every other track is, the soloed one sounds even if muted. */
+export const grooveTrackSilent = (track: GrooveTrack, solo: string | null) => (solo ? track.id !== solo : track.muted)
+
 /**
  * The events of the absolute sixteenths in [from, to). A synth note that the next steps of its part repeat while it
  * still sounds, without being split, is one event held across them (`heldNotes`); those steps do not start it again.
+ * `solo` is the soloed track's id (see `grooveSolo`).
  */
-export function grooveEvents(groove: Groove, from: number, to: number, mode: PlayMode): GrooveEvent[] {
+export function grooveEvents(groove: Groove, from: number, to: number, mode: PlayMode, solo?: string | null): GrooveEvent[] {
   const out: GrooveEvent[] = []
+  const soloed = grooveSolo(groove, solo)
   for (let step = Math.max(0, Math.ceil(from)); step < to; step++) {
     const at = positionAt(groove, step, mode)
     groove.tracks.forEach((track, index) => {
       const cell = stepsOf(groove, index, at.part)[at.step]
-      if (!cell || track.muted) return
+      if (!cell || grooveTrackSilent(track, soloed)) return
       if (track.kind === 'drums') {
         out.push({ track, step, part: at.part, notes: [track.pad], velocity: cell.velocity, gate: cell.gate })
         return
@@ -397,11 +450,11 @@ const validKnobs = (raw: unknown): number[] | null =>
 const validRow = (raw: unknown, drums: boolean) => emptySteps().map((_, i) => (Array.isArray(raw) ? validStep(raw[i], drums) : null))
 const validLength = (raw: unknown): GrooveLength => GROOVE_LENGTHS.find((option) => option === raw) ?? 16
 
-/** Checks a saved groove: null when its shape is wrong, otherwise a copy with out-of-range values brought back in. */
+/** Checks a saved groove: null when its shape is wrong (no tracks, too many, an id twice), otherwise a copy with out-of-range values brought back in. */
 export function validateGroove(raw: unknown): Groove | null {
   if (!raw || typeof raw !== 'object') return null
   const groove = raw as Record<string, unknown>
-  if (typeof groove.kit !== 'string' || !Array.isArray(groove.tracks) || groove.tracks.length === 0) return null
+  if (typeof groove.kit !== 'string' || !Array.isArray(groove.tracks) || groove.tracks.length === 0 || groove.tracks.length > MAX_GROOVE_TRACKS) return null
   const tracks: GrooveTrack[] = []
   // Patterns saved before parts existed keep their steps on the tracks: they become part A.
   const oldRows: (GrooveStep | null)[][] = []
@@ -411,6 +464,7 @@ export function validateGroove(raw: unknown): Groove | null {
     if (!item || typeof item !== 'object') return null
     const t = item as Record<string, unknown>
     if (typeof t.id !== 'string' || (t.kind !== 'drums' && t.kind !== 'synth') || typeof t.sound !== 'string') return null
+    if (tracks.some((other) => other.id === t.id)) return null
     const track: GrooveTrack = { id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted) }
     oldKnobs.push(validKnobs(t.knobs))
     tracks.push(track)

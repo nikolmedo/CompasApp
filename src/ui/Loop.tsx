@@ -2,17 +2,18 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { CATEGORIES, INSTRUMENTS, KITS, kitById, padNames, soundName } from '../audio/sounds'
 import { userSound } from '../core/userSounds'
 import { isPluginSound, openingTab, pickerTabs, pluginSound, type SoundTab } from '../core/plugins'
-import { GRIDS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
+import { GRIDS, MAX_LOOP_TRACKS, notesInRange, snapDelta, type GridId, type LoopNote, type Track } from '../core/loop'
 import { PAGE_STEPS, partLength, songSteps } from '../core/groove'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import {
-  analyser, clearTrack, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
+  addLoopLayer, analyser, armPads, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
+import { AddMenu } from './AddMenu'
 import { GrooveFileMenu } from './FileMenu'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
-import { KNOBS, layerKnobs, PADS_VOLUME_KNOB, set, updateTrack, useStore } from '../state/store'
+import { drumTrack, KNOBS, layerKnobs, PADS_VOLUME_KNOB, set, updateTrack, useStore } from '../state/store'
 
 /** Subtle output level meter driven directly from the audio analyser without React re-renders. */
 function LevelMeter() {
@@ -425,7 +426,6 @@ const Lane = memo(
 
 const EMPTY: ReadonlySet<number> = new Set()
 
-/** The loop: one row for the pads and three layers for the keys, each with its own sound. */
 /** A layer's volume knob (the pads' for the drums), shown on every layer since the knob itself shows only the armed one's. */
 function LayerVolume({ track }: { track: Track }) {
   const t = useT()
@@ -433,10 +433,15 @@ function LayerVolume({ track }: { track: Track }) {
   return <small className="layer-volume mono" title={t('volume')}>{t('volumeShort')} {Math.round(value * 100)}%</small>
 }
 
+/**
+ * The loop: pad layers and keys layers, each with its own sound (it starts with one of pads and three of keys). The
+ * armed pad layer is the one the pads play and record on; the armed keys layer is the one the keys do.
+ */
 export function Tracks() {
   const t = useT()
   const tracks = useStore((s) => s.tracks)
   const armed = useStore((s) => s.armed)
+  const armedPads = useStore((s) => drumTrack(s).id)
   const soloTrackId = useStore((s) => s.soloTrackId)
   const bars = useStore((s) => s.bars)
   const playing = useStore((s) => s.playing)
@@ -501,11 +506,21 @@ export function Tracks() {
   }, [playing, bars])
 
   let layer = 0
+  let pads = 0
+  const padLayers = tracks.filter((track) => track.kind === 'drums').length
+  const keysLayers = tracks.length - padLayers
   return (
     <section className={`tracks${recording ? ' recording' : ''}${editing ? ' editing' : ''}`} aria-label="Loop">
       <div className="tracks-bar">
         {!editing && <PresetPicker />}
         {!editing && <button type="button" disabled={!hasNotes} onClick={startFresh} title={t('newSongHint')}>{t('newSong')}</button>}
+        {!editing && (
+          <AddMenu
+            id="add-layer" label={t('addLayer')} disabled={tracks.length >= MAX_LOOP_TRACKS}
+            title={t('layerLimit').replace('{n}', String(MAX_LOOP_TRACKS))}
+            choices={[{ label: t('addLayerKeys'), onPick: () => addLoopLayer('keys') }, { label: t('addLayerPads'), onPick: () => addLoopLayer('drums') }]}
+          />
+        )}
         {!editing && <span className="grow" />}
         {editing && <p className="hint">{t('editHint')}</p>}
         {editing && count > 0 && <span className="mono">{count} {t('selectedCount')}</span>}
@@ -528,30 +543,32 @@ export function Tracks() {
       <div className="track-rows">
         {tracks.map((track) => {
           const isDrums = track.kind === 'drums'
-          const isArmed = isDrums || track.id === armed
+          const isArmed = track.id === (isDrums ? armedPads : armed)
           const isSolo = soloTrackId === track.id
           const dimmed = soloTrackId ? !isSolo : track.muted
-          if (!isDrums) layer++
+          if (isDrums) pads++
+          else layer++
+          const arm = () => (isDrums ? armPads(track.id) : set({ armed: track.id }))
+          const armTitle = isDrums ? t(isArmed ? 'armedPads' : 'armPads') : t(isArmed ? 'armed' : 'arm')
+          const removable = (isDrums ? padLayers : keysLayers) > 1
           return (
             <div key={track.id} className={`track ${track.kind}${isArmed ? ' armed' : ''}${dimmed ? ' muted' : ''}`}>
               <button
                 type="button"
                 className="arm"
-                disabled={isDrums}
                 aria-pressed={isArmed}
-                title={isArmed ? t('armed') : t('arm')}
-                onClick={() => set({ armed: track.id })}
+                title={armTitle}
+                onClick={arm}
               />
               <div className="who">
                 <div className="who-head">
-                  {isDrums ? (
-                    <strong>{t('drums')}</strong>
-                  ) : (
-                    <button type="button" className="layer-label" onClick={() => set({ armed: track.id })} title={isArmed ? t('armed') : t('arm')}>
-                      {`${t('layer')} ${layer}`}
-                    </button>
-                  )}
+                  <button type="button" className="layer-label" onClick={arm} title={armTitle}>
+                    {isDrums ? (padLayers > 1 ? `${t('drums')} ${pads}` : t('drums')) : `${t('layer')} ${layer}`}
+                  </button>
                   <LayerVolume track={track} />
+                  {removable && (
+                    <button type="button" className="remove-layer" title={t('removeLayer')} aria-label={t('removeLayer')} onClick={() => removeLoopLayer(track.id)}>−</button>
+                  )}
                 </div>
                 <SoundPicker track={track} />
               </div>

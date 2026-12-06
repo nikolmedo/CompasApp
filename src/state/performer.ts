@@ -5,14 +5,14 @@ import { userSound } from '../core/userSounds'
 import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
-  addPart, addSlot, clearStep, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
+  addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
   selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { repeatVelocity } from '../core/pressure'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
-  ASSIST_GRID, assistTake, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, SONG_EXTENSION, validateSong, type LoopNote, type SongKind, type TakeHit, type Track,
+  addLayer, ASSIST_GRID, assistTake, removeLayer, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, SONG_EXTENSION, validateSong, type LoopNote, type SongKind, type TakeHit, type Track, type TrackKind,
 } from '../core/loop'
 import {
   clockBpm, describeEvent, DEVICE_PARAM, inferOctave, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
@@ -354,17 +354,16 @@ export function setBars(bars: number) {
 
 // ---------- undo ----------
 
-/** Everything a loop is: notes, sound and mute per track, plus length, tempo, key and scale. */
+/**
+ * Everything a loop is: its layers (which ones, in order, with their notes, sound, mute and knobs), plus length, tempo,
+ * key and scale. Each layer's volume slider is not an edit to undo: a layer still there keeps its current one.
+ */
 interface Snapshot {
   bars: number
   bpm: number
   key: number
   scale: ScaleId
-  notes: Record<string, LoopNote[]>
-  sounds: Record<string, string>
-  muted: Record<string, boolean>
-  /** Each layer's knobs: a sound change sets them, so undoing it puts them back. */
-  knobs: Record<string, number[] | undefined>
+  tracks: Track[]
   groove: Groove
 }
 const undoStack: Snapshot[] = []
@@ -376,10 +375,7 @@ const snapshot = (): Snapshot => {
     bpm: state.bpm,
     key: state.key,
     scale: state.scale,
-    notes: Object.fromEntries(state.tracks.map((track) => [track.id, track.notes])),
-    sounds: Object.fromEntries(state.tracks.map((track) => [track.id, track.sound])),
-    muted: Object.fromEntries(state.tracks.map((track) => [track.id, track.muted])),
-    knobs: Object.fromEntries(state.tracks.map((track) => [track.id, track.knobs])),
+    tracks: state.tracks,
     groove: state.groove,
   }
 }
@@ -388,13 +384,7 @@ function restore(snap: Snapshot) {
     bars: snap.bars,
     key: snap.key,
     scale: snap.scale,
-    tracks: state.tracks.map((track) => ({
-      ...track,
-      notes: snap.notes[track.id] ?? track.notes,
-      sound: snap.sounds[track.id] ?? track.sound,
-      muted: snap.muted[track.id] ?? track.muted,
-      knobs: track.id in snap.knobs ? snap.knobs[track.id] : track.knobs,
-    })),
+    ...withLayers(state, snap.tracks.map((track) => ({ ...track, volume: state.tracks.find((t) => t.id === track.id)?.volume ?? track.volume }))),
     groove: snap.groove,
     // Undoing an opened song can bring back a shorter part than the page shown, or another part: the picked step goes.
     ...grooveCursor(snap.groove, state.grooveTrack, state.groovePage),
@@ -403,6 +393,48 @@ function restore(snap: Snapshot) {
   if (snap.bpm !== get().bpm) setBpm(snap.bpm)
   refreshMix()
 }
+/** A new set of loop layers, with the armed layer and solo moved off any layer that is gone. */
+function withLayers(state: State, tracks: Track[]): Pick<State, 'tracks' | 'armed' | 'soloTrackId'> {
+  const has = (id: string | null, kind?: TrackKind) => tracks.some((track) => track.id === id && (!kind || track.kind === kind))
+  return {
+    tracks,
+    armed: has(state.armed, 'keys') ? state.armed : tracks.find((track) => track.kind === 'keys')!.id,
+    soloTrackId: has(state.soloTrackId) ? state.soloTrackId : null,
+  }
+}
+
+/**
+ * A new empty layer after the others, armed: keys start on the E-Piano with its recommended knobs, pads on the 808 kit.
+ * One undo step; nothing happens at the limit.
+ */
+export function addLoopLayer(kind: TrackKind) {
+  const state = get()
+  const tracks = addLayer(state.tracks, kind, kind === 'drums' ? '808' : 'epiano')
+  if (tracks === state.tracks) return
+  pushUndo()
+  const added = tracks.find((track) => !state.tracks.includes(track))!
+  const track = added.kind === 'keys' ? withSound(added, added.sound, state.knobs) : added
+  set({ tracks: tracks.map((t) => (t === added ? track : t)), ...(kind === 'drums' ? { armedPads: track.id } : { armed: track.id }) })
+  refreshMix()
+}
+
+/** Removes a layer and its notes, as one undo step. The last pad layer and the last keys layer stay. */
+export function removeLoopLayer(id: string) {
+  const state = get()
+  const tracks = removeLayer(state.tracks, id)
+  if (tracks === state.tracks) return
+  pushUndo()
+  set(withLayers(state, tracks))
+  refreshMix()
+}
+
+/** Makes a pad layer the one the pads play and record on. */
+export function armPads(id: string) {
+  const state = get()
+  const track = state.tracks.find((t) => t.id === id && t.kind === 'drums')
+  if (track) set({ armedPads: id, lcd: { big: kitName(track.sound, state), sub: 'Pads' } })
+}
+
 const syncUndo = () => set({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 })
 
 function pushUndo() {
@@ -494,19 +526,26 @@ export function loadPreset(id: string) {
   stop()
   pushUndo()
   const built = buildPreset(spec)
-  const [drums, ...layers] = get().tracks
+  const tracks = get().tracks
+  const drums = tracks.find((track) => track.kind === 'drums')!
+  const layers = tracks.filter((track) => track.kind === 'keys')
   const parts = [built.chords, built.bass, built.lead]
+  // The starter loop goes on the first pad layer and the first three keys layers; any other layer keeps its sound, emptied.
+  const filled = (track: Track): Track => {
+    if (track === drums) return { ...track, sound: spec.kit, muted: false, notes: built.drums }
+    const i = layers.indexOf(track)
+    if (i >= 0 && i < parts.length && spec.sounds[i]) return { ...withSound(track, spec.sounds[i], get().knobs), muted: false, notes: parts[i] }
+    return { ...track, muted: false, notes: [] }
+  }
   set({
     bars: PRESET_BARS,
     key: spec.key,
     scale: spec.scale,
     armed: layers[0].id,
+    armedPads: drums.id,
     soloTrackId: null,
     presetId: spec.id,
-    tracks: [
-      { ...drums, sound: spec.kit, muted: false, notes: built.drums },
-      ...layers.map((track, i) => ({ ...withSound(track, spec.sounds[i], get().knobs), muted: false, notes: parts[i] ?? [] })),
-    ],
+    tracks: tracks.map(filled),
     lcd: { big: spec.name, sub: `${spec.bpm} BPM` },
   })
   setBpm(spec.bpm)
@@ -523,7 +562,7 @@ export function startFresh() {
   stop()
   pushUndo()
   set({
-    tracks: defaultTracks(), armed: 'keys1', soloTrackId: null, presetId: null, bars: 2, key: 0, scale: 'Maj',
+    tracks: defaultTracks(), armed: 'keys1', armedPads: 'drums', soloTrackId: null, presetId: null, bars: 2, key: 0, scale: 'Maj',
     lastTakeOffsetMs: null, editing: false, lcd: { big: '', sub: '' },
   })
   setBpm(96)
@@ -755,7 +794,7 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
       applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD))
     }
   }
-  for (const event of grooveEvents(groove, first, last, state.grooveMode)) {
+  for (const event of grooveEvents(groove, first, last, state.grooveMode, state.grooveSoloId)) {
     moveMix(event.step)
     // A note just recorded live is already sounding.
     if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
@@ -1026,8 +1065,7 @@ function chordPadDown(index: number, velocity: number) {
   const state = get()
   const id = `pad:${index}`
   if (heldKeys.has(id)) release(id)
-  const armed = armedTrack(state)
-  const track = armed.kind === 'drums' ? state.tracks[1] : armed
+  const track = armedTrack(state)
   const chord = chordPad(index, state.key, state.scale)
   flash('pad', index, audioTime(), 0.09)
   hold(id, chord.notes[0], chord.notes, velocity, true, track)
@@ -1185,13 +1223,15 @@ export function setOctave(octave: number) {
 
 /**
  * Switches a track's sound; a layer's knobs move to that sound's recommended settings. Choosing a layer's sound
- * also arms it, so the knobs on screen show those settings and the next key played previews the sound.
+ * also arms it, so the knobs on screen show those settings and the next key played previews the sound; choosing a pad
+ * layer's kit arms it for the pads, so they show and play that kit.
  */
 export function selectSound(trackId: string, sound: string) {
   set((state) => {
     const tracks = state.tracks.map((track) => (track.id === trackId ? withSound(track, sound, state.knobs) : track))
-    const layer = tracks.find((track) => track.id === trackId && track.kind === 'keys')
-    return layer ? { tracks, armed: layer.id } : { tracks }
+    const track = tracks.find((t) => t.id === trackId)
+    if (!track) return { tracks }
+    return track.kind === 'keys' ? { tracks, armed: track.id } : { tracks, armedPads: track.id }
   })
   refreshMix()
   signal('sound')
@@ -1517,10 +1557,44 @@ export function syncGrooveKnobs(scope: 'track' | 'all') {
   refreshMix()
 }
 
+/** Soloes a Groove track, or clears the solo when it is already the soloed one. */
+export function toggleGrooveSolo(index: number) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (track) set({ grooveSoloId: grooveSolo(state.groove, state.grooveSoloId) === track.id ? null : track.id })
+}
+
 export function toggleGrooveMute(index: number) {
   const state = get()
   const track = state.groove.tracks[index]
   if (track) set({ groove: patchTrack(state.groove, index, { muted: !track.muted }) })
+}
+
+/**
+ * A new Groove track, selected: a synth track on the E-Piano with its recommended knobs, or a drum track on the first pad
+ * of the kit no drum track plays yet, with the kit's knobs. Every part gets it. One undo step.
+ */
+export function addGrooveTrackOf(kind: 'drums' | 'synth') {
+  const state = get()
+  const knobs = kind === 'drums' ? grooveDrumKnobs(state.groove.kit) : [...recommendedKnobs('epiano'), DEFAULT_KNOBS[KNOBS.indexOf('keysVolume')]]
+  const groove = addGrooveTrack(state.groove, kind === 'drums' ? { kind } : { kind, sound: 'epiano' }, knobs)
+  if (groove === state.groove) return
+  editGroove(groove)
+  selectGrooveTrack(groove.tracks.findIndex((track) => !state.groove.tracks.includes(track)))
+  refreshMix()
+}
+
+/** Removes a Groove track and its steps in every part, as one undo step. The last drum track and synth track stay. */
+export function removeGrooveTrackAt(index: number) {
+  const state = get()
+  const groove = removeGrooveTrack(state.groove, index)
+  if (groove === state.groove) return
+  editGroove(groove)
+  const selected = state.grooveTrack > index ? state.grooveTrack - 1 : Math.min(state.grooveTrack, groove.tracks.length - 1)
+  // A later track can take the removed one's id: the solo must not pass to it.
+  const grooveSoloId = state.grooveSoloId === state.groove.tracks[index].id ? null : state.grooveSoloId
+  set({ ...grooveCursor(groove, selected, state.groovePage), grooveStep: null, grooveSoloId })
+  refreshMix()
 }
 
 // ---------- actions shared by on-screen buttons, shortcuts and learned hardware buttons ----------
@@ -1961,7 +2035,7 @@ export async function openSong(file: File): Promise<boolean> {
     const { bpm, groove, kind, ...rest } = validated
     const state = get()
     const opened = groove && withDrumKnobs(groove, (rest.knobs ?? state.knobs)[PADS_VOLUME_KNOB])
-    const pattern = opened ? { groove: opened, ...grooveCursor(opened, state.grooveTrack, 0), grooveStep: null } : {}
+    const pattern = opened ? { groove: opened, ...grooveCursor(opened, state.grooveTrack, 0), grooveStep: null, grooveSoloId: null } : {}
     const view = kind === 'groove' ? { view: 'groove' as const, showGroove: true } : kind === 'loop' ? { view: 'play' as const } : {}
     set({ ...rest, ...pattern, ...view, pluginStates, soloTrackId: null, presetId: null, editing: false })
     reopenPlugins()
@@ -2010,7 +2084,7 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
     entry.notes.push({ frame: at * rate, on: true, pitch, velocity }, { frame: (at + length) * rate, on: false, pitch, velocity: 0 })
     plugged.set(channelId, entry)
   }
-  for (const event of grooveEvents(groove, 0, steps, mode)) {
+  for (const event of grooveEvents(groove, 0, steps, mode, state.grooveSoloId)) {
     while (changes.length && changes[0].step <= event.step) {
       const change = changes.shift()!
       applyGrooveMix(renderer, state, change.part, Math.max(0, lead + change.step * stepSeconds - MIX_LEAD))
