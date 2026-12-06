@@ -125,6 +125,8 @@ In DAW mode the controller and the app stay in sync in both directions.
 | The pad lights | Each pad takes the colour of its kind of sound in the chosen kit (kick red, snare orange, hi-hat yellow, your own samples grey), the same as on screen, and flashes white when it plays. Turn it off in Setup |
 | The button lights | PLAY lit while the loop runs, RECORD while recording (blinking during the count-in), UNDO when there is something to undo, TAP TEMPO blinking the beat |
 
+In Setup, *MPK screen colors* picks the palette of the three rows the app draws on the controller (the original, amber, olive LCD, paper, phosphor or ice).
+
 The whole on-screen controller also works with a mouse and the computer keyboard, so you can use Compas with no hardware at all.
 
 ![The Device section of Setup with the detected ports and the MPK screen and light options](docs/screenshots/setup.png)
