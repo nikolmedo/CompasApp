@@ -2,14 +2,15 @@ import { Engine, encodeWav } from '../audio/engine'
 import type { OfflineNote } from '../audio/pluginRack'
 import { banksFor, loadBanks } from '../audio/samples'
 import { userSound } from '../core/userSounds'
-import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
+import { DRUM_GATE_SECONDS, drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
   addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
-  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
+  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, grooveTrackSilent, type Groove, type GrooveLength, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { clockPorts, metronomeMessages, nextTempo, phaseShift, pulseTempo, PULSES_PER_BEAT } from '../core/clock'
+import { findOutPort, noteOffBytes, noteOnBytes, sameMidiOut, soundsInApp, validMidiOut, type MidiOut } from '../core/midiOut'
 import { repeatVelocity } from '../core/pressure'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
@@ -270,6 +271,7 @@ export function stop() {
     refreshMix()
   }
   engine?.allNotesOff()
+  releaseSent(() => true)
   sendRealtime(0xfc)
 }
 
@@ -519,9 +521,8 @@ export function stretchSelection(trackId: string, indices: ReadonlySet<number>, 
 
 /** Plays one loop note on its own, so a note can be identified by ear while editing. */
 export function previewNote(track: Track, note: LoopNote) {
-  const engine = audio()
-  if (track.kind === 'drums') engine.drum(track.id, track.sound, note.note, note.velocity)
-  else engine.playNote(track.id, track.sound, note.note, note.velocity, audioTime(), Math.min(0.6, note.duration * secondsPerBeat()))
+  if (track.kind === 'drums') drumOn(track.id, track.id, track.sound, note.note, note.velocity, note.velocity, audioTime())
+  else playOn(track.id, track.sound, note.note, note.velocity, audioTime(), Math.min(0.6, note.duration * secondsPerBeat()))
 }
 
 /**
@@ -767,6 +768,7 @@ function tick() {
   runStutter(state, horizon)
   runRepeat(state, horizon)
   runClock(state, now, horizon)
+  runMidiOut(state, now, horizon)
 }
 
 /** Plays the loop's notes in [from, until) beats. */
@@ -783,12 +785,12 @@ function scheduleLoop(state: State, from: number, until: number, now: number) {
         // A hit can only be a little late before it lands off the beat; past that it is dropped.
         const hit = catchUp(timeAt(note.at), DRUM_GRACE, now)
         if (!hit) continue
-        engine!.drum(track.id, track.sound, note.note, note.velocity, hit.time)
+        drumOn(track.id, track.id, track.sound, note.note, note.velocity, note.velocity, hit.time, true)
         if (!stepEdit) flash('pad', note.note, hit.time, 0.09)
       } else {
         const left = catchUp(timeAt(note.at), note.duration * secondsPerBeat(), now)
         if (!left) continue
-        engine!.playNote(track.id, track.sound, note.note, note.velocity, left.time, left.seconds)
+        playOn(track.id, track.sound, note.note, note.velocity, left.time, left.seconds, true)
         if (track.id === state.armed) flash('key', note.note, left.time, left.seconds)
       }
     }
@@ -830,14 +832,14 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
     if (event.track.kind === 'drums') {
       const hit = catchUp(time, DRUM_GRACE, now)
       const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part)
-      if (hit && to.velocity > 0) engine!.drum(to.channel, groove.kit, event.notes[0], to.velocity, hit.time)
+      if (hit) drumOn(grooveChannel(event.track), to.channel, groove.kit, event.notes[0], to.velocity, event.velocity, hit.time, true)
       continue
     }
     const left = catchUp(time, event.gate * stepSeconds * 0.9, now)
     if (!left) continue
     const shown = event.track === groove.tracks[state.grooveTrack]
     for (const note of event.notes) {
-      engine!.playNote(grooveChannel(event.track), event.track.sound, note, event.velocity, left.time, left.seconds)
+      playOn(grooveChannel(event.track), event.track.sound, note, event.velocity, left.time, left.seconds, true)
       if (shown) flash('key', note, left.time, left.seconds)
     }
   }
@@ -879,7 +881,7 @@ function runArp(state: State, horizon: number) {
     for (const offset of hits) {
       for (const note of event.notes) {
         const velocity = Math.min(1, 0.7 * event.velocityScale)
-        engine!.playNote(track.id, track.sound, note, velocity, time + offset, seconds)
+        playOn(track.id, track.sound, note, velocity, time + offset, seconds)
         flash('key', note, time + offset, seconds)
         const beat = recordable(time + offset)
         if (beat !== null) addNote(track.id, beat, seconds / secondsPerBeat(), note, velocity)
@@ -952,6 +954,121 @@ function metronomeOut(state: State, beat: number) {
   sendTo(ports, off, midiTimestamp(time + 0.05))
 }
 
+// ---------- MIDI out per layer ----------
+
+/**
+ * A note sent to a layer's external output. Its note off is sent from the scheduler once it is within the lookahead
+ * (`runMidiOut`), never stamped far ahead: the MIDI helper caps a delay at 2 s, and nothing sent can be taken back.
+ * `off` is Infinity while a live key holds it.
+ */
+interface SentNote {
+  /** The layer's channel id: a loop layer's id, or `groove:<track id>`. */
+  route: string
+  out: MidiOut
+  note: number
+  on: number
+  off: number
+  /** Played by the loop or the Groove pattern: muting the layer ends it. Live notes play on muted layers too. */
+  scheduled: boolean
+}
+let sentNotes: SentNote[] = []
+/** Seconds between a note off and the note on it must come before: the MIDI helper rounds a delay to whole milliseconds. */
+const OFF_GAP = 0.002
+
+/** A layer's MIDI out and whether the layer is silent now (mute or solo), by its channel id; null without one. */
+function midiOutOf(state: State, route: string): { out: MidiOut; silent: boolean } | null {
+  if (route.startsWith('groove:')) {
+    const track = state.groove.tracks.find((t) => grooveChannel(t) === route)
+    return track?.midiOut ? { out: track.midiOut, silent: grooveTrackSilent(track, grooveSolo(state.groove, state.grooveSoloId)) } : null
+  }
+  const track = state.tracks.find((t) => t.id === route)
+  return track?.midiOut ? { out: track.midiOut, silent: isTrackMuted(state, track) } : null
+}
+
+/**
+ * Ends sent notes, each stamped just after its own note on: an on already sent ahead cannot be recalled, and an off
+ * that reached the receiver before it would leave the note hanging.
+ */
+function releaseSent(which: (sent: SentNote) => boolean, at = audioTime()) {
+  const ending = sentNotes.filter(which)
+  if (ending.length === 0) return
+  sentNotes = sentNotes.filter((sent) => !which(sent))
+  for (const sent of ending) sendOff(sent, Math.max(at, sent.on + OFF_GAP))
+}
+
+function sendOff(sent: SentNote, time: number) {
+  const port = findOutPort(outputs, sent.out.port)
+  if (port) sendTo([port], noteOffBytes(sent.out.channel, sent.note), midiTimestamp(time))
+}
+
+/** Sends a note on to the layer's output; a port that is not connected is skipped. `seconds` null: held until `stopOn`. */
+function sendOn(route: string, out: MidiOut, note: number, velocity: number, time: number, seconds: number | null, scheduled: boolean) {
+  const port = findOutPort(outputs, out.port)
+  if (!port) return
+  const off = seconds === null ? Infinity : time + seconds
+  const samePitch = (sent: SentNote) => sameMidiOut(sent.out, out) && sent.note === note
+  // Two layers doubling a pitch on one channel at the same moment: one note, held for the longer of the two.
+  const doubled = sentNotes.find((sent) => samePitch(sent) && Math.abs(sent.on - time) < 2 * OFF_GAP)
+  if (doubled) {
+    doubled.off = Math.max(doubled.off, off)
+    return
+  }
+  // The same pitch still sounding on that channel, or ending right where this one starts, ends first: its off sent
+  // after the new on would cut the new note.
+  releaseSent((sent) => samePitch(sent) && sent.off > time - OFF_GAP, time - OFF_GAP)
+  sendTo([port], noteOnBytes(out.channel, note, velocity), midiTimestamp(time))
+  sentNotes.push({ route, out, note, on: time, off, scheduled })
+}
+
+/**
+ * Every note a layer plays goes through these: the app sounds it unless the layer's MIDI out is `external`, and the
+ * output gets it when the layer has one. `channel` is the engine channel and the layer's MIDI route.
+ */
+function playOn(channel: string, sound: string, note: number, velocity: number, time: number, seconds: number, scheduled = false) {
+  const out = midiOutOf(get(), channel)?.out
+  if (soundsInApp(out)) audio().playNote(channel, sound, note, velocity, time, seconds)
+  if (out) sendOn(channel, out, note, velocity, time, seconds, scheduled)
+}
+
+function startOn(channel: string, sound: string, note: number, velocity: number, at?: number) {
+  const out = midiOutOf(get(), channel)?.out
+  if (soundsInApp(out)) audio().noteOn(channel, sound, note, velocity, at)
+  if (out) sendOn(channel, out, note, velocity, at ?? audioTime(), null, false)
+}
+
+function stopOn(channel: string, note: number) {
+  engine?.noteOff(channel, note)
+  releaseSent((sent) => sent.route === channel && sent.note === note && sent.off === Infinity)
+}
+
+/**
+ * A drum hit: `route` is the layer's channel id, `channel` the engine channel (a Groove plugin kit plays every drum
+ * track on one). The output gets the pad's General MIDI note (36 + pad) at the hit's own velocity, not the level the
+ * app mixes it at.
+ */
+function drumOn(route: string, channel: string, kit: string, pad: number, velocity: number, midiVelocity: number, time: number, scheduled = false) {
+  const out = midiOutOf(get(), route)?.out
+  if (soundsInApp(out) && velocity > 0) audio().drum(channel, kit, pad, velocity, time)
+  if (out) sendOn(route, out, drumNote(pad), midiVelocity, time, DRUM_GATE_SECONDS, scheduled)
+}
+
+/**
+ * Sends the note offs that come due within the lookahead, and ends at once the notes of a layer that was muted, lost
+ * or changed its output, or was removed. Notes on a port that went away are forgotten: there is nothing to send to.
+ */
+function runMidiOut(state: State, now: number, horizon: number) {
+  if (sentNotes.length === 0) return
+  sentNotes = sentNotes.filter((sent) => findOutPort(outputs, sent.out.port))
+  releaseSent((sent) => {
+    const target = midiOutOf(state, sent.route)
+    return !target || !sameMidiOut(target.out, sent.out) || (sent.scheduled && target.silent)
+  }, now)
+  const due = sentNotes.filter((sent) => sent.off < horizon)
+  if (due.length === 0) return
+  sentNotes = sentNotes.filter((sent) => sent.off >= horizon)
+  for (const sent of due) sendOff(sent, sent.off)
+}
+
 // ---------- playing: keys ----------
 
 const heldKeys = new Map<string, { trackId: string; notes: number[] }>()
@@ -963,14 +1080,14 @@ const remember = (list: PlayedNote[], note: number, velocity: number) => {
 }
 
 function startNote(trackId: string, sound: string, note: number, velocity: number, at?: number) {
-  audio().noteOn(trackId, sound, note, velocity, at)
+  startOn(trackId, sound, note, velocity, at)
   const beat = recordable(audioTime())
   if (beat !== null) pending.set(note, { trackId, rawBeat: beat, velocity })
   set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => n !== note), note] }))
 }
 
 function endNote(trackId: string, note: number) {
-  engine?.noteOff(trackId, note)
+  stopOn(trackId, note)
   const held = pending.get(note)
   if (held) {
     pending.delete(note)
@@ -1075,7 +1192,7 @@ function liveFx(channel: string, sound: string, mode: WheelMode, notes: number[]
     }
     case 'shimmer': {
       const now = audioTime()
-      for (const echo of shimmerEchoes(notes, wheel, velocity, beat)) audio().playNote(channel, sound, echo.note, echo.velocity, now + echo.delay, beat / 2)
+      for (const echo of shimmerEchoes(notes, wheel, velocity, beat)) playOn(channel, sound, echo.note, echo.velocity, now + echo.delay, beat / 2)
       return plain
     }
     default:
@@ -1096,6 +1213,22 @@ export function setLayerWheel(id: string, wheel: WheelMode) {
   pushUndo()
   updateTrack(id, { wheel: wheel === 'mod' ? undefined : wheel })
   applyWheel()
+}
+
+/** A loop layer's MIDI out (undefined: none), one undo step. A malformed one is not taken. */
+export function setLayerMidiOut(id: string, out: MidiOut | undefined) {
+  const midiOut = validMidiOut(out)
+  if ((out && !midiOut) || !get().tracks.some((track) => track.id === id)) return
+  pushUndo()
+  updateTrack(id, { midiOut })
+}
+
+/** A Groove track's MIDI out (undefined: none), one undo step. */
+export function setGrooveMidiOut(index: number, out: MidiOut | undefined) {
+  const state = get()
+  const midiOut = validMidiOut(out)
+  if ((out && !midiOut) || !state.groove.tracks[index]) return
+  editGroove(patchTrack(state.groove, index, { midiOut }))
 }
 
 /** A Groove synth track's wheel mode, one undo step. */
@@ -1127,7 +1260,7 @@ function runStutter(state: State, horizon: number) {
     const time = stutterRun.origin + stepStart(stutterRun.index, slice, 50) * secondsPerBeat()
     if (time >= horizon) break
     stutterRun.index++
-    for (const note of held) engine!.playNote(target.channel, target.sound, note, liveVelocity, time, seconds)
+    for (const note of held) playOn(target.channel, target.sound, note, liveVelocity, time, seconds)
   }
 }
 
@@ -1181,7 +1314,7 @@ function clearArp() {
 function soundPad(index: number, velocity: number, time = audioTime()) {
   const state = get()
   const track = drumTrack(state)
-  audio().drum(track.id, track.sound, index, velocity, time)
+  drumOn(track.id, track.id, track.sound, index, velocity, velocity, time)
   flash('pad', index, time, 0.09)
   const beat = recordable(time)
   if (beat !== null) addNote(track.id, beat, 0.25, index, velocity)
@@ -1225,7 +1358,7 @@ function stepPadDown(step: number) {
   const notes = toggleDrumStep(track.notes, state.stepPad, bar, step, beats)
   updateTrack(track.id, { notes })
   const on = drumSteps(notes, state.stepPad, bar, beats)[step]
-  if (on) audio().drum(track.id, track.sound, state.stepPad, 0.8, audioTime())
+  if (on) drumOn(track.id, track.id, track.sound, state.stepPad, 0.8, 0.8, audioTime())
   const name = padNameOf(track.sound, state.stepPad, state.sampleNames)
   set((s) => ({ activePads: [...s.activePads.filter((p) => p !== step), step], lcd: { big: on ? name : '—', sub: `Step ${step + 1} · Bar ${bar + 1}` } }))
 }
@@ -1402,11 +1535,10 @@ export function grooveTrackName(state: State, index: number): string {
 }
 
 function previewGrooveStep(track: GrooveTrack, notes: number[], velocity = 0.8) {
-  const engine = audio()
   if (track.kind === 'drums') {
     const to = grooveDrumHit(get(), track, track.pad, velocity)
-    if (to.velocity > 0) engine.drum(to.channel, get().groove.kit, track.pad, to.velocity, audioTime())
-  } else for (const note of notes) engine.playNote(grooveChannel(track), track.sound, note, velocity, audioTime(), 0.3)
+    drumOn(grooveChannel(track), to.channel, get().groove.kit, track.pad, to.velocity, velocity, audioTime())
+  } else for (const note of notes) playOn(grooveChannel(track), track.sound, note, velocity, audioTime(), 0.3)
 }
 
 function editGroove(groove: Groove) {
@@ -1424,7 +1556,7 @@ function grooveKeyDown(id: string, played: number[], velocity: number) {
   const channel = grooveChannel(track)
   const fx = liveFx(channel, track.sound, wheelOf(track), notes, velocity)
   const now = audioTime()
-  for (const { note, delay } of fx.plays) audio().noteOn(channel, track.sound, note, fx.velocity, delay > 0 ? now + delay : undefined)
+  for (const { note, delay } of fx.plays) startOn(channel, track.sound, note, fx.velocity, delay > 0 ? now + delay : undefined)
   heldKeys.set(id, { trackId: channel, notes })
   set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => !notes.includes(n)), ...notes] }))
   showOnDisplay(notes, state)
@@ -1838,6 +1970,7 @@ export async function disconnectMidi() {
   clearTimeout(attachTimer)
   releaseDevice()
   handBackDevice()
+  releaseSent(() => true)
   access.onstatechange = null
   midiAccess = undefined
   outputs = []
@@ -1897,7 +2030,7 @@ function attachPorts() {
   const daw = dawOutput()
   setDisplayOutput(daw)
   askIdentity(daw)
-  set({ openMpk4: inputs.some((input) => isOpenMpk4(input.name ?? '')), inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
+  set({ openMpk4: inputs.some((input) => isOpenMpk4(input.name ?? '')), inputs: inputs.map(describe), outputs: outputs.map(describe) })
 }
 
 /** The screen and the pad lights are driven through the MPK's DAW port (see `isScreenPort`). */

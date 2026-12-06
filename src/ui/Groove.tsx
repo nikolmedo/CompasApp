@@ -9,12 +9,12 @@ import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
   addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
-  renameGroovePart, setGrooveWheel, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
+  renameGroovePart, setGrooveMidiOut, setGrooveWheel, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
   setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
-import { WheelSelect } from './Loop'
+import { MidiOutSelect, WheelSelect } from './Loop'
 import { wheelOf } from '../core/wheelFx'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { grooveKnobs, KNOBS, set, useStore } from '../state/store'
@@ -456,13 +456,17 @@ export function Groove() {
                       )}
                     </small>
                     {track.kind === 'drums' ? (
-                      <select aria-label={t('grooveDrumPad')} value={track.pad} onChange={(e) => setGrooveDrumPad(index, Number(e.target.value))}>
-                        {drumNames.map((name, pad) => <option key={pad} value={pad}>{name}</option>)}
-                      </select>
+                      <>
+                        <select aria-label={t('grooveDrumPad')} value={track.pad} onChange={(e) => setGrooveDrumPad(index, Number(e.target.value))}>
+                          {drumNames.map((name, pad) => <option key={pad} value={pad}>{name}</option>)}
+                        </select>
+                        <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
+                      </>
                     ) : (
                       <>
                         <SoundSelect sound={track.sound} channelId={`groove:${track.id}`} onChange={(sound) => selectGrooveSound(index, sound)} />
                         <WheelSelect value={wheelOf(track)} onChange={(mode) => setGrooveWheel(index, mode)} />
+                        <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
                         <PluginWarning sound={track.sound} />
                         <PluginEditorButton channelId={`groove:${track.id}`} sound={track.sound} />
                       </>

@@ -8,8 +8,9 @@ import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { WHEEL_MODES, wheelOf, type WheelMode } from '../core/wheelFx'
+import { MIDI_OUT_MODES, midiOutPorts, type MidiOut, type MidiOutMode } from '../core/midiOut'
 import {
-  addLoopLayer, analyser, setLayerWheel, armPads, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
+  addLoopLayer, analyser, setLayerMidiOut, setLayerWheel, armPads, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { GrooveFileMenu } from './FileMenu'
@@ -178,6 +179,41 @@ export function WheelSelect({ value, onChange }: { value: WheelMode; onChange: (
     <select className="wheel-mode" title={t('wheelMode')} aria-label={t('wheelMode')} value={value} onChange={(e) => onChange(e.target.value as WheelMode)}>
       {WHEEL_MODES.map((mode) => <option key={mode} value={mode}>{`${t('wheelMode')}: ${t(WHEEL_LABELS[mode])}`}</option>)}
     </select>
+  )
+}
+
+const MIDI_OUT_LABELS = { external: 'midiOutExternal', both: 'midiOutBoth' } as const satisfies Record<MidiOutMode, string>
+const CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1)
+
+/**
+ * Where a loop layer or Groove track also sends its notes: a connected output (not the MPK's control ports), its
+ * channel, and whether the app still sounds it. A saved port that is not connected stays chosen and is marked so.
+ */
+export function MidiOutSelect({ value, onChange }: { value: MidiOut | undefined; onChange: (out: MidiOut | undefined) => void }) {
+  const t = useT()
+  const ports = midiOutPorts(useStore((s) => s.outputs))
+  const missing = value && !ports.some((port) => port.name === value.port)
+  return (
+    <span className="midi-out" title={t('midiOutHint')}>
+      <select
+        aria-label={t('midiOut')} value={value?.port ?? ''}
+        onChange={(e) => onChange(e.target.value ? { port: e.target.value, channel: value?.channel ?? 1, mode: value?.mode ?? 'both' } : undefined)}
+      >
+        <option value="">{`${t('midiOut')}: ${t('midiOutNone')}`}</option>
+        {ports.map((port) => <option key={port.id} value={port.name}>{`${t('midiOut')}: ${port.name}`}</option>)}
+        {missing && <option value={value.port}>{`${t('midiOut')}: ${value.port} (${t('midiOutMissing')})`}</option>}
+      </select>
+      {value && (
+        <>
+          <select aria-label={t('midiOutChannel')} value={value.channel} onChange={(e) => onChange({ ...value, channel: Number(e.target.value) })}>
+            {CHANNELS.map((channel) => <option key={channel} value={channel}>{`${t('midiOutChannel')} ${channel}`}</option>)}
+          </select>
+          <select aria-label={t('midiOut')} value={value.mode} onChange={(e) => onChange({ ...value, mode: e.target.value as MidiOutMode })}>
+            {MIDI_OUT_MODES.map((mode) => <option key={mode} value={mode}>{t(MIDI_OUT_LABELS[mode])}</option>)}
+          </select>
+        </>
+      )}
+    </span>
   )
 }
 
@@ -585,6 +621,7 @@ export function Tracks() {
                 </div>
                 <SoundPicker track={track} />
                 {!isDrums && <WheelSelect value={wheelOf(track)} onChange={(mode) => setLayerWheel(track.id, mode)} />}
+                <MidiOutSelect value={track.midiOut} onChange={(out) => setLayerMidiOut(track.id, out)} />
               </div>
               <Lane track={track} beats={bars * 4} editing={editing} selection={selection} onSelect={setSelection} />
               {pro && (

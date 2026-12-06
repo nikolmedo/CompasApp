@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-// Sound is not what these tests check, and Web Audio does not exist here: every engine call does nothing.
+// Web Audio does not exist here: every engine call does nothing, and is only recorded for the MIDI out tests.
+const engineCalls = vi.hoisted(() => [] as { name: string; args: unknown[] }[])
 vi.mock('../audio/engine', () => ({
   Engine: class {
     constructor() {
-      return new Proxy({}, { get: () => () => undefined })
+      return new Proxy({}, { get: (_, name) => (...args: unknown[]) => void engineCalls.push({ name: String(name), args }) })
     }
   },
   encodeWav: () => new Uint8Array(),
@@ -412,6 +413,7 @@ describe('load: the clock settings', () => {
 async function startMidi(save: object = {}) {
   vi.resetModules()
   vi.useFakeTimers()
+  engineCalls.length = 0
   const clock = { now: 0 }
   const listeners = new Set<(event: unknown) => void>()
   const sent: { port: string; data: number[]; at: number }[] = []
@@ -451,7 +453,7 @@ async function startMidi(save: object = {}) {
   const input = (data: number[], from = 'in:MPK mini IV#0') => fire({ type: 'midi', port: from, data })
   /** Sends to a port whose first byte is `status` (the MPK's SysEx and identity request are not what these tests read). */
   const to = (id: string, status?: number) => sent.filter((s) => s.port === id && s.data[0] !== 0xf0 && (status === undefined || s.data[0] === status))
-  return { store, performer, clock, sent, runTo, input, to }
+  return { store, performer, clock, sent, runTo, input, to, fire }
 }
 
 const PERFORMANCE = 'out:MPK mini IV#0'
@@ -622,5 +624,230 @@ describe('MIDI clock in, follow', () => {
     s.input([0xf2, 16, 0])
     s.input([0xfb])
     expect(s.store.get().playing).toBe(false)
+  })
+})
+
+/** A one-bar loop: a kick at the start, and a keys layer with a one-beat C4 on beat 2, both optionally sending MIDI. */
+const midiLoop = (keysOut?: object, drumsOut?: object) => ({
+  bpm: 120,
+  bars: 1,
+  armed: 'keys1',
+  armedPads: 'drums',
+  tracks: [
+    { id: 'drums', kind: 'drums', sound: '808', volume: 0.8, muted: false, notes: [{ start: 0, duration: 0.25, note: 1, velocity: 1 }], ...(drumsOut ? { midiOut: drumsOut } : {}) },
+    { id: 'keys1', kind: 'keys', sound: 'epiano', volume: 0.8, muted: false, notes: [{ start: 1, duration: 1, note: 60, velocity: 0.5 }], ...(keysOut ? { midiOut: keysOut } : {}) },
+  ],
+})
+const toDin = (channel: number, mode: 'external' | 'both') => ({ port: 'MIDIOUT5 (MPK mini IV)', channel, mode })
+/** Engine notes played on a channel. */
+const appNotes = (channel: string) => engineCalls.filter((call) => (call.name === 'playNote' || call.name === 'noteOn' || call.name === 'drum') && call.args[0] === channel)
+
+describe('MIDI out per loop layer', () => {
+  it('sends a layer’s loop notes to its port and channel on the note’s audio-clock time, and only there with External', async () => {
+    const s = await startMidi(midiLoop(toDin(3, 'external')))
+    s.performer.play()
+    s.runTo(1.3)
+    // Beat 2 of the loop starts 0.08 s + 0.5 s after Play, and lasts half a second.
+    expect(s.to(DIN, 0x92)).toEqual([{ port: DIN, data: [0x92, 60, 64], at: expect.closeTo(0.58, 6) }])
+    expect(s.to(DIN, 0x82)).toEqual([{ port: DIN, data: [0x82, 60, 0], at: expect.closeTo(1.08, 6) }])
+    expect(appNotes('keys1')).toEqual([])
+    // The other layer still sounds in the app and sends nothing.
+    expect(appNotes('drums')).toHaveLength(1)
+    expect(s.to(PERFORMANCE, 0x99)).toEqual([])
+  })
+
+  it('sends and sounds with Both', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'both')))
+    s.performer.play()
+    s.runTo(0.7)
+    expect(s.to(DIN, 0x90)).toHaveLength(1)
+    expect(appNotes('keys1')).toHaveLength(1)
+  })
+
+  it('sends no note off far ahead: each is sent within the scheduler’s lookahead of its time', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'external')))
+    const sentAt: number[] = []
+    s.performer.play()
+    while (s.clock.now < 1.3) {
+      const before = s.to(DIN, 0x80).length
+      s.runTo(s.clock.now + 0.025)
+      if (s.to(DIN, 0x80).length > before) sentAt.push(s.clock.now)
+    }
+    expect(sentAt).toHaveLength(1)
+    expect(1.08 - sentAt[0]).toBeLessThan(0.25)
+  })
+
+  it('plays a pad layer’s hits as notes 36 and up', async () => {
+    const s = await startMidi(midiLoop(undefined, toDin(10, 'external')))
+    s.performer.play()
+    s.runTo(0.3)
+    expect(s.to(DIN, 0x99).map((sent) => sent.data)).toEqual([[0x99, 37, 127]])
+    expect(appNotes('drums')).toEqual([])
+  })
+
+  it('ends a sounding note on Stop, stamped after its own note on', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'external')))
+    s.performer.play()
+    s.runTo(0.45)
+    // The note on (0.58 s) is already sent; Stop comes before it is heard.
+    expect(s.to(DIN, 0x90)).toHaveLength(1)
+    s.performer.stop()
+    const offs = s.to(DIN, 0x80)
+    expect(offs).toHaveLength(1)
+    expect(offs[0].at).toBeGreaterThan(0.58)
+    expect(offs[0].at).toBeLessThan(0.6)
+  })
+
+  it('ends a sounding note when its layer is muted', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'external')))
+    s.performer.play()
+    s.runTo(0.7)
+    expect(s.to(DIN, 0x80)).toEqual([])
+    s.store.updateTrack('keys1', { muted: true })
+    s.runTo(0.75)
+    const [off] = s.to(DIN, 0x80)
+    expect(off.data).toEqual([0x80, 60, 0])
+    // At the scheduler's next look, not at the note's end (1.08 s).
+    expect(off.at).toBeGreaterThanOrEqual(0.7)
+    expect(off.at).toBeLessThan(0.73)
+    s.runTo(2.7)
+    // Muted, the next pass sends nothing.
+    expect(s.to(DIN, 0x90)).toHaveLength(1)
+  })
+
+  it('ends a sounding note when the layer’s output changes, as one undo step', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'external')))
+    s.performer.play()
+    s.runTo(0.7)
+    s.performer.setLayerMidiOut('keys1', toDin(2, 'external'))
+    s.runTo(0.75)
+    expect(s.to(DIN, 0x80)).toHaveLength(1)
+    expect(s.store.get().tracks[1].midiOut).toEqual(toDin(2, 'external'))
+    s.performer.undo()
+    expect(s.store.get().tracks[1].midiOut).toEqual(toDin(1, 'external'))
+    s.performer.setLayerMidiOut('keys1', undefined)
+    expect(s.store.get().tracks[1].midiOut).toBeUndefined()
+  })
+
+  it('skips a port that is not connected, without an error, and the layer stays silent with External', async () => {
+    const s = await startMidi(midiLoop({ port: 'Gone synth', channel: 1, mode: 'external' }))
+    s.performer.play()
+    s.runTo(1.3)
+    s.performer.stop()
+    // Only the MPK's button lights (notes on channel 7 to its DAW port) go out.
+    expect(s.sent.filter((sent) => sent.port !== DAW && sent.data[0] >= 0x80 && sent.data[0] < 0xa0)).toEqual([])
+    expect(appNotes('keys1')).toEqual([])
+  })
+
+  it('ends a note before the same pitch starts again right where it ends', async () => {
+    const loop = midiLoop(toDin(1, 'external'))
+    loop.tracks[1].notes = [{ start: 1, duration: 1, note: 60, velocity: 0.5 }, { start: 2, duration: 1, note: 60, velocity: 0.5 }]
+    const s = await startMidi(loop)
+    s.performer.play()
+    s.runTo(1.3)
+    const notes = s.sent.filter((sent) => sent.port === DIN)
+    expect(notes.map((sent) => sent.data[0])).toEqual([0x90, 0x80, 0x90])
+    // Sent in order and stamped in order, at least the helper's whole millisecond apart.
+    expect(notes[2].at - notes[1].at).toBeGreaterThanOrEqual(0.0015)
+    expect(notes[1].at).toBeGreaterThan(notes[0].at)
+  })
+
+  it('sends one note when two layers double a pitch on the same port and channel at once', async () => {
+    const loop = midiLoop(toDin(1, 'external'), toDin(1, 'external'))
+    // Pad 16 plays note 51; the keys play 51 on the same beat.
+    loop.tracks[0].notes = [{ start: 1, duration: 0.25, note: 15, velocity: 1 }]
+    loop.tracks[1].notes = [{ start: 1, duration: 1, note: 51, velocity: 0.5 }]
+    const s = await startMidi(loop)
+    s.performer.play()
+    s.runTo(1.3)
+    const notes = s.sent.filter((sent) => sent.port === DIN)
+    // It sounds once, held the longer of the two lengths.
+    expect(notes.map((sent) => sent.data[0])).toEqual([0x90, 0x80])
+    expect(notes[1].at).toBeCloseTo(1.08, 6)
+  })
+
+  it('forgets the notes of a port that went away, and carries on', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'external')))
+    s.performer.play()
+    s.runTo(0.7)
+    s.fire({ type: 'ports', inputs: [], outputs: [{ id: PERFORMANCE, name: 'MPK mini IV', open: true }] })
+    s.runTo(1.0)
+    s.performer.stop()
+    expect(s.to(DIN, 0x80)).toEqual([])
+    expect(s.store.get().playing).toBe(false)
+  })
+
+  it('never sends a layer’s notes to the MPK’s control ports, even when a song names one', async () => {
+    const s = await startMidi(midiLoop({ port: 'MIDIOUT2 (MPK mini IV)', channel: 1, mode: 'both' }))
+    s.performer.play()
+    s.runTo(1.3)
+    expect(s.to(DAW, 0x90)).toEqual([])
+  })
+
+  it('sends live keys as they are played and released', async () => {
+    const s = await startMidi(midiLoop(toDin(5, 'external')))
+    s.runTo(0.1)
+    s.performer.keyDown(64, 0.75, 'midi')
+    expect(s.to(DIN, 0x94)).toEqual([{ port: DIN, data: [0x94, 64, 95], at: expect.closeTo(0.1, 6) }])
+    s.runTo(0.4)
+    expect(s.to(DIN, 0x84)).toEqual([])
+    s.performer.keyUp(64, 'midi')
+    expect(s.to(DIN, 0x84)).toEqual([{ port: DIN, data: [0x84, 64, 0], at: expect.closeTo(0.4, 6) }])
+    expect(appNotes('keys1')).toEqual([])
+  })
+
+  it('sounds every layer in the app as before when none has a MIDI out', async () => {
+    const s = await startMidi(midiLoop())
+    s.performer.play()
+    s.runTo(0.7)
+    expect(appNotes('keys1')).toHaveLength(1)
+    expect(appNotes('drums')).toHaveLength(1)
+    // Only the MPK's button lights (notes on channel 7 to its DAW port) go out.
+    expect(s.sent.filter((sent) => sent.port !== DAW && sent.data[0] >= 0x80 && sent.data[0] < 0xa0)).toEqual([])
+  })
+})
+
+describe('MIDI out per Groove track', () => {
+  it('sends a Groove synth track’s steps, and a drum track’s hits as its pad’s note, on their own channels', async () => {
+    const { store: first } = await startStore()
+    const groove = structuredClone(first.get().groove)
+    const synth = groove.tracks.findIndex((track) => track.kind === 'synth')
+    const kick = groove.tracks.findIndex((track) => track.kind === 'drums')
+    groove.tracks[synth].midiOut = toDin(2, 'external')
+    groove.tracks[kick].midiOut = toDin(10, 'both')
+    groove.parts[0].steps[synth][4] = { notes: [62], velocity: 1, gate: 2 }
+    groove.parts[0].steps[kick][0] = { notes: [], velocity: 1, gate: 1 }
+    const s = await startMidi({ bpm: 120, groove, view: 'groove' })
+    s.store.set({ view: 'groove' })
+    s.performer.play()
+    s.runTo(1.2)
+    // Step 5 is a beat in (0.58 s); two steps at 120 BPM are a quarter second, held to 90 % as the app holds it.
+    expect(s.to(DIN, 0x91)).toEqual([{ port: DIN, data: [0x91, 62, 127], at: expect.closeTo(0.58, 6) }])
+    expect(s.to(DIN, 0x81)[0].at).toBeCloseTo(0.58 + 0.25 * 0.9, 6)
+    expect(s.to(DIN, 0x99)[0].data).toEqual([0x99, 36 + groove.tracks[kick].pad, 127])
+    expect(appNotes(`groove:${groove.tracks[synth].id}`)).toEqual([])
+    expect(appNotes(`groove:${groove.tracks[kick].id}`).length).toBeGreaterThan(0)
+  })
+
+  it('changes a track’s output as one undo step', async () => {
+    const s = await startMidi({})
+    s.performer.setGrooveMidiOut(0, toDin(4, 'both'))
+    expect(s.store.get().groove.tracks[0].midiOut).toEqual(toDin(4, 'both'))
+    s.performer.undo()
+    expect(s.store.get().groove.tracks[0].midiOut).toBeUndefined()
+  })
+})
+
+describe('load: MIDI out on the saved loop', () => {
+  it('keeps a layer’s MIDI out and is not taken for a changed save', async () => {
+    const { store, storage } = await startStore(midiLoop(toDin(3, 'external')))
+    expect(store.get().tracks[1].midiOut).toEqual(toDin(3, 'external'))
+    expect(storage.items.has(REJECTED)).toBe(false)
+  })
+
+  it('drops a malformed one and keeps the layer', async () => {
+    const { store } = await startStore(midiLoop({ port: 'Synth', channel: 99, mode: 'both' }))
+    expect(store.get().tracks[1].notes).toHaveLength(1)
+    expect(store.get().tracks[1].midiOut).toBeUndefined()
   })
 })
