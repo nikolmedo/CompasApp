@@ -1,0 +1,47 @@
+# Feature: OPEN MPK4 coverage
+
+Objective: implement in Compas the OPEN MPK4 features listed in `odd/plans/open-mpk4-coverage.md` (the plan is the detailed spec).
+Branch: `feat/open-mpk4-coverage`. Delivery: ask-on-risk (local work-unit commits only; push and PR are the user's call). Runner: `npm test` (Vitest), `npm run build`.
+
+## Specs
+
+- S1 (plan A1): Groove step probability, ratchet and accent, deterministic per pass (seeded), old songs load unchanged.
+- S2 (plan A2): per-track length (polymeter) in Groove, through `positionAt`.
+- S3 (plan A3): per-track swing in Groove.
+- S4 (plan A4): Generate and Mutate for the selected Groove track, seeded, one undo step.
+- S5 (plan A5): automation lanes for knobs (wheels optional), design note before code.
+- S6 (plan B1): more scales and chord qualities; chord pads I-VII + I up an octave.
+- S7 (plan B2): key maps Snap / White keys / Chromatic.
+- S8 (plan B3): arp modes Down/Up, Bounce, Converge, Pinky, Thumb, ScaleWalk; gate and accent if missing.
+- S9 (plan B4): mod wheel performance effects per layer / Groove synth track.
+- S10 (plan B5): MIDI out per layer / Groove track to an external port and channel.
+- S11 (plan B6): clock follow (24 ppqn, Start/Continue/Stop/SPP), clock out to DIN, MIDI metronome.
+- S12 (plan B7): colour themes for the MPK screen and pad lights.
+- S13 (plan C1, C2, C4): stock SysEx program read/write, tempo, screen dump. Blocked: needs device captures.
+- S14 (plan C3): universal identity request and reply parse; firmware version in Setup.
+- S15 (plan D1): detect OPEN MPK4 and adapt, only as far as its source proves (labelled unverified on device).
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S6, S7 | delegated, wave 1, sonnet (parallel units) | pending | |
+| T2 | S8 | delegated, wave 1, sonnet (parallel units) | pending | |
+| T3 | S12 | delegated, wave 1, sonnet (parallel units) | pending | |
+| T4 | S1, S3, S2 | delegated, wave 1, opus (parallel units; format change, risk item 3) | pending | |
+| T5 | S11, S10 | delegated, wave 2, opus (risk items 3, 4) | pending | |
+| T6 | S4 | delegated, wave 2, sonnet (needs T4 fields) | pending | |
+| T7 | S9 | delegated, wave 2, sonnet | pending | |
+| T8 | S14, S15 | delegated, wave 2, sonnet (bridge allow-list: risk item 2, own commit + verifier) | pending | |
+| T9 | S5 | delegated, wave 3, opus (design first; risk items 3, 4) | pending | |
+| T10 | S13 | not started: blocked on device captures | blocked | |
+
+Route evidence: the user asked for work across several agents and models; units are independent with mostly disjoint
+surfaces, each several files. Each wave runs in isolated worktrees (shared hot files: `strings.ts`, `store.ts`,
+`performer.ts`, `groove.ts`), merged by the parent, suite run once per wave.
+
+## Log
+
+- L1 (2026-12-06, user): "Empezá a trabajar en esto usando diferentes agentes, puedes usar Haiku, Sonnet y Opus segun sea requerido para optimizar el consumo de tokens, eres el orquestador, trabaja en todos los items y mejoras"
+- L2: the "Compas today" column of the plan came from filename greps; every worker reconciles it with the real code first.
+- L3: C1, C2, C4 stay unimplemented: their byte formats come only from OPEN MPK4's docs, never captured on this repo's device (AGENTS.md: never claim unobserved hardware behaviour).
