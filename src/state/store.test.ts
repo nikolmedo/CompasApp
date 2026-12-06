@@ -346,3 +346,12 @@ describe('plugin states', () => {
     expect(stored(storage).pluginStates).toEqual({})
   })
 })
+
+describe('load: the key map setting', () => {
+  it('starts as snap, keeps a saved one and falls back to snap for one it does not know', async () => {
+    expect((await startStore()).store.useStore.getState().keyMap).toBe('snap')
+    expect((await startStore({ keyMap: 'white' })).store.useStore.getState().keyMap).toBe('white')
+    expect((await startStore({ keyMap: 'spread' })).store.useStore.getState().keyMap).toBe('snap')
+    expect((await startStore({ keyMap: 3 })).store.useStore.getState().keyMap).toBe('snap')
+  })
+})
