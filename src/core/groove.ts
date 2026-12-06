@@ -537,6 +537,20 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
   return out
 }
 
+/**
+ * The events left once the steps in `recorded` (`trackId:absoluteStep`, notes recorded live that already sound) are
+ * taken out: every event of such a step, a ratchet's later hits and a chord's notes of other lengths too. Each key is
+ * used once, so the next pass plays the step again.
+ */
+export function withoutRecorded(events: GrooveEvent[], recorded: Set<string>): GrooveEvent[] {
+  const skipped = new Set<string>()
+  for (const event of events) {
+    const key = `${event.track.id}:${event.step}`
+    if (recorded.delete(key)) skipped.add(key)
+  }
+  return skipped.size ? events.filter((event) => !skipped.has(`${event.track.id}:${event.step}`)) : events
+}
+
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 

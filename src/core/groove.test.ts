@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addPart, addSlot, grooveEvents, partChanges, heldNotes, newGroove, positionAt, setPartLength, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, sharedNotes, stepsOf, toggleHit, trackLength, validateGroove, type Groove, type GrooveStep } from './groove'
+import { addPart, addSlot, grooveEvents, withoutRecorded, partChanges, heldNotes, newGroove, positionAt, setPartLength, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, sharedNotes, stepsOf, toggleHit, trackLength, validateGroove, type Groove, type GrooveStep } from './groove'
 import { ACCENT_BOOST } from './grooveSteps'
 
 /** Events as plain tuples, so a whole song's output reads in one assertion. */
@@ -399,5 +399,19 @@ describe('verifier probes', () => {
     const windows = Array.from({ length: 160 }, (_, s) => timed(s, s + 1)).flat()
     expect(windows).toEqual(whole)
     expect(whole.length).toBeGreaterThan(10)
+  })
+})
+
+describe('notes recorded live', () => {
+  it('skips every event of a step already sounding, ratchet hits and chord notes of other lengths included', () => {
+    let groove = setStepOptions(setStepNotes(fresh(), SYNTH, 2, [60]), SYNTH, 2, { ratchet: 3 })
+    groove = setStepNotes(setStepNotes(groove, SYNTH, 4, [60, 64]), SYNTH, 5, [64])
+    groove = toggleHit(groove, KICK, 2)
+    const recorded = new Set(['synth1:2', 'synth1:4'])
+    const played = withoutRecorded(grooveEvents(groove, 0, 8, 'part'), recorded)
+    expect(played.map((e) => [e.step, e.track.id, e.notes])).toEqual([[2, 'drum1', [0]]])
+    // Used once: the next pass plays them again.
+    expect(recorded.size).toBe(0)
+    expect(withoutRecorded(grooveEvents(groove, 16, 24, 'part'), recorded)).toHaveLength(6)
   })
 })
