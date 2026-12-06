@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useT } from '../i18n/strings'
-import { exportGrooveWav, openSong, saveSong } from '../state/performer'
+import { exportGrooveWav, openSong, saveSong, startFreshGroove } from '../state/performer'
 
 /**
  * Groove's save, open and export, in a menu at the right end of the transport bar so they take no room above the
@@ -31,8 +31,9 @@ export function GrooveFileMenu() {
         {t('grooveFileMenu')} ▾
       </button>
       <div ref={menu} id="groove-file-menu" popover="auto" className="file-menu-list" style={{ positionAnchor: '--file-menu' } as React.CSSProperties}>
-        <button type="button" onClick={run(() => void saveSong())} title={t('grooveFileHint')}>{t('save')}</button>
+        <button type="button" onClick={run(startFreshGroove)} title={t('grooveNewHint')}>{t('grooveNew')}</button>
         <button type="button" onClick={run(() => input.current?.click())}>{t('open')}</button>
+        <button type="button" onClick={run(() => void saveSong())} title={t('grooveFileHint')}>{t('save')}</button>
         <button type="button" disabled={busy} onClick={run(() => void exportAs('song'))}>{t('grooveExportSong')}</button>
         <button type="button" disabled={busy} onClick={run(() => void exportAs('part'))}>{t('grooveExportPart')}</button>
       </div>
