@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { grooveEvents, heldNotes, newGroove, setStepNotes, setStepOptions, sharedNotes, stepsOf, toggleHit, validateGroove, type Groove } from './groove'
+import { addPart, grooveEvents, heldNotes, newGroove, setStepNotes, setStepOptions, setTrackSwing, sharedNotes, stepsOf, toggleHit, validateGroove, type Groove } from './groove'
 import { ACCENT_BOOST } from './grooveSteps'
 
 /** Events as plain tuples, so a whole song's output reads in one assertion. */
@@ -213,5 +213,43 @@ describe('accent', () => {
     const [kick, note] = grooveEvents(groove, 0, 16, 'part')
     expect(kick.velocity).toBeCloseTo(0.5 + 25 / 127)
     expect(note.velocity).toBe(1)
+  })
+})
+
+describe('track swing', () => {
+  const hats = (groove: Groove, index: number) => [0, 1, 2, 3].reduce((g, step) => toggleHit(g, index, step), groove)
+
+  it('delays every second sixteenth of a swung track, and leaves the other tracks on the grid', () => {
+    let groove = hats(hats(fresh(), KICK), 1)
+    groove = setTrackSwing(groove, KICK, 75)
+    const at = (id: string) => grooveEvents(groove, 0, 4, 'part').filter((e) => e.track.id === id).map((e) => e.at)
+    expect(at('drum1')).toEqual([0, 1.5, 2, 3.5])
+    expect(at('drum2')).toEqual([0, 1, 2, 3])
+    // 66 is a triplet feel: the offbeat lands two thirds into the pair.
+    expect(grooveEvents(setTrackSwing(groove, KICK, 66), 1, 2, 'part')[0].at).toBeCloseTo(1.32)
+  })
+
+  it('swings by the song sixteenth, so a part change or a later pass keeps the feel', () => {
+    let groove = setTrackSwing(toggleHit(toggleHit(fresh(), KICK, 1), KICK, 4), KICK, 75)
+    groove = addPart(groove, 0)
+    expect(grooveEvents(groove, 0, 32, 'song').filter((e) => e.track.id === 'drum1').map((e) => [e.step, e.at, e.part])).toEqual([
+      [1, 1.5, 0], [4, 4, 0], [17, 17.5, 1], [20, 20, 1],
+    ])
+  })
+
+  it('moves a ratchet with its step', () => {
+    const groove = setTrackSwing(setStepOptions(toggleHit(fresh(), KICK, 1), KICK, 1, { ratchet: 2 }), KICK, 75)
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.at, e.gate])).toEqual([[1.5, 0.5], [2, 0.5]])
+  })
+
+  it('is stored only when it swings, in range, and survives a save', () => {
+    const groove = fresh()
+    expect(setTrackSwing(groove, KICK, 90).tracks[KICK].swing).toBe(75)
+    expect('swing' in setTrackSwing(setTrackSwing(groove, KICK, 60), KICK, 50).tracks[KICK]).toBe(false)
+    expect(setTrackSwing(groove, KICK, 50)).toBe(groove)
+    const saved = JSON.parse(JSON.stringify(setTrackSwing(groove, 4, 62)))
+    expect(validateGroove(saved)?.tracks[4].swing).toBe(62)
+    saved.tracks[4].swing = 20
+    expect('swing' in validateGroove(saved)!.tracks[4]).toBe(false)
   })
 })

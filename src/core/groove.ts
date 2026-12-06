@@ -12,6 +12,7 @@
  * a copy of the current one's, and sync copies them to every part on request.
  */
 
+import { stepStart } from './arp'
 import { accented, DEFAULT_SEED, MAX_RATCHET, neverTies, ratchetHits, stepPlays } from './grooveSteps'
 
 /** Steps stored per track in each part. The part's length decides how many of them play. */
@@ -62,6 +63,8 @@ export interface GrooveTrack {
   /** Synth tracks: the instrument id. */
   sound: string
   muted: boolean
+  /** Swing of this track, 51-75 (as the arpeggiator's: 66 is a triplet feel); absent plays straight. */
+  swing?: number
 }
 
 export interface GroovePart {
@@ -184,6 +187,18 @@ export function removeGrooveTrack(groove: Groove, index: number): Groove {
   if (!track || groove.tracks.filter((t) => t.kind === track.kind).length <= 1) return groove
   const without = <T>(row: T[]) => row.filter((_, i) => i !== index)
   return { ...groove, tracks: without(groove.tracks), parts: groove.parts.map((part) => ({ ...part, steps: without(part.steps), knobs: without(part.knobs) })) }
+}
+
+/** A swing worth storing: 51-75, rounded; straight (50 or less) is none. */
+const cleanSwing = (swing: unknown): number | undefined => (finite(swing) && swing > 50 ? Math.round(clamp(swing, 50, 75)) : undefined)
+
+/** Sets a track's swing; 50 (straight) removes it. */
+export function setTrackSwing(groove: Groove, index: number, swing: number): Groove {
+  const track = groove.tracks[index]
+  const next = cleanSwing(swing)
+  if (!track || next === track.swing) return groove
+  const { swing: _old, ...rest } = track
+  return { ...groove, tracks: groove.tracks.map((t, i) => (i === index ? { ...rest, ...(next ? { swing: next } : {}) } : t)) }
 }
 
 export function patchTrack(groove: Groove, index: number, patch: Partial<GrooveTrack>): Groove {
@@ -465,8 +480,10 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
       if (!cell || grooveTrackSilent(track, soloed)) return
       if (!stepPlays(cell.probability, groove.seed, at.part, step, track.id)) return
       const velocity = accented(cell.velocity, cell.accent)
+      // Swing goes by the song's sixteenths, not the track's steps, so it keeps the feel across parts and passes.
+      const start = stepStart(step, 1, track.swing ?? 50)
       const push = (notes: number[], gate: number) => {
-        for (const hit of ratchetHits(step, gate, cell.ratchet)) out.push({ track, step, part: at.part, at: hit.at, notes, velocity, gate: hit.length })
+        for (const hit of ratchetHits(start, gate, cell.ratchet)) out.push({ track, step, part: at.part, at: hit.at, notes, velocity, gate: hit.length })
       }
       if (track.kind === 'drums') {
         push([track.pad], cell.gate)
@@ -524,7 +541,8 @@ export function validateGroove(raw: unknown): Groove | null {
     const t = item as Record<string, unknown>
     if (typeof t.id !== 'string' || (t.kind !== 'drums' && t.kind !== 'synth') || typeof t.sound !== 'string') return null
     if (tracks.some((other) => other.id === t.id)) return null
-    const track: GrooveTrack = { id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted) }
+    const swing = cleanSwing(t.swing)
+    const track: GrooveTrack = { id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted), ...(swing ? { swing } : {}) }
     oldKnobs.push(validKnobs(t.knobs))
     tracks.push(track)
     oldRows.push(validRow(t.steps, t.kind === 'drums'))

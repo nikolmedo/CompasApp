@@ -11,7 +11,7 @@ import { grooveTrackColor } from '../state/padLook'
 import {
   addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
-  pickGrooveStep, setGrooveStepOptions, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
+  pickGrooveStep, setGrooveStepOptions, setGrooveTrackSwing, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
@@ -333,6 +333,24 @@ function StepOptionsBar({ cell }: { cell: GrooveStep | null }) {
   )
 }
 
+const SWINGS = [50, 54, 58, 62, 66, 70, 75]
+
+/** The picked track's own swing. */
+function TrackSwing({ index }: { index: number }) {
+  const t = useT()
+  const swing = useStore((s) => s.groove.tracks[index]?.swing ?? 50)
+  const options = SWINGS.includes(swing) ? SWINGS : [...SWINGS, swing].sort((a, b) => a - b)
+  return (
+    <div className="seq-field">
+      <span>{t('grooveTrackSwing')}</span>
+      <select aria-label={t('grooveTrackSwing')} value={swing} onChange={(e) => setGrooveTrackSwing(index, Number(e.target.value))}>
+        {options.map((value) => <option key={value} value={value}>{value} %</option>)}
+      </select>
+      <Info text={t('grooveTrackSwingInfo')} label={t('grooveTrackSwing')} />
+    </div>
+  )
+}
+
 function GrooveBar() {
   const t = useT()
   const selected = useStore((s) => s.grooveTrack)
@@ -358,6 +376,7 @@ function GrooveBar() {
         <PluginWarning sound={kit} />
         <PluginEditorButton channelId="groove:drums" sound={kit} />
       </div>
+      <TrackSwing index={selected} />
       <AddMenu
         id="add-groove-track" label={t('grooveAddTrack')} disabled={full} title={t('grooveTrackLimit').replace('{n}', String(MAX_GROOVE_TRACKS))}
         choices={[{ label: t('grooveAddSynth'), onPick: () => addGrooveTrackOf('synth') }, { label: t('grooveAddDrum'), onPick: () => addGrooveTrackOf('drums') }]}

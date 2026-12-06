@@ -6,7 +6,7 @@ import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, valid
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
   addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
-  selectPart, setPartLength, setRepeats, setStepNotes, setStepOptions, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type StepOptions, type GrooveTrack,
+  selectPart, setPartLength, setRepeats, setStepNotes, setStepOptions, setTrackSwing, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type StepOptions, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { repeatVelocity } from '../core/pressure'
@@ -1418,6 +1418,13 @@ export function setGrooveStepOptions(options: StepOptions) {
   const state = get()
   if (state.grooveStep === null) return
   const groove = setStepOptions(state.groove, state.grooveTrack, state.grooveStep, options)
+  if (groove !== state.groove) editGroove(groove)
+}
+
+/** A track's own swing, 50 (straight) to 75. One undo step. */
+export function setGrooveTrackSwing(index: number, swing: number) {
+  const state = get()
+  const groove = setTrackSwing(state.groove, index, swing)
   if (groove !== state.groove) editGroove(groove)
 }
 
