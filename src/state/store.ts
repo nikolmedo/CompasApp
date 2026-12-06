@@ -231,7 +231,8 @@ export function withDrumKnobs(groove: Groove, padsVolume: number): Groove {
 
 /** A new Groove pattern: the synth tracks start on the loop's default sounds with their recommended knobs, the drum tracks on the kit's. */
 export function defaultGroove(): Groove {
-  const groove = newGroove(['epiano', 'subbass', 'pluck'])
+  // Each new song rolls its step probabilities its own way; the seed is saved with it, so it keeps them.
+  const groove = newGroove(['epiano', 'subbass', 'pluck'], '808', Math.floor(Math.random() * 2 ** 32))
   return groove.tracks.reduce((next, track, index) => mapTrackKnobs(next, index, () => grooveDefaultKnobs(groove, track)), groove)
 }
 

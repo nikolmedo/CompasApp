@@ -1,6 +1,6 @@
 import { padColorsOf, padNameOf } from '../audio/sounds'
 import { CHORD_ROLE_COLORS, GROOVE_SYNTH_COLORS, PAD_LIGHT_OFF } from '../core/display'
-import { PAGE_STEPS, stepsOf as grooveSteps, type Groove } from '../core/groove'
+import { PAGE_STEPS, stepsOf as grooveSteps, trackLength, type Groove } from '../core/groove'
 import { drumSteps, type LoopNote } from '../core/loop'
 import { chordPad, noteLabel, type ScaleId } from '../core/theory'
 import { drumTrack, loopBeats, type PadPlay, type State } from './store'
@@ -55,8 +55,12 @@ export function grooveTrackColor(groove: Groove, index: number): number {
   return GROOVE_SYNTH_COLORS[groove.tracks.filter((t) => t.kind === 'synth').indexOf(track) % GROOVE_SYNTH_COLORS.length]
 }
 
+/** The picked track's steps on the shown page; a step past the track's own length is silent, so it shows dark. */
 const grooveCells = (context: PadContext) =>
-  PADS.map((pad) => grooveSteps(context.groove, context.grooveTrack)[context.groovePage * PAGE_STEPS + pad] ?? null)
+  PADS.map((pad) => {
+    const step = context.groovePage * PAGE_STEPS + pad
+    return step < trackLength(context.groove, context.grooveTrack) ? grooveSteps(context.groove, context.grooveTrack)[step] ?? null : null
+  })
 
 const stepsOf = (context: PadContext) => drumSteps(context.drumNotes, context.stepPad, context.stepBar, context.loopBeats)
 

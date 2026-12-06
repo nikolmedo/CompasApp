@@ -6,7 +6,7 @@ import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, valid
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
   addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
-  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
+  selectPart, setPartLength, setRepeats, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, trackLength, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type StepOptions, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { repeatVelocity } from '../core/pressure'
@@ -792,7 +792,8 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
   const first = Math.ceil(Math.max(0, from) * 4 - 1e-9)
   const last = until * 4
   for (let step = first; step < last; step++) {
-    const at = positionAt(groove, step, state.grooveMode)
+    // The pads show the picked track, so the light walks its own steps.
+    const at = positionAt(groove, step, state.grooveMode, state.grooveTrack)
     if (at.part === groove.part && Math.floor(at.step / PAGE_STEPS) === state.groovePage) flash('pad', at.step % PAGE_STEPS, timeAt(step / 4), 0.09)
   }
   // Song mode moves the mix to each part's knobs where that part starts, before its notes are scheduled.
@@ -816,7 +817,8 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
     moveMix(event.step)
     // A note just recorded live is already sounding.
     if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
-    const time = timeAt(event.step / 4)
+    // `at` carries a ratchet's later hits within the step.
+    const time = timeAt(event.at / 4)
     if (event.track.kind === 'drums') {
       const hit = catchUp(time, DRUM_GRACE, now)
       const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part)
@@ -1422,8 +1424,8 @@ function grooveKeyDown(id: string, played: number[], velocity: number) {
   if (!state.recording || !state.playing || state.countingIn) return
   const beat = beatAt(audioTime())
   const absolute = Math.round(beat * 4)
-  // In Song mode the note goes into the part playing at that step.
-  const { part, step: at } = positionAt(state.groove, absolute, state.grooveMode)
+  // In Song mode the note goes into the part playing at that step, on the track's own step.
+  const { part, step: at } = positionAt(state.groove, absolute, state.grooveMode, index)
   // Keys pressed together land as one chord on the same step.
   const existing = chord ? stepsOf(state.groove, index, part)[at]?.notes ?? [] : []
   set({ groove: setStepNotes(state.groove, index, at, [...existing, ...notes], velocity, 1, part) })
@@ -1449,7 +1451,7 @@ function groovePadDown(pad: number, velocity: number) {
   const index = state.grooveTrack
   const track = state.groove.tracks[index]
   const step = state.groovePage * PAGE_STEPS + pad
-  if (!track || step >= partLength(state.groove)) return
+  if (!track || step >= trackLength(state.groove, index)) return
   set((s) => ({ activePads: [...s.activePads.filter((p) => p !== pad), pad] }))
   if (track.kind === 'drums') return grooveCell(index, step, velocity)
   padHold = { step, entered: false }
@@ -1481,7 +1483,7 @@ function groovePadUp(pad: number) {
 export function grooveCell(index: number, step: number, velocity = 0.8) {
   const state = get()
   const track = state.groove.tracks[index]
-  if (!track || step >= partLength(state.groove)) return
+  if (!track || step >= trackLength(state.groove, index)) return
   if (track.kind === 'drums') {
     const groove = toggleHit(state.groove, index, step, velocity)
     const on = Boolean(stepsOf(groove, index)[step])
@@ -1507,6 +1509,38 @@ export function toggleGrooveSplit() {
   const state = get()
   if (state.grooveStep === null) return
   const groove = toggleSplit(state.groove, state.grooveTrack, state.grooveStep)
+  if (groove !== state.groove) editGroove(groove)
+}
+
+/** Picks a filled or empty step of any track without changing it, for its options (a right-click on the grid). */
+export function pickGrooveStep(index: number, step: number) {
+  const state = get()
+  if (!state.groove.tracks[index] || step >= trackLength(state.groove, index)) return
+  set({ grooveTrack: index, grooveStep: step, groovePage: Math.floor(step / PAGE_STEPS) })
+}
+
+/** Sets the picked step's probability, ratchet or accent. One undo step. */
+export function setGrooveStepOptions(options: StepOptions) {
+  const state = get()
+  if (state.grooveStep === null) return
+  const groove = setStepOptions(state.groove, state.grooveTrack, state.grooveStep, options)
+  if (groove !== state.groove) editGroove(groove)
+}
+
+/** The steps a track loops on; 64 or more plays each part's whole length. One undo step. */
+export function setGrooveTrackLength(index: number, length: number) {
+  const state = get()
+  const groove = setTrackLength(state.groove, index, length)
+  if (groove === state.groove) return
+  editGroove(groove)
+  // A picked step the track no longer plays is let go.
+  if (state.grooveStep !== null && index === state.grooveTrack && state.grooveStep >= trackLength(groove, index)) set({ grooveStep: null })
+}
+
+/** A track's own swing, 50 (straight) to 75. One undo step. */
+export function setGrooveTrackSwing(index: number, swing: number) {
+  const state = get()
+  const groove = setTrackSwing(state.groove, index, swing)
   if (groove !== state.groove) editGroove(groove)
 }
 
@@ -1612,7 +1646,7 @@ export const toggleGrooveFollow = () => set({ grooveFollow: !get().grooveFollow 
  * mode the part being edited) moves with it; called from the view's animation frame, so it changes what is shown
  * when the step is heard, not when it is scheduled ahead.
  */
-export function grooveNow(): { part: number; step: number; slot: number } | null {
+export function grooveNow(): { part: number; step: number; slot: number; tracks: number[] } | null {
   const state = get()
   if (!state.playing || state.view !== 'groove') return null
   const beat = positionBeats()
@@ -1623,7 +1657,8 @@ export function grooveNow(): { part: number; step: number; slot: number } | null
     if (at.part !== state.groove.part) set({ groove: { ...state.groove, part: at.part }, groovePage: page })
     else if (page !== state.groovePage) set({ groovePage: page })
   }
-  return at
+  // Each row's own step: a track shorter than the part loops on its own length.
+  return { ...at, tracks: state.groove.tracks.map((_, index) => positionAt(state.groove, Math.floor(beat * 4), state.grooveMode, index).step) }
 }
 
 export function setGrooveKit(kit: string) {
@@ -2231,7 +2266,7 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
       const change = changes.shift()!
       applyGrooveMix(renderer, state, change.part, Math.max(0, lead + change.step * stepSeconds - MIX_LEAD))
     }
-    const time = lead + event.step * stepSeconds
+    const time = lead + event.at * stepSeconds
     const index = groove.tracks.indexOf(event.track)
     if (event.track.kind === 'drums') {
       // The player's own audio file on a pad wins over the kit, as it does live (`Engine.drum`).
