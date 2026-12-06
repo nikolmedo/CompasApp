@@ -38,6 +38,11 @@ describe('identity', () => {
     expect(parseIdentityReply([0xf0, 0x47, 0x00, 0x5d, 0x19, 0x00, 0x00, 0xf7])).toBeNull()
     expect(parseIdentityReply([...reply.slice(0, 10), 0x90, ...reply.slice(11)])).toBeNull()
     expect(parseIdentityReply([])).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, 14))).toBeNull()
+    expect(parseIdentityReply([...reply.slice(0, 10), 0x80, ...reply.slice(11)])).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, -1))).toBeNull()
+    expect(() => parseIdentityReply(new Array(3000).fill(0x41))).not.toThrow()
+    expect(parseIdentityReply(new Array(3000).fill(0x41))).toBeNull()
   })
 })
 
@@ -192,6 +197,12 @@ describe('midi mapping', () => {
     for (const name of ['MPK mini IV', 'MIDIOUT2 (MPK mini IV)', 'MPK Mini IV DAW Port', 'MPK mini 3', '']) expect(isOpenMpk4(name)).toBe(false)
     expect(isScreenPort('OPEN MPK4')).toBe(false)
     expect(isScreenPort('MIDIOUT2 (MPK mini IV)')).toBe(true)
+    expect(isScreenPort('MPK mini IV DAW Port')).toBe(true)
+    expect(isScreenPort('MIDI Port (OPEN MPK4)')).toBe(false)
+    expect(isScreenPort('MIDIOUT5 (MPK mini IV)')).toBe(false)
+    expect(portRole('MIDIOUT2 (MPK mini IV)')).toBe('control')
+    expect(portRole('MPK mini IV DAW Port')).toBe('control')
+    expect(portRole('MIDIOUT5 (MPK mini IV)')).toBe('din')
   })
 
   it('routes notes to pads or keys and decodes knobs', () => {

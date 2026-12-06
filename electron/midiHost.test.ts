@@ -60,6 +60,23 @@ describe('identity request', () => {
   })
 })
 
+describe('identity request guard probes', () => {
+  const request = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]
+
+  it('still needs an open port and a numeric delay', () => {
+    expect(sendCommand(open, 'out:Other#0', request, 0)).toBeNull()
+    expect(sendCommand(open, DAW, request, Number.NaN)).toBeNull()
+  })
+
+  it('refuses other universal messages and malformed look-alikes', () => {
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7f, 0x7f, 0x04, 0x01, 0x7f, 0x7f, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf0, 0xf7])).toBe(false)
+    expect(isAllowedMessage(['240', 126, 127, 6, 1, 247])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7, 0x00])).toBe(false)
+  })
+})
+
 describe('sendCommand', () => {
   it('writes the helper line for an open output, the delay rounded and clamped', () => {
     expect(sendCommand(open, DAW, [0x96, 9, 0x7f], 12.4)).toBe(`send ${DAW} 12 96097f`)
