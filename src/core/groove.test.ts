@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest'
+import { grooveEvents, heldNotes, newGroove, setStepNotes, setStepOptions, sharedNotes, stepsOf, toggleHit, validateGroove, type Groove } from './groove'
+import { ACCENT_BOOST } from './grooveSteps'
+
+/** Events as plain tuples, so a whole song's output reads in one assertion. */
+const tuples = (groove: Groove, from: number, to: number, mode: 'part' | 'song') =>
+  grooveEvents(groove, from, to, mode).map((e) => `${e.step} ${e.track.id} ${e.part} ${e.notes.join('+')} ${e.velocity} ${e.gate}`)
+
+const row = (filled: Record<number, unknown>) => Array.from({ length: 64 }, (_, i) => filled[i] ?? null)
+
+/** A song as saved before step options, track swing and track length existed: no seed, no new fields. */
+const OLD_SONG = {
+  kit: '808',
+  tracks: [
+    { id: 'drum1', kind: 'drums', pad: 0, sound: '', muted: false },
+    { id: 'drum2', kind: 'drums', pad: 1, sound: '', muted: false },
+    { id: 'synth1', kind: 'synth', pad: 0, sound: 'epiano', muted: false },
+  ],
+  parts: [
+    {
+      name: 'A',
+      length: 16,
+      steps: [
+        row({ 0: { notes: [], velocity: 0.9, gate: 1 }, 8: { notes: [], velocity: 0.7, gate: 1 } }),
+        row({ 4: { notes: [], velocity: 0.8, gate: 1 }, 12: { notes: [], velocity: 0.8, gate: 1 } }),
+        row({ 0: { notes: [60, 64], velocity: 0.6, gate: 2 }, 1: { notes: [64, 67], velocity: 0.8, gate: 1 }, 6: { notes: [62], velocity: 0.5, gate: 1 }, 7: { notes: [62], velocity: 0.5, gate: 1, split: true }, 15: { notes: [55], velocity: 0.8, gate: 4 } }),
+      ],
+      knobs: [null, null, null],
+    },
+    {
+      name: 'B',
+      length: 32,
+      steps: [
+        row({ 0: { notes: [], velocity: 1, gate: 1 }, 20: { notes: [], velocity: 0.5, gate: 1 } }),
+        row({}),
+        row({ 2: { notes: [48], velocity: 0.7, gate: 3 }, 3: { notes: [48], velocity: 0.7, gate: 1 }, 31: { notes: [50], velocity: 0.8, gate: 1 } }),
+      ],
+      knobs: [null, null, null],
+    },
+  ],
+  part: 1,
+  song: [{ part: 0, repeats: 2 }, { part: 1, repeats: 1 }],
+}
+
+describe('songs saved before step options', () => {
+  it('load and play the same events as before', () => {
+    const groove = validateGroove(JSON.parse(JSON.stringify(OLD_SONG)))!
+    expect(groove).not.toBeNull()
+    expect(tuples(groove, 0, 128, 'song')).toMatchInlineSnapshot(`
+      [
+        "0 drum1 0 0 0.9 1",
+        "0 synth1 0 60+64 0.6 2",
+        "1 synth1 0 67 0.8 1",
+        "4 drum2 0 1 0.8 1",
+        "6 synth1 0 62 0.5 1",
+        "7 synth1 0 62 0.5 1",
+        "8 drum1 0 0 0.7 1",
+        "12 drum2 0 1 0.8 1",
+        "15 synth1 0 55 0.8 4",
+        "16 drum1 0 0 0.9 1",
+        "16 synth1 0 60+64 0.6 2",
+        "17 synth1 0 67 0.8 1",
+        "20 drum2 0 1 0.8 1",
+        "22 synth1 0 62 0.5 1",
+        "23 synth1 0 62 0.5 1",
+        "24 drum1 0 0 0.7 1",
+        "28 drum2 0 1 0.8 1",
+        "31 synth1 0 55 0.8 4",
+        "32 drum1 1 0 1 1",
+        "34 synth1 1 48 0.7 2",
+        "52 drum1 1 0 0.5 1",
+        "63 synth1 1 50 0.8 1",
+        "64 drum1 0 0 0.9 1",
+        "64 synth1 0 60+64 0.6 2",
+        "65 synth1 0 67 0.8 1",
+        "68 drum2 0 1 0.8 1",
+        "70 synth1 0 62 0.5 1",
+        "71 synth1 0 62 0.5 1",
+        "72 drum1 0 0 0.7 1",
+        "76 drum2 0 1 0.8 1",
+        "79 synth1 0 55 0.8 4",
+        "80 drum1 0 0 0.9 1",
+        "80 synth1 0 60+64 0.6 2",
+        "81 synth1 0 67 0.8 1",
+        "84 drum2 0 1 0.8 1",
+        "86 synth1 0 62 0.5 1",
+        "87 synth1 0 62 0.5 1",
+        "88 drum1 0 0 0.7 1",
+        "92 drum2 0 1 0.8 1",
+        "95 synth1 0 55 0.8 4",
+        "96 drum1 1 0 1 1",
+        "98 synth1 1 48 0.7 2",
+        "116 drum1 1 0 0.5 1",
+        "127 synth1 1 50 0.8 1",
+      ]
+    `)
+    // No step options: every event starts on its step.
+    expect(grooveEvents(groove, 0, 128, 'song').every((e) => e.at === e.step)).toBe(true)
+    expect(groove.seed).toBe(1)
+    expect(tuples(groove, 0, 64, 'part')).toMatchInlineSnapshot(`
+      [
+        "0 drum1 1 0 1 1",
+        "2 synth1 1 48 0.7 2",
+        "20 drum1 1 0 0.5 1",
+        "31 synth1 1 50 0.8 1",
+        "32 drum1 1 0 1 1",
+        "34 synth1 1 48 0.7 2",
+        "52 drum1 1 0 0.5 1",
+        "63 synth1 1 50 0.8 1",
+      ]
+    `)
+  })
+})
+
+const fresh = (seed = 7) => newGroove(['epiano'], '808', seed)
+const KICK = 0
+const SYNTH = 4
+
+describe('step probability', () => {
+  it('never plays a step at 0 % and always plays one at 100 %', () => {
+    let groove = toggleHit(toggleHit(fresh(), KICK, 0), 1, 4)
+    groove = setStepOptions(groove, KICK, 0, { probability: 0 })
+    groove = setStepOptions(groove, 1, 4, { probability: 100 })
+    const events = grooveEvents(groove, 0, 16 * 50, 'part')
+    expect(events.filter((e) => e.track.id === 'drum1')).toEqual([])
+    expect(events.filter((e) => e.track.id === 'drum2').map((e) => e.step)).toEqual(Array.from({ length: 50 }, (_, pass) => pass * 16 + 4))
+  })
+
+  it('rolls the same way for the same seed and window, and differently between passes', () => {
+    let groove = setStepNotes(fresh(), SYNTH, 3, [60])
+    groove = setStepOptions(groove, SYNTH, 3, { probability: 50 })
+    const steps = (g: Groove) => grooveEvents(g, 0, 16 * 64, 'part').map((e) => e.step)
+    const played = steps(groove)
+    expect(steps(groove)).toEqual(played)
+    // Some passes play it and some do not.
+    expect(played.length).toBeGreaterThan(10)
+    expect(played.length).toBeLessThan(54)
+    // Another seed gives another pattern.
+    expect(steps({ ...groove, seed: 8 })).not.toEqual(played)
+    // Scheduling a sixteenth at a time gives what one long window gives, as the live scheduler and the WAV export do.
+    const oneByOne = Array.from({ length: 16 * 64 }, (_, s) => grooveEvents(groove, s, s + 1, 'part')).flat().map((e) => e.step)
+    expect(oneByOne).toEqual(played)
+  })
+
+  it('keeps the options when the step gets new notes, and stores only what differs from the default', () => {
+    let groove = setStepNotes(fresh(), SYNTH, 0, [60])
+    groove = setStepOptions(groove, SYNTH, 0, { probability: 40, ratchet: 3, accent: true })
+    groove = setStepNotes(groove, SYNTH, 0, [62], 0.5, 2)
+    expect(stepsOf(groove, SYNTH)[0]).toEqual({ notes: [62], velocity: 0.5, gate: 2, probability: 40, ratchet: 3, accent: true })
+    groove = setStepOptions(groove, SYNTH, 0, { probability: 100, ratchet: 1, accent: false })
+    expect(stepsOf(groove, SYNTH)[0]).toEqual({ notes: [62], velocity: 0.5, gate: 2 })
+    // An empty step has nothing to set.
+    expect(setStepOptions(groove, SYNTH, 5, { accent: true })).toBe(groove)
+  })
+
+  it('survives a save, brought back into range', () => {
+    let groove = toggleHit(fresh(), KICK, 0)
+    groove = setStepOptions(groove, KICK, 0, { probability: 30, ratchet: 2, accent: true })
+    const saved = JSON.parse(JSON.stringify(groove))
+    expect(validateGroove(saved)?.parts[0].steps[KICK][0]).toEqual({ notes: [], velocity: 0.8, gate: 1, probability: 30, ratchet: 2, accent: true })
+    expect(validateGroove(saved)?.seed).toBe(7)
+    saved.parts[0].steps[KICK][0] = { notes: [], velocity: 0.8, gate: 1, probability: 140, ratchet: 9, accent: 'yes' }
+    saved.seed = 'x'
+    expect(validateGroove(saved)?.parts[0].steps[KICK][0]).toEqual({ notes: [], velocity: 0.8, gate: 1, ratchet: 4 })
+    expect(validateGroove(saved)?.seed).toBe(1)
+  })
+})
+
+describe('ratchet', () => {
+  it('splits a drum hit into equal hits within its step', () => {
+    const groove = setStepOptions(toggleHit(fresh(), KICK, 2), KICK, 2, { ratchet: 3 })
+    const events = grooveEvents(groove, 0, 16, 'part')
+    expect(events.map((e) => [e.step, e.at, e.gate])).toEqual([[2, 2, 1 / 3], [2, 2 + 1 / 3, 1 / 3], [2, 2 + 2 / 3, 1 / 3]])
+  })
+
+  it('splits a synth step into equal hits within its gate', () => {
+    let groove = setStepNotes(fresh(), SYNTH, 0, [60, 64], 0.8, 2)
+    groove = setStepOptions(groove, SYNTH, 0, { ratchet: 2 })
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.at, e.notes, e.gate])).toEqual([[0, [60, 64], 1], [1, [60, 64], 1]])
+  })
+
+  it('never ties: a ratcheted step plays again, and the step after it does not hold its notes', () => {
+    let groove = setStepNotes(fresh(), SYNTH, 0, [60])
+    groove = setStepNotes(groove, SYNTH, 1, [60])
+    groove = setStepNotes(groove, SYNTH, 2, [60])
+    groove = setStepOptions(groove, SYNTH, 1, { ratchet: 2 })
+    const row = stepsOf(groove, SYNTH)
+    expect(heldNotes(row, 1)).toEqual([])
+    expect(sharedNotes(row, 1)).toEqual([])
+    expect(heldNotes(row, 2)).toEqual([])
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.at, e.gate])).toEqual([[0, 1], [1, 0.5], [1.5, 0.5], [2, 1]])
+  })
+})
+
+describe('probability and ties', () => {
+  it('a step that may not play never ties, either way', () => {
+    let groove = setStepNotes(fresh(), SYNTH, 0, [60])
+    groove = setStepNotes(groove, SYNTH, 1, [60])
+    groove = setStepNotes(groove, SYNTH, 2, [60])
+    groove = setStepOptions(groove, SYNTH, 1, { probability: 100 })
+    // At 100 % the step is a plain step and still holds.
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.step, e.gate])).toEqual([[0, 3]])
+    groove = setStepOptions(groove, SYNTH, 1, { probability: 99 })
+    expect(heldNotes(stepsOf(groove, SYNTH), 1)).toEqual([])
+    expect(heldNotes(stepsOf(groove, SYNTH), 2)).toEqual([])
+  })
+})
+
+describe('accent', () => {
+  it(`adds ${Math.round(ACCENT_BOOST * 127)} of 127 to the velocity, never past full`, () => {
+    let groove = setStepNotes(toggleHit(fresh(), KICK, 0, 0.5), SYNTH, 1, [60], 0.95)
+    groove = setStepOptions(setStepOptions(groove, KICK, 0, { accent: true }), SYNTH, 1, { accent: true })
+    const [kick, note] = grooveEvents(groove, 0, 16, 'part')
+    expect(kick.velocity).toBeCloseTo(0.5 + 25 / 127)
+    expect(note.velocity).toBe(1)
+  })
+})

@@ -6,7 +6,7 @@ import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, valid
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
   addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
-  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
+  selectPart, setPartLength, setRepeats, setStepNotes, setStepOptions, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type StepOptions, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
 import { repeatVelocity } from '../core/pressure'
@@ -813,7 +813,8 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
     moveMix(event.step)
     // A note just recorded live is already sounding.
     if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
-    const time = timeAt(event.step / 4)
+    // `at` carries a ratchet's later hits within the step.
+    const time = timeAt(event.at / 4)
     if (event.track.kind === 'drums') {
       const hit = catchUp(time, DRUM_GRACE, now)
       const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part)
@@ -1402,6 +1403,21 @@ export function toggleGrooveSplit() {
   const state = get()
   if (state.grooveStep === null) return
   const groove = toggleSplit(state.groove, state.grooveTrack, state.grooveStep)
+  if (groove !== state.groove) editGroove(groove)
+}
+
+/** Picks a filled or empty step of any track without changing it, for its options (a right-click on the grid). */
+export function pickGrooveStep(index: number, step: number) {
+  const state = get()
+  if (!state.groove.tracks[index] || step >= partLength(state.groove)) return
+  set({ grooveTrack: index, grooveStep: step, groovePage: Math.floor(step / PAGE_STEPS) })
+}
+
+/** Sets the picked step's probability, ratchet or accent. One undo step. */
+export function setGrooveStepOptions(options: StepOptions) {
+  const state = get()
+  if (state.grooveStep === null) return
+  const groove = setStepOptions(state.groove, state.grooveTrack, state.grooveStep, options)
   if (groove !== state.groove) editGroove(groove)
 }
 
@@ -2104,7 +2120,7 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
       const change = changes.shift()!
       applyGrooveMix(renderer, state, change.part, Math.max(0, lead + change.step * stepSeconds - MIX_LEAD))
     }
-    const time = lead + event.step * stepSeconds
+    const time = lead + event.at * stepSeconds
     const index = groove.tracks.indexOf(event.track)
     if (event.track.kind === 'drums') {
       // The player's own audio file on a pad wins over the kit, as it does live (`Engine.drum`).

@@ -3,6 +3,7 @@ import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames, soundName } from '../
 import { cssColor } from '../core/display'
 import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
 import { userSound } from '../core/userSounds'
+import { MAX_RATCHET } from '../core/grooveSteps'
 import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, heldNotes, sharedNotes, grooveSolo, grooveTrackSilent, type GrooveStep } from '../core/groove'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
@@ -10,7 +11,7 @@ import { grooveTrackColor } from '../state/padLook'
 import {
   addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
-  setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
+  pickGrooveStep, setGrooveStepOptions, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
@@ -303,6 +304,35 @@ function SplitButton({ picked, steps }: { picked: number | null; steps: (GrooveS
   )
 }
 
+/** Chances the picker offers; a value saved outside them is listed too while that step is picked. */
+const CHANCES = [100, 90, 75, 66, 50, 33, 25, 10, 0]
+
+/** Probability, ratchet and accent of the picked step, any track's (a right-click picks a drum step). */
+function StepOptionsBar({ cell }: { cell: GrooveStep | null }) {
+  const t = useT()
+  const chance = cell?.probability ?? 100
+  const ratchet = cell?.ratchet ?? 1
+  const chances = CHANCES.includes(chance) ? CHANCES : [...CHANCES, chance].sort((a, b) => b - a)
+  return (
+    <div className="seq-field">
+      <span>{t('grooveChance')}</span>
+      <select aria-label={t('grooveChance')} disabled={!cell} value={chance} onChange={(e) => setGrooveStepOptions({ probability: Number(e.target.value) })}>
+        {chances.map((value) => <option key={value} value={value}>{value} %</option>)}
+      </select>
+      <span>{t('grooveRatchet')}</span>
+      <div className="segmented" role="group" aria-label={t('grooveRatchet')}>
+        {Array.from({ length: MAX_RATCHET }, (_, i) => i + 1).map((value) => (
+          <button key={value} type="button" disabled={!cell} aria-pressed={ratchet === value} onClick={() => setGrooveStepOptions({ ratchet: value })}>{value}</button>
+        ))}
+      </div>
+      <button type="button" className={`small${cell?.accent ? ' on' : ''}`} disabled={!cell} aria-pressed={Boolean(cell?.accent)} onClick={() => setGrooveStepOptions({ accent: !cell?.accent })}>
+        {t('grooveAccent')}
+      </button>
+      <Info text={t('grooveStepOptionsInfo')} label={t('grooveChance')} />
+    </div>
+  )
+}
+
 function GrooveBar() {
   const t = useT()
   const selected = useStore((s) => s.grooveTrack)
@@ -333,6 +363,7 @@ function GrooveBar() {
         choices={[{ label: t('grooveAddSynth'), onPick: () => addGrooveTrackOf('synth') }, { label: t('grooveAddDrum'), onPick: () => addGrooveTrackOf('drums') }]}
       />
       <span className="grow" />
+      <StepOptionsBar cell={picked === null ? null : steps[picked] ?? null} />
       <SplitButton picked={picked} steps={steps} />
       <button type="button" disabled={picked === null || !steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
       <button type="button" disabled={steps.every((step) => step === null)} onClick={() => clearGrooveTrack(selected)}>{t('grooveClearTrack')}</button>
@@ -408,7 +439,7 @@ export function Groove() {
   const from = Math.floor((page * PAGE_STEPS) / shown) * shown
   const drumNames = padNames(kitById(groove.kit))
   const empty = groove.tracks.every((_, index) => stepsOf(groove, index).every((step) => step === null))
-  const hint = picked !== null ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : t(empty ? 'grooveEmpty' : 'grooveHint')
+  const hint = picked !== null && groove.tracks[selected]?.kind === 'synth' ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : t(empty ? 'grooveEmpty' : 'grooveHint')
   let synth = 0
   let drums = 0
   const drumTracks = groove.tracks.filter((track) => track.kind === 'drums').length
@@ -496,11 +527,18 @@ export function Groove() {
                           aria-pressed={Boolean(cell)}
                           aria-label={`${names[index]} ${step + 1}${cell && track.kind === 'synth' ? `: ${notesOf(step)}` : ''}`}
                           title={cell && track.kind === 'synth' ? notesOf(step) : undefined}
+                          // A step that may not play is drawn fainter, the less likely the fainter.
+                          style={cell?.probability !== undefined ? { opacity: 0.35 + (0.65 * cell.probability) / 100 } : undefined}
                           onClick={() => grooveCell(index, step)}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            pickGrooveStep(index, step)
+                          }}
                         >
                           {track.kind === 'synth' && cell && !link.tie && (
                             <span>{cell.notes.length > 1 ? `${noteLabel(cell.notes[0])}+${cell.notes.length - 1}` : noteLabel(cell.notes[0])}</span>
                           )}
+                          {cell && (cell.accent || cell.ratchet) && <span>{`${cell.accent ? '>' : ''}${cell.ratchet ? `×${cell.ratchet}` : ''}`}</span>}
                         </button>
                         )
                       })}

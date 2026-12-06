@@ -12,6 +12,8 @@
  * a copy of the current one's, and sync copies them to every part on request.
  */
 
+import { accented, DEFAULT_SEED, MAX_RATCHET, neverTies, ratchetHits, stepPlays } from './grooveSteps'
+
 /** Steps stored per track in each part. The part's length decides how many of them play. */
 export const GROOVE_STEPS = 64
 export const GROOVE_LENGTHS = [16, 32, 64] as const
@@ -29,6 +31,7 @@ const MAX_NAME = 16
 const START_PADS = [0, 1, 2, 4]
 const LAYER_KNOB_COUNT = 7
 
+
 export interface GrooveStep {
   /** Synth notes, sorted. Empty for a drum hit. */
   notes: number[]
@@ -40,7 +43,16 @@ export interface GrooveStep {
    * consecutive steps is held across them.
    */
   split?: boolean
+  /** Chance it plays on a pass, 0-100; absent means 100. Rolled per pass from the song's `seed` (`stepPlays`). */
+  probability?: number
+  /** Equal hits the step is split into within its gate, 2-4; absent means one. */
+  ratchet?: number
+  /** Plays louder (`ACCENT_BOOST`). */
+  accent?: boolean
 }
+
+/** The options a step may carry besides its notes; a value equal to the default is not stored. */
+export type StepOptions = Pick<GrooveStep, 'probability' | 'ratchet' | 'accent'>
 
 export interface GrooveTrack {
   id: string
@@ -79,6 +91,8 @@ export interface Groove {
   part: number
   /** The arrangement Song mode plays, then starts over. Never empty. */
   song: SongSlot[]
+  /** Seeds every step's probability roll, so a song plays the same passes live, in the export and after a reload. */
+  seed: number
 }
 
 /** Part loops the part being edited; Song walks the arrangement. */
@@ -91,12 +105,12 @@ const copyKnobs = (knobs: (number[] | null)[]) => knobs.map((values) => (values 
 /** A, B, C...: the first letter no part is named yet. */
 const freeName = (parts: GroovePart[]) => 'ABCDEFGH'.split('').find((letter) => !parts.some((part) => part.name === letter)) ?? String(parts.length + 1)
 
-export function newGroove(synthSounds: string[], kit = '808'): Groove {
+export function newGroove(synthSounds: string[], kit = '808', seed = DEFAULT_SEED): Groove {
   const tracks = [
     ...START_PADS.map((pad, i): GrooveTrack => ({ id: `drum${i + 1}`, kind: 'drums', pad, sound: '', muted: false })),
     ...synthSounds.map((sound, i): GrooveTrack => ({ id: `synth${i + 1}`, kind: 'synth', pad: 0, sound, muted: false })),
   ]
-  return { kit, tracks, parts: [{ name: 'A', length: 16, steps: emptyRows(tracks.length), knobs: noKnobs(tracks.length) }], part: 0, song: [{ part: 0, repeats: 1 }] }
+  return { kit, tracks, parts: [{ name: 'A', length: 16, steps: emptyRows(tracks.length), knobs: noKnobs(tracks.length) }], part: 0, song: [{ part: 0, repeats: 1 }], seed }
 }
 
 export const currentPart = (groove: Groove): GroovePart => groove.parts[groove.part]
@@ -197,18 +211,47 @@ export function toggleHit(groove: Groove, index: number, step: number, velocity 
   return setStep(groove, index, step, on ? null : { notes: [], velocity, gate: 1 })
 }
 
-/** Puts a note or a chord on a synth step, by default in the part being edited; no notes clears the step. */
-export function setStepNotes(groove: Groove, index: number, step: number, notes: number[], velocity = 0.8, gate = 1, part = groove.part): Groove {
-  const sorted = [...new Set(notes)].sort((a, b) => a - b)
-  const split = stepsOf(groove, index, part)[step]?.split
-  return setStep(groove, index, step, sorted.length ? { notes: sorted, velocity, gate, ...(split ? { split } : {}) } : null, part)
+/** A step's split and options, to carry over when its notes change. */
+function keptOf(cell: GrooveStep | null | undefined): Omit<GrooveStep, 'notes' | 'velocity' | 'gate'> {
+  if (!cell) return {}
+  const { notes: _notes, velocity: _velocity, gate: _gate, ...kept } = cell
+  return kept
 }
 
-/** The nearest step before `step` in a part's row that holds something, if its notes still sound at `step`. */
+/** Puts a note or a chord on a synth step, by default in the part being edited; no notes clears the step. Split and the step options stay. */
+export function setStepNotes(groove: Groove, index: number, step: number, notes: number[], velocity = 0.8, gate = 1, part = groove.part): Groove {
+  const sorted = [...new Set(notes)].sort((a, b) => a - b)
+  const kept = keptOf(stepsOf(groove, index, part)[step])
+  return setStep(groove, index, step, sorted.length ? { notes: sorted, velocity, gate, ...kept } : null, part)
+}
+
+/** Only the options that differ from the default, in range: what a step stores. */
+function cleanOptions(options: Record<string, unknown>): StepOptions {
+  const out: StepOptions = {}
+  if (finite(options.probability) && options.probability < 100) out.probability = Math.round(clamp(options.probability, 0, 100))
+  if (finite(options.ratchet) && options.ratchet > 1) out.ratchet = Math.round(clamp(options.ratchet, 1, MAX_RATCHET))
+  if (options.accent === true) out.accent = true
+  return out
+}
+
+/** Changes a filled step's probability, ratchet or accent, by default in the part being edited; an empty step is left alone. */
+export function setStepOptions(groove: Groove, index: number, step: number, options: StepOptions, part = groove.part): Groove {
+  const cell = stepsOf(groove, index, part)[step]
+  if (!cell) return groove
+  const { probability, ratchet, accent, ...rest } = cell
+  const next = cleanOptions({ ...cell, ...options })
+  if (next.probability === probability && next.ratchet === ratchet && next.accent === accent) return groove
+  return setStep(groove, index, step, { ...rest, ...next }, part)
+}
+
+/**
+ * The nearest step before `step` in a part's row that holds something, if its notes still sound at `step`. A step
+ * that may play differently from pass to pass (ratchet, probability) holds nothing into the next one.
+ */
 function soundingBefore(row: (GrooveStep | null)[], step: number): GrooveStep | null {
   for (let back = 1; back <= step; back++) {
     const cell = row[step - back]
-    if (cell) return cell.gate >= back ? cell : null
+    if (cell) return cell.gate >= back && !neverTies(cell) ? cell : null
   }
   return null
 }
@@ -222,10 +265,13 @@ export function heldNotes(row: (GrooveStep | null)[], step: number): number[] {
   return row[step]?.split ? [] : sharedNotes(row, step)
 }
 
-/** The notes of a synth step that the step before it still sounds, split or not: what Split and Tie act on. */
+/**
+ * The notes of a synth step that the step before it still sounds, split or not: what Split and Tie act on. A ratcheted
+ * step, or one that may not play, never ties, so the grid draws what is heard whatever the rolls.
+ */
 export function sharedNotes(row: (GrooveStep | null)[], step: number): number[] {
   const cell = row[step]
-  const before = cell && soundingBefore(row, step)
+  const before = cell && !neverTies(cell) && soundingBefore(row, step)
   return before ? cell.notes.filter((note) => before.notes.includes(note)) : []
 }
 
@@ -383,9 +429,15 @@ export interface GrooveEvent {
   step: number
   /** The part it belongs to. */
   part: number
+  /**
+   * When it starts, in sixteenths since playback started: `step`, or later within it for a ratchet's later hits. Never
+   * before `step`, so a scheduler that asks a few sixteenths at a time never misses one.
+   */
+  at: number
   /** Synth notes, or the pad a drum track plays. */
   notes: number[]
   velocity: number
+  /** How long it lasts, in sixteenths (a fraction for a ratchet's hits). */
   gate: number
 }
 
@@ -400,7 +452,8 @@ export const grooveTrackSilent = (track: GrooveTrack, solo: string | null) => (s
 /**
  * The events of the absolute sixteenths in [from, to). A synth note that the next steps of its part repeat while it
  * still sounds, without being split, is one event held across them (`heldNotes`); those steps do not start it again.
- * `solo` is the soloed track's id (see `grooveSolo`).
+ * A step that fails its probability roll plays nothing this pass; a ratchet makes equal hits within the step's gate;
+ * an accent raises the velocity. `solo` is the soloed track's id (see `grooveSolo`).
  */
 export function grooveEvents(groove: Groove, from: number, to: number, mode: PlayMode, solo?: string | null): GrooveEvent[] {
   const out: GrooveEvent[] = []
@@ -410,8 +463,13 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
     groove.tracks.forEach((track, index) => {
       const cell = stepsOf(groove, index, at.part)[at.step]
       if (!cell || grooveTrackSilent(track, soloed)) return
+      if (!stepPlays(cell.probability, groove.seed, at.part, step, track.id)) return
+      const velocity = accented(cell.velocity, cell.accent)
+      const push = (notes: number[], gate: number) => {
+        for (const hit of ratchetHits(step, gate, cell.ratchet)) out.push({ track, step, part: at.part, at: hit.at, notes, velocity, gate: hit.length })
+      }
       if (track.kind === 'drums') {
-        out.push({ track, step, part: at.part, notes: [track.pad], velocity: cell.velocity, gate: cell.gate })
+        push([track.pad], cell.gate)
         return
       }
       // Notes that start here, grouped by how long they are held.
@@ -423,7 +481,7 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
         const gate = heldLength(row, at.step, note, groove.parts[at.part].length)
         lengths.set(gate, [...(lengths.get(gate) ?? []), note])
       }
-      for (const [gate, notes] of lengths) out.push({ track, step, part: at.part, notes, velocity: cell.velocity, gate })
+      for (const [gate, notes] of lengths) push(notes, gate)
     })
   }
   return out
@@ -442,6 +500,7 @@ function validStep(raw: unknown, drums: boolean): GrooveStep | null {
     velocity: finite(step.velocity) ? clamp(step.velocity, 0.01, 1) : 0.8,
     gate: finite(step.gate) ? Math.round(clamp(step.gate, 1, GROOVE_STEPS)) : 1,
     ...(!drums && step.split === true ? { split: true } : {}),
+    ...cleanOptions(step),
   }
 }
 
@@ -472,8 +531,10 @@ export function validateGroove(raw: unknown): Groove | null {
   }
   const rowsOf = (raw: unknown) => tracks.map((track, i) => validRow(Array.isArray(raw) ? raw[i] : null, track.kind === 'drums'))
   const knobsOf = (raw: unknown) => tracks.map((_, i) => (Array.isArray(raw) ? validKnobs(raw[i]) : null) ?? (oldKnobs[i] ? [...oldKnobs[i]!] : null))
+  // Songs saved before seeds all get the same one: their steps have no probability, so it changes nothing they play.
+  const seed = finite(groove.seed) ? Math.trunc(groove.seed) >>> 0 : DEFAULT_SEED
   if (!Array.isArray(groove.parts)) {
-    return { kit: groove.kit, tracks, parts: [{ name: 'A', length: validLength(groove.length), steps: oldRows, knobs: knobsOf(null) }], part: 0, song: [{ part: 0, repeats: 1 }] }
+    return { kit: groove.kit, tracks, parts: [{ name: 'A', length: validLength(groove.length), steps: oldRows, knobs: knobsOf(null) }], part: 0, song: [{ part: 0, repeats: 1 }], seed }
   }
   const parts: GroovePart[] = []
   // Saved part index -> its index once broken parts are dropped, so the song and the cursor keep their parts.
@@ -491,5 +552,5 @@ export function validateGroove(raw: unknown): Groove | null {
     .slice(0, MAX_SLOTS)
     .map((slot) => ({ part: kept.get(slot.part)!, repeats: finite(slot.repeats) ? Math.round(clamp(slot.repeats, 1, MAX_REPEATS)) : 1 }))
   const part = kept.get(groove.part) ?? 0
-  return { kit: groove.kit, tracks, parts, part, song: song.length ? song : [{ part: 0, repeats: 1 }] }
+  return { kit: groove.kit, tracks, parts, part, song: song.length ? song : [{ part: 0, repeats: 1 }], seed }
 }
