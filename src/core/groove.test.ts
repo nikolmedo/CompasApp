@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addPart, grooveEvents, heldNotes, newGroove, setStepNotes, setStepOptions, setTrackSwing, sharedNotes, stepsOf, toggleHit, validateGroove, type Groove } from './groove'
+import { addPart, addSlot, grooveEvents, heldNotes, newGroove, positionAt, setPartLength, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, sharedNotes, stepsOf, toggleHit, trackLength, validateGroove, type Groove } from './groove'
 import { ACCENT_BOOST } from './grooveSteps'
 
 /** Events as plain tuples, so a whole song's output reads in one assertion. */
@@ -251,5 +251,59 @@ describe('track swing', () => {
     expect(validateGroove(saved)?.tracks[4].swing).toBe(62)
     saved.tracks[4].swing = 20
     expect('swing' in validateGroove(saved)!.tracks[4]).toBe(false)
+  })
+})
+
+describe('track length', () => {
+  it('loops a track on its own length inside the part', () => {
+    const groove = setTrackLength(toggleHit(fresh(), KICK, 0), KICK, 3)
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => e.step)).toEqual([0, 3, 6, 9, 12, 15])
+    // The part still ends at 16: the next pass starts the track again.
+    expect(grooveEvents(groove, 16, 20, 'part').map((e) => e.step)).toEqual([16, 19])
+  })
+
+  it('gives each track its own step, and the part its own, through positionAt', () => {
+    const groove = setTrackLength(fresh(), KICK, 3)
+    expect(positionAt(groove, 7, 'part', KICK)).toEqual({ slot: -1, part: 0, step: 1 })
+    expect(positionAt(groove, 7, 'part', 1)).toEqual({ slot: -1, part: 0, step: 7 })
+    expect(positionAt(groove, 7, 'part')).toEqual({ slot: -1, part: 0, step: 7 })
+    // In a song each pass of a part starts the track again.
+    const song = addSlot(addPart(groove), 0)
+    expect(positionAt(song, 16 + 4, 'song', KICK)).toEqual({ slot: 1, part: 1, step: 1 })
+    expect(positionAt(song, 32 + 15, 'song', KICK)).toEqual({ slot: 2, part: 0, step: 0 })
+  })
+
+  it('never runs past the part, which keeps its own length', () => {
+    let groove = setTrackLength(fresh(), KICK, 24)
+    expect(trackLength(groove, KICK)).toBe(16)
+    groove = setPartLength(groove, 32)
+    expect(trackLength(groove, KICK)).toBe(24)
+    expect(trackLength(groove, 1)).toBe(32)
+  })
+
+  it('never holds a note across the track wrapping round', () => {
+    let groove = setStepNotes(fresh(), SYNTH, 0, [60])
+    groove = setStepNotes(groove, SYNTH, 1, [60])
+    groove = setTrackLength(groove, SYNTH, 2)
+    expect(grooveEvents(groove, 0, 6, 'part').map((e) => [e.step, e.gate])).toEqual([[0, 2], [2, 2], [4, 2]])
+  })
+
+  it('rolls each repeat of a short track on its own', () => {
+    let groove = setTrackLength(toggleHit(fresh(), KICK, 0), KICK, 1)
+    groove = setStepOptions(groove, KICK, 0, { probability: 50 })
+    const played = grooveEvents(groove, 0, 64, 'part').length
+    expect(played).toBeGreaterThan(8)
+    expect(played).toBeLessThan(56)
+  })
+
+  it('is stored only when set, in range, and survives a save', () => {
+    const groove = fresh()
+    expect(setTrackLength(groove, KICK, 0).tracks[KICK].length).toBe(1)
+    expect('length' in setTrackLength(setTrackLength(groove, KICK, 5), KICK, 64).tracks[KICK]).toBe(false)
+    expect(setTrackLength(groove, KICK, 64)).toBe(groove)
+    const saved = JSON.parse(JSON.stringify(setTrackLength(groove, 4, 12)))
+    expect(validateGroove(saved)?.tracks[4].length).toBe(12)
+    saved.tracks[4].length = 'long'
+    expect('length' in validateGroove(saved)!.tracks[4]).toBe(false)
   })
 })

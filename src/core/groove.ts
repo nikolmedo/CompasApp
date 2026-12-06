@@ -65,6 +65,8 @@ export interface GrooveTrack {
   muted: boolean
   /** Swing of this track, 51-75 (as the arpeggiator's: 66 is a triplet feel); absent plays straight. */
   swing?: number
+  /** Steps this track loops on inside every part, 1-63; absent, or longer than the part, plays the part's length (`trackLength`). */
+  length?: number
 }
 
 export interface GroovePart {
@@ -191,6 +193,24 @@ export function removeGrooveTrack(groove: Groove, index: number): Groove {
 
 /** A swing worth storing: 51-75, rounded; straight (50 or less) is none. */
 const cleanSwing = (swing: unknown): number | undefined => (finite(swing) && swing > 50 ? Math.round(clamp(swing, 50, 75)) : undefined)
+
+/** A track length worth storing: 1-63, rounded; the longest part's 64 or more is none. */
+const cleanLength = (length: unknown): number | undefined => (finite(length) && length < GROOVE_STEPS ? Math.round(clamp(length, 1, GROOVE_STEPS)) : undefined)
+
+/** Sets the steps a track loops on; 64 or more removes it, so the track plays each part's whole length. */
+export function setTrackLength(groove: Groove, index: number, length: number): Groove {
+  const track = groove.tracks[index]
+  const next = cleanLength(length)
+  if (!track || next === track.length) return groove
+  const { length: _old, ...rest } = track
+  return { ...groove, tracks: groove.tracks.map((t, i) => (i === index ? { ...rest, ...(next ? { length: next } : {}) } : t)) }
+}
+
+/** The steps a track plays in a part, by default the part being edited: its own length, never past the part's. */
+export function trackLength(groove: Groove, index: number, part = groove.part): number {
+  const length = groove.parts[part]?.length ?? 16
+  return Math.min(length, groove.tracks[index]?.length ?? length)
+}
 
 /** Sets a track's swing; 50 (straight) removes it. */
 export function setTrackSwing(groove: Groove, index: number, swing: number): Groove {
@@ -410,9 +430,15 @@ export interface GroovePosition {
 
 /**
  * Where an absolute sixteenth since playback started falls: in Part mode, the part being edited repeats; in
- * Song mode the arrangement plays and starts over at its end.
+ * Song mode the arrangement plays and starts over at its end. With `track`, `step` is that track's own step: a
+ * track shorter than the part loops on its length, starting again with every pass of the part.
  */
-export function positionAt(groove: Groove, absolute: number, mode: PlayMode): GroovePosition {
+export function positionAt(groove: Groove, absolute: number, mode: PlayMode, track?: number): GroovePosition {
+  const at = partPosition(groove, absolute, mode)
+  return track === undefined ? at : { ...at, step: at.step % trackLength(groove, track, at.part) }
+}
+
+function partPosition(groove: Groove, absolute: number, mode: PlayMode): GroovePosition {
   const step = Math.max(0, Math.floor(absolute))
   if (mode === 'part') return { slot: -1, part: groove.part, step: step % partLength(groove) }
   let left = step % Math.max(1, songSteps(groove))
@@ -474,8 +500,8 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
   const out: GrooveEvent[] = []
   const soloed = grooveSolo(groove, solo)
   for (let step = Math.max(0, Math.ceil(from)); step < to; step++) {
-    const at = positionAt(groove, step, mode)
     groove.tracks.forEach((track, index) => {
+      const at = positionAt(groove, step, mode, index)
       const cell = stepsOf(groove, index, at.part)[at.step]
       if (!cell || grooveTrackSilent(track, soloed)) return
       if (!stepPlays(cell.probability, groove.seed, at.part, step, track.id)) return
@@ -495,7 +521,7 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
       const lengths = new Map<number, number[]>()
       for (const note of cell.notes) {
         if (held.includes(note)) continue
-        const gate = heldLength(row, at.step, note, groove.parts[at.part].length)
+        const gate = heldLength(row, at.step, note, trackLength(groove, index, at.part))
         lengths.set(gate, [...(lengths.get(gate) ?? []), note])
       }
       for (const [gate, notes] of lengths) push(notes, gate)
@@ -542,7 +568,11 @@ export function validateGroove(raw: unknown): Groove | null {
     if (typeof t.id !== 'string' || (t.kind !== 'drums' && t.kind !== 'synth') || typeof t.sound !== 'string') return null
     if (tracks.some((other) => other.id === t.id)) return null
     const swing = cleanSwing(t.swing)
-    const track: GrooveTrack = { id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted), ...(swing ? { swing } : {}) }
+    const length = cleanLength(t.length)
+    const track: GrooveTrack = {
+      id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted),
+      ...(swing ? { swing } : {}), ...(length ? { length } : {}),
+    }
     oldKnobs.push(validKnobs(t.knobs))
     tracks.push(track)
     oldRows.push(validRow(t.steps, t.kind === 'drums'))

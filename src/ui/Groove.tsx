@@ -4,14 +4,14 @@ import { cssColor } from '../core/display'
 import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
 import { userSound } from '../core/userSounds'
 import { MAX_RATCHET } from '../core/grooveSteps'
-import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, heldNotes, sharedNotes, grooveSolo, grooveTrackSilent, type GrooveStep } from '../core/groove'
+import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, trackLength, heldNotes, sharedNotes, grooveSolo, grooveTrackSilent, type GrooveStep } from '../core/groove'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
   addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
-  pickGrooveStep, setGrooveStepOptions, setGrooveTrackSwing, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
+  pickGrooveStep, setGrooveStepOptions, setGrooveTrackLength, setGrooveTrackSwing, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
@@ -96,11 +96,15 @@ function usePlayhead(root: React.RefObject<HTMLDivElement | null>) {
     const draw = () => {
       const at = grooveNow()
       const part = useStore.getState().groove.part
-      const key = at ? `${at.part}:${at.step}:${at.slot}:${part}` : ''
+      const key = at ? `${at.part}:${at.step}:${at.slot}:${part}:${at.tracks.join(',')}` : ''
       if (key !== shown) {
         clear()
         if (at) {
-          if (at.part === part) root.current?.querySelectorAll(`[data-step="${at.step}"]`).forEach((cell) => cell.classList.add('now'))
+          // The ruler follows the part; each row its own step, since a track may loop on fewer steps.
+          if (at.part === part) {
+            root.current?.querySelector(`.seq-ruler [data-step="${at.step}"]`)?.classList.add('now')
+            at.tracks.forEach((step, row) => root.current?.querySelector(`[data-row="${row}"] [data-step="${step}"]`)?.classList.add('now'))
+          }
           root.current?.querySelector(`[data-slot="${at.slot}"]`)?.classList.add('now')
           root.current?.querySelector(`[data-part="${at.part}"]`)?.classList.add('now')
           root.current?.querySelector(`[data-page="${Math.floor(at.step / PAGE_STEPS)}"]`)?.classList.toggle('now', at.part === part)
@@ -335,6 +339,26 @@ function StepOptionsBar({ cell }: { cell: GrooveStep | null }) {
 
 const SWINGS = [50, 54, 58, 62, 66, 70, 75]
 
+/** The steps the picked track loops on, up to the part's length. */
+function TrackLength({ index }: { index: number }) {
+  const t = useT()
+  const part = useStore((s) => partLength(s.groove))
+  const length = useStore((s) => trackLength(s.groove, index))
+  return (
+    <div className="seq-field">
+      <span>{t('grooveTrackLength')}</span>
+      <select
+        aria-label={t('grooveTrackLength')} value={length}
+        // The part's own length means no length of its own, so the track follows every part's.
+        onChange={(e) => setGrooveTrackLength(index, Number(e.target.value) >= part ? GROOVE_STEPS : Number(e.target.value))}
+      >
+        {Array.from({ length: part }, (_, i) => i + 1).map((value) => <option key={value} value={value}>{value}</option>)}
+      </select>
+      <Info text={t('grooveTrackLengthInfo')} label={t('grooveTrackLength')} />
+    </div>
+  )
+}
+
 /** The picked track's own swing. */
 function TrackSwing({ index }: { index: number }) {
   const t = useT()
@@ -376,6 +400,7 @@ function GrooveBar() {
         <PluginWarning sound={kit} />
         <PluginEditorButton channelId="groove:drums" sound={kit} />
       </div>
+      <TrackLength index={selected} />
       <TrackSwing index={selected} />
       <AddMenu
         id="add-groove-track" label={t('grooveAddTrack')} disabled={full} title={t('grooveTrackLimit').replace('{n}', String(MAX_GROOVE_TRACKS))}
@@ -477,14 +502,16 @@ export function Groove() {
             else drums++
             const removable = (track.kind === 'drums' ? drumTracks : synthTracks) > 1
             const steps = stepsOf(groove, index)
-            const held = track.kind === 'synth' ? heldSteps(steps, length) : new Set<number>()
-            const links = track.kind === 'synth' ? linksOf(steps, length) : () => ({ tie: false, joins: false, split: false })
+            const own = trackLength(groove, index)
+            const held = track.kind === 'synth' ? heldSteps(steps, own) : new Set<number>()
+            const links = track.kind === 'synth' ? linksOf(steps, own) : () => ({ tie: false, joins: false, split: false })
             const cells = steps.slice(from, from + shown).map((cell, i) => ({ cell, step: from + i }))
             const notesOf = (step: number) => steps[step]?.notes.map(noteLabel).join(' ') ?? ''
             const isSolo = solo === track.id
             return (
               <div
                 key={track.id}
+                data-row={index}
                 className={`seq-row ${track.kind}${isSelected ? ' selected' : ''}${grooveTrackSilent(track, solo) ? ' muted' : ''}`}
                 style={{ '--track': cssColor(grooveTrackColor(groove, index)) } as React.CSSProperties}
               >
@@ -546,8 +573,9 @@ export function Groove() {
                           aria-pressed={Boolean(cell)}
                           aria-label={`${names[index]} ${step + 1}${cell && track.kind === 'synth' ? `: ${notesOf(step)}` : ''}`}
                           title={cell && track.kind === 'synth' ? notesOf(step) : undefined}
-                          // A step that may not play is drawn fainter, the less likely the fainter.
-                          style={cell?.probability !== undefined ? { opacity: 0.35 + (0.65 * cell.probability) / 100 } : undefined}
+                          // Steps past the track's own length are silent; a step that may not play is drawn fainter, the less likely the fainter.
+                          disabled={step >= own}
+                          style={step >= own ? { opacity: 0.2 } : cell?.probability !== undefined ? { opacity: 0.35 + (0.65 * cell.probability) / 100 } : undefined}
                           onClick={() => grooveCell(index, step)}
                           onContextMenu={(e) => {
                             e.preventDefault()
