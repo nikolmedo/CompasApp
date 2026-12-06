@@ -1,3 +1,5 @@
+import { isWheelMode, type WheelMode } from './wheelFx'
+
 /**
  * The Groove view's song: a step sequencer with its own data, apart from the loop.
  * Drum tracks each play one pad of the Groove kit (a new song starts with four); synth tracks
@@ -50,6 +52,8 @@ export interface GrooveTrack {
   /** Synth tracks: the instrument id. */
   sound: string
   muted: boolean
+  /** Synth tracks: what the mod wheel does for notes played live on it; absent is `mod`. */
+  wheel?: WheelMode
 }
 
 export interface GroovePart {
@@ -466,6 +470,7 @@ export function validateGroove(raw: unknown): Groove | null {
     if (typeof t.id !== 'string' || (t.kind !== 'drums' && t.kind !== 'synth') || typeof t.sound !== 'string') return null
     if (tracks.some((other) => other.id === t.id)) return null
     const track: GrooveTrack = { id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted) }
+    if (t.kind === 'synth' && isWheelMode(t.wheel) && t.wheel !== 'mod') track.wheel = t.wheel
     oldKnobs.push(validKnobs(t.knobs))
     tracks.push(track)
     oldRows.push(validRow(t.steps, t.kind === 'drums'))

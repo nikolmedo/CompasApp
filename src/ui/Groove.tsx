@@ -9,11 +9,13 @@ import { useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
   addGroovePart, addGrooveTrackOf, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
-  renameGroovePart, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
+  renameGroovePart, setGrooveWheel, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
   setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
+import { WheelSelect } from './Loop'
+import { wheelOf } from '../core/wheelFx'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { grooveKnobs, KNOBS, set, useStore } from '../state/store'
 import { Controller } from './Controller'
@@ -460,6 +462,7 @@ export function Groove() {
                     ) : (
                       <>
                         <SoundSelect sound={track.sound} channelId={`groove:${track.id}`} onChange={(sound) => selectGrooveSound(index, sound)} />
+                        <WheelSelect value={wheelOf(track)} onChange={(mode) => setGrooveWheel(index, mode)} />
                         <PluginWarning sound={track.sound} />
                         <PluginEditorButton channelId={`groove:${track.id}`} sound={track.sound} />
                       </>

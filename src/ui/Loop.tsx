@@ -7,8 +7,9 @@ import { PAGE_STEPS, partLength, songSteps } from '../core/groove'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
+import { WHEEL_MODES, wheelOf, type WheelMode } from '../core/wheelFx'
 import {
-  addLoopLayer, analyser, armPads, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
+  addLoopLayer, analyser, setLayerWheel, armPads, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { GrooveFileMenu } from './FileMenu'
@@ -165,6 +166,18 @@ export function Transport() {
       <LevelMeter />
       {grooveView && <GrooveFileMenu />}
     </div>
+  )
+}
+
+const WHEEL_LABELS = { mod: 'wheelMod', strum: 'wheelStrum', swell: 'wheelSwell', shimmer: 'wheelShimmer', density: 'wheelDensity', stutter: 'wheelStutter' } as const
+
+/** What the mod wheel does on a keys layer or Groove synth track. */
+export function WheelSelect({ value, onChange }: { value: WheelMode; onChange: (mode: WheelMode) => void }) {
+  const t = useT()
+  return (
+    <select className="wheel-mode" title={t('wheelMode')} aria-label={t('wheelMode')} value={value} onChange={(e) => onChange(e.target.value as WheelMode)}>
+      {WHEEL_MODES.map((mode) => <option key={mode} value={mode}>{`${t('wheelMode')}: ${t(WHEEL_LABELS[mode])}`}</option>)}
+    </select>
   )
 }
 
@@ -571,6 +584,7 @@ export function Tracks() {
                   )}
                 </div>
                 <SoundPicker track={track} />
+                {!isDrums && <WheelSelect value={wheelOf(track)} onChange={(mode) => setLayerWheel(track.id, mode)} />}
               </div>
               <Lane track={track} beats={bars * 4} editing={editing} selection={selection} onSelect={setSelection} />
               {pro && (

@@ -21,6 +21,7 @@ import {
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
 import { chordFor, chordName, chordPad, mapKey, noteLabel, romanNumeral, type ScaleId } from '../core/theory'
 import { DISPLAY } from '../core/display'
+import { densityDivision, shimmerEchoes, strumNotes, stutterBeats, swellRamp, swellVelocity, wheelOf, type WheelMode } from '../core/wheelFx'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { helperAccess, webAccess, type AccessLike, type OutputLike, type PortLike } from './midiHelper'
@@ -718,6 +719,7 @@ interface StepRun {
   index: number
 }
 let arpRun: StepRun | null = null
+let arpRunBeats = 0
 let repeatRun: StepRun | null = null
 const arpeggiator = new Arpeggiator()
 let arpHeld: number[] = []
@@ -752,6 +754,7 @@ function tick() {
   }
 
   runArp(state, horizon)
+  runStutter(state, horizon)
   runRepeat(state, horizon)
   runClock(state, now, horizon)
 }
@@ -847,9 +850,13 @@ function runArp(state: State, horizon: number) {
     arpRun = null
     return
   }
-  const stepBeats = divisionBeats(state.arp.division)
-  arpRun ??= startRun(stepBeats)
   const track = armedTrack(state)
+  const division = wheelOf(track) === 'density' ? densityDivision(state.arp.division, wheelNow(state)) : state.arp.division
+  const stepBeats = divisionBeats(division)
+  // A new division starts a new run on the grid, so the steps stay on the beat.
+  if (arpRun && arpRunBeats !== stepBeats) arpRun = null
+  arpRunBeats = stepBeats
+  arpRun ??= startRun(stepBeats)
   const stepSeconds = stepBeats * secondsPerBeat()
   for (;;) {
     const time = arpRun.origin + stepStart(arpRun.index, stepBeats, state.arp.swing) * secondsPerBeat()
@@ -930,8 +937,8 @@ const remember = (list: PlayedNote[], note: number, velocity: number) => {
   if (list.length > 32) list.shift()
 }
 
-function startNote(trackId: string, sound: string, note: number, velocity: number) {
-  audio().noteOn(trackId, sound, note, velocity)
+function startNote(trackId: string, sound: string, note: number, velocity: number, at?: number) {
+  audio().noteOn(trackId, sound, note, velocity, at)
   const beat = recordable(audioTime())
   if (beat !== null) pending.set(note, { trackId, rawBeat: beat, velocity })
   set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => n !== note), note] }))
@@ -996,13 +1003,108 @@ function hold(id: string, note: number, played: number[], velocity: number, proc
     heldKeys.set(id, { trackId: track.id, notes: [] })
     arpNotesByKey.set(id, notes)
   } else {
-    for (const n of notes) startNote(track.id, track.sound, n, velocity)
+    const fx = liveFx(track.id, track.sound, wheelOf(track), notes, velocity)
+    for (const { note: n, delay } of fx.plays) startNote(track.id, track.sound, n, fx.velocity, delay > 0 ? audioTime() + delay : undefined)
     heldKeys.set(id, { trackId: track.id, notes })
   }
   emit({ type: 'key', note, notes, velocity, held: [...[...heldKeys.values()].flatMap((h) => h.notes), ...[...arpNotesByKey.values()].flat()] })
 }
 
 const arpNotesByKey = new Map<string, number[]>()
+
+// ---------- mod wheel effects ----------
+
+/** The wheel as 0..127, as the MPK sends it. */
+const wheelNow = (state: Pick<State, 'mod'>) => Math.round(state.mod * 127)
+
+/** The channel live keys play now, its sound and what the wheel does there: the armed keys layer, or Groove's synth track. */
+function liveTarget(state: State): { channel: string; sound: string; mode: WheelMode } | null {
+  if (state.view === 'groove') {
+    const track = state.groove.tracks[grooveSynthIndex(state)]
+    return track ? { channel: grooveChannel(track), sound: track.sound, mode: wheelOf(track) } : null
+  }
+  const track = armedTrack(state)
+  return { channel: track.id, sound: track.sound, mode: wheelOf(track) }
+}
+
+/** Chords played so far, so Strum can alternate its strokes. */
+let strokes = 0
+/** The velocity of the last live chord, which Stutter restrikes. */
+let liveVelocity = 0.7
+
+/** What live keys sound under the wheel mode: the notes with their delays, the velocity, and the effects that sound on their own. */
+function liveFx(channel: string, sound: string, mode: WheelMode, notes: number[], velocity: number) {
+  const wheel = wheelNow(get())
+  const plain = { plays: notes.map((note) => ({ note, delay: 0 })), velocity }
+  liveVelocity = velocity
+  if (mode === 'mod' || wheel === 0) return plain
+  const beat = secondsPerBeat()
+  switch (mode) {
+    case 'strum':
+      return { plays: strumNotes(notes, wheel, beat, strokes++), velocity }
+    case 'swell': {
+      // The level climbs on the channel's gain, on the audio clock; the notes are softer too.
+      const ramp = swellRamp(wheel, beat * 4)
+      if (ramp) audio().swell(channel, ramp.seconds, ramp.points)
+      return { ...plain, velocity: swellVelocity(velocity, wheel) }
+    }
+    case 'shimmer': {
+      const now = audioTime()
+      for (const echo of shimmerEchoes(notes, wheel, velocity, beat)) audio().playNote(channel, sound, echo.note, echo.velocity, now + echo.delay, beat / 2)
+      return plain
+    }
+    default:
+      return plain
+  }
+}
+
+/** Modulation reaches the sound only where the wheel is not doing something else. */
+function applyWheel() {
+  const state = get()
+  const target = liveTarget(state)
+  audio().setMod(target && target.mode !== 'mod' ? 0 : state.mod)
+}
+
+/** A keys layer's wheel mode, one undo step. */
+export function setLayerWheel(id: string, wheel: WheelMode) {
+  if (!get().tracks.some((track) => track.id === id && track.kind === 'keys')) return
+  pushUndo()
+  updateTrack(id, { wheel: wheel === 'mod' ? undefined : wheel })
+  applyWheel()
+}
+
+/** A Groove synth track's wheel mode, one undo step. */
+export function setGrooveWheel(index: number, wheel: WheelMode) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (!track || track.kind !== 'synth') return
+  editGroove(patchTrack(state.groove, index, { wheel: wheel === 'mod' ? undefined : wheel }))
+  applyWheel()
+}
+
+/** Stutter: while the wheel is up the held notes restrike every slice, on the audio clock. */
+let stutterRun: (StepRun & { beats: number }) | null = null
+function runStutter(state: State, horizon: number) {
+  const target = liveTarget(state)
+  const slice = target?.mode === 'stutter' ? stutterBeats(wheelNow(state)) : null
+  const held = target ? [...heldKeys.values()].filter((entry) => entry.trackId === target.channel).flatMap((entry) => entry.notes) : []
+  if (!target || slice === null || held.length === 0) {
+    stutterRun = null
+    return
+  }
+  if (!stutterRun || stutterRun.beats !== slice) {
+    const run = startRun(slice)
+    // Not playing, the run starts now, where the keys just sounded.
+    stutterRun = { ...run, index: state.playing ? run.index : run.index + 1, beats: slice }
+  }
+  const seconds = slice * secondsPerBeat() * 0.9
+  for (;;) {
+    const time = stutterRun.origin + stepStart(stutterRun.index, slice, 50) * secondsPerBeat()
+    if (time >= horizon) break
+    stutterRun.index++
+    for (const note of held) engine!.playNote(target.channel, target.sound, note, liveVelocity, time, seconds)
+  }
+}
 
 export function keyUp(raw: number, source: InputSource) {
   release(`${source}:${raw}`)
@@ -1295,7 +1397,9 @@ function grooveKeyDown(id: string, played: number[], velocity: number) {
   const notes = played.filter((n) => n >= 0 && n <= 127)
   if (!track || notes.length === 0) return
   const channel = grooveChannel(track)
-  for (const note of notes) audio().noteOn(channel, track.sound, note, velocity)
+  const fx = liveFx(channel, track.sound, wheelOf(track), notes, velocity)
+  const now = audioTime()
+  for (const { note, delay } of fx.plays) audio().noteOn(channel, track.sound, note, fx.velocity, delay > 0 ? now + delay : undefined)
   heldKeys.set(id, { trackId: channel, notes })
   set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => !notes.includes(n)), ...notes] }))
   showOnDisplay(notes, state)
@@ -1988,7 +2092,7 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
     case 'mod':
       set({ mod: resolved.value / 127 })
       signal('wheel')
-      return audio().setMod(resolved.value / 127)
+      return applyWheel()
     case 'sustain':
       set({ sustain: resolved.on })
       return audio().setSustain(resolved.on)
