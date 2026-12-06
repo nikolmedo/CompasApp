@@ -25,7 +25,7 @@ Branch: `feat/open-mpk4-coverage`. Delivery: ask-on-risk (local work-unit commit
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S6, S7 | delegated, wave 1, sonnet (parallel units) | pending | |
+| T1 | S6, S7 | delegated, wave 1, sonnet (parallel units) | done (31 scales, 7 chord qualities, key map; chord pads already I-VII + I) | 8ffd623, 1965316, merge 15c91a6 |
 | T2 | S8 | delegated, wave 1, sonnet (parallel units) | done (gate, swing, octaves, pattern accent already existed; no downbeat accent added) | d88fbed |
 | T3 | S12 | delegated, wave 1, sonnet (parallel units) | done (pad lights not themed: colours shared with on-screen pads) | c5caf0a, merge e575594 |
 | T4 | S1, S3, S2 | delegated, wave 1, opus (parallel units; format change, risk item 3) | pending | |
