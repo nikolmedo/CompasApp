@@ -15,7 +15,7 @@ import {
   addLayer, ASSIST_GRID, assistTake, removeLayer, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, SONG_EXTENSION, validateSong, type LoopNote, type SongKind, type TakeHit, type Track, type TrackKind,
 } from '../core/loop'
 import {
-  clockBpm, describeEvent, DEVICE_PARAM, inferOctave, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
+  clockBpm, describeEvent, DEVICE_PARAM, identityVersion, IDENTITY_REQUEST, inferOctave, isOpenMpk4, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
@@ -1717,7 +1717,8 @@ export async function disconnectMidi() {
   for (const port of ports) if (port.type === 'input') port.onmidimessage = null
   await Promise.all(ports.map((port) => port.close().catch(() => undefined)))
   await access.release?.().catch(() => undefined)
-  set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false })
+  identityAsked = undefined
+  set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false, firmware: null, openMpk4: false })
 }
 
 /**
@@ -1764,14 +1765,33 @@ function attachPorts() {
   }
   // Clock goes to the port that carries performance data; the DIN and control ports are left alone.
   outputs = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected' && portRole(port.name ?? '') === 'performance')
-  setDisplayOutput(dawOutput())
-  set({ inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
+  const daw = dawOutput()
+  setDisplayOutput(daw)
+  askIdentity(daw)
+  set({ openMpk4: inputs.some((input) => isOpenMpk4(input.name ?? '')), inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
 }
 
 /** The screen and the pad lights are driven through the MPK's DAW port (see `isScreenPort`). */
 function dawOutput(): OutputLike | undefined {
   if (!midiAccess?.sysexEnabled) return undefined
   return [...midiAccess.outputs.values()].find((port) => port.state === 'connected' && isScreenPort(port.name ?? ''))
+}
+
+/** The output the identity request already went to; the request is sent once per connection, not on every port change. */
+let identityAsked: string | undefined
+function askIdentity(port: OutputLike | undefined) {
+  if (!port) {
+    identityAsked = undefined
+    if (get().firmware) set({ firmware: null })
+    return
+  }
+  if (identityAsked === port.id) return
+  identityAsked = port.id
+  try {
+    port.send(IDENTITY_REQUEST)
+  } catch {
+    // Refused or gone: the firmware version just stays empty.
+  }
 }
 
 type Role = ReturnType<typeof portRole>
@@ -1822,6 +1842,8 @@ let octaveCentre = 4
 let lastOctaveReport: number | null = null
 
 function handleSysex(data: Uint8Array) {
+  const identity = parseIdentityReply(data)
+  if (identity) return identity.manufacturer === 0x47 ? set({ firmware: identityVersion(identity) }) : undefined
   const message = parseAkaiSysex(data)
   if (message?.id === DISPLAY.screenStatus && message.payload.length === 0) return answerScreenQuery()
   const report = message && readDeviceReport(message)

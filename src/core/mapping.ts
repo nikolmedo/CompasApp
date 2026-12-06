@@ -37,6 +37,12 @@ export function parseMidi(data: ArrayLike<number>): MidiEvent | null {
   }
 }
 
+/**
+ * OPEN MPK4 (open firmware for the MPK mini 4) shows one port, "MIDI Port" under the product "OPEN MPK4". It does not
+ * answer the screen, pad light or device report SysEx, so the app only plays and records with it. Unverified on a device.
+ */
+export const isOpenMpk4 = (name: string) => /open mpk4/i.test(name)
+
 export type PortRole = 'performance' | 'control' | 'din'
 
 /**
@@ -45,6 +51,7 @@ export type PortRole = 'performance' | 'control' | 'din'
  * ports "MIDIIN2 (...)", macOS uses the descriptive names from the manual.
  */
 export function portRole(name: string): PortRole {
+  if (isOpenMpk4(name)) return 'performance'
   if (/\bdin\b|MIDIIN5|MIDIOUT5|port 5/i.test(name)) return 'din'
   if (/daw|plugin|software control|MIDIIN[2-4]|MIDIOUT[2-4]|port [2-4]/i.test(name)) return 'control'
   return 'performance'
@@ -55,7 +62,7 @@ export function portRole(name: string): PortRole {
  * and "MPK mini IV DAW Port" on macOS. Another controller's DAW port must never get the MPK's SysEx.
  */
 export function isScreenPort(name: string): boolean {
-  return /MIDIOUT2|daw/i.test(name) && /mpk/i.test(name)
+  return !isOpenMpk4(name) && /MIDIOUT2|daw/i.test(name) && /mpk/i.test(name)
 }
 
 export const ACTIONS = [
@@ -318,6 +325,36 @@ export function parseAkaiSysex(data: ArrayLike<number>): AkaiSysex | null {
   if (data.length < 7 + length) return null
   return { id: data[4], payload: Array.from({ length }, (_, i) => data[7 + i]) }
 }
+
+/** Universal SysEx identity request to every device: the only message outside Akai's frame the app sends. */
+export const IDENTITY_REQUEST = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]
+
+export interface DeviceIdentity {
+  manufacturer: number
+  family: number
+  model: number
+  /** The four version bytes as the device sends them. */
+  version: number[]
+}
+
+/**
+ * Reads a universal identity reply: F0 7E <device> 06 02 <manufacturer> <family 2> <model 2> <version 4> ... F7.
+ * Akai's manufacturer id is 0x47. Whatever follows the version (the serial) is ignored. Null for anything else.
+ */
+export function parseIdentityReply(data: ArrayLike<number>): DeviceIdentity | null {
+  if (data.length < 15 || data[0] !== 0xf0 || data[1] !== 0x7e || data[3] !== 0x06 || data[4] !== 0x02) return null
+  if (data[data.length - 1] !== 0xf7) return null
+  for (let i = 1; i < data.length - 1; i++) if (data[i] > 0x7f) return null
+  return {
+    manufacturer: data[5],
+    family: data[6] | (data[7] << 7),
+    model: data[8] | (data[9] << 7),
+    version: [data[10], data[11], data[12], data[13]],
+  }
+}
+
+/** The version bytes as text, dotted ("40.4.0.7"); the device's own numbering, not interpreted. */
+export const identityVersion = (identity: DeviceIdentity) => identity.version.join('.')
 
 export type DeviceReport =
   | { kind: 'bank'; bank: number }

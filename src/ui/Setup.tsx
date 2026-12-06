@@ -88,6 +88,8 @@ function Device() {
   const status = useStore((s) => s.midiStatus)
   const inputs = useStore((s) => s.inputs)
   const busy = useStore((s) => s.portBusy)
+  const firmware = useStore((s) => s.firmware)
+  const openMpk4 = useStore((s) => s.openMpk4)
   const processMidi = useStore((s) => s.processMidi)
   const clockOut = useStore((s) => s.clockOut)
   const deviceDisplay = useStore((s) => s.deviceDisplay)
@@ -108,6 +110,8 @@ function Device() {
         {busy && <p className="error card-note" role="alert">{t('busy')}</p>}
         {status === 'ready' && inputs.length === 0 && <p className="hint card-note">{t('noDeviceHint')}</p>}
         {status === 'released' && <p className="hint card-note">{t('disconnectedHint')}</p>}
+        {openMpk4 && <p className="hint card-note">{t('openMpk4')}</p>}
+        {firmware && <p className="hint card-note">{t('firmware')}: <span className="mono">{firmware}</span></p>}
         {inputs.length > 0 && (
           <div className="card-block">
             <h4>{t('ports')}</h4>

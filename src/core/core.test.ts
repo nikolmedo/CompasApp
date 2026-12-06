@@ -3,7 +3,7 @@ import { CATEGORIES, INSTRUMENTS, kitById, KITS, recommendedKnobs, PAD_NAMES, pa
 import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
 import { chordFor, chordName, chordPad, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { ARP_MODES, arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
-import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
+import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, identityVersion, IDENTITY_REQUEST, isOpenMpk4, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { assistTake, catchUp, drumSteps, firstTakeBars, magneticBeat, MAX_BARS, notesInRange, notesInWindow, placeNote, steadyTiming, quantizeBeat, duplicateNotes, removeNotes, resizeNotes, shiftNotes, snapDelta, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssColor, PAD_KIND_COLORS, PAD_LIGHT_HIT, padColorMessage, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText, transportLeds } from './display'
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, releaseThenInstall, RELEASES_PAGE, type UpdateState } from './update'
@@ -13,6 +13,38 @@ import {
   mapTrackKnobs, partChanges, partKnobs, setPartKnobs, syncKnobs,
 } from './groove'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
+
+describe('identity', () => {
+  // Synthetic: built from the layout in odd/plans/open-mpk4-source-notes.md, not captured from a device.
+  const serial = Array.from({ length: 16 }, () => 0)
+  const reply = [0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x47, 0x5d, 0x00, 0x19, 0x00, 0x28, 0x04, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, ...serial, 0xf7]
+
+  it('asks every device with the universal request', () => {
+    expect(IDENTITY_REQUEST).toEqual([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7])
+  })
+
+  it('reads manufacturer, family, model and version and ignores the serial', () => {
+    const identity = parseIdentityReply(reply)
+    expect(identity).toEqual({ manufacturer: 0x47, family: 0x5d, model: 0x19, version: [0x28, 0x04, 0x00, 0x07] })
+    expect(identityVersion(identity!)).toBe('40.4.0.7')
+    expect(parseIdentityReply([...reply.slice(0, 18), ...Array.from({ length: 16 }, (_, i) => i + 1), 0xf7])).toEqual(identity)
+  })
+
+  it('returns null for anything that is not a whole identity reply', () => {
+    expect(parseIdentityReply(IDENTITY_REQUEST)).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, 13))).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, -1))).toBeNull()
+    expect(parseIdentityReply([...reply.slice(0, 4), 0x01, ...reply.slice(5)])).toBeNull()
+    expect(parseIdentityReply([0xf0, 0x47, 0x00, 0x5d, 0x19, 0x00, 0x00, 0xf7])).toBeNull()
+    expect(parseIdentityReply([...reply.slice(0, 10), 0x90, ...reply.slice(11)])).toBeNull()
+    expect(parseIdentityReply([])).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, 14))).toBeNull()
+    expect(parseIdentityReply([...reply.slice(0, 10), 0x80, ...reply.slice(11)])).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, -1))).toBeNull()
+    expect(() => parseIdentityReply(new Array(3000).fill(0x41))).not.toThrow()
+    expect(parseIdentityReply(new Array(3000).fill(0x41))).toBeNull()
+  })
+})
 
 describe('theory', () => {
   it('has the 19 scales of the MPK mini IV and 12 more, each starting on its root', () => {
@@ -203,6 +235,23 @@ describe('midi mapping', () => {
     expect(portRole('MIDIIN2 (MPK mini IV)')).toBe('control')
     expect(portRole('MPK Mini IV Software Control Port')).toBe('control')
     expect(portRole('MPK Mini IV Din Port')).toBe('din')
+    expect(portRole('OPEN MPK4')).toBe('performance')
+    expect(portRole('MIDI Port (OPEN MPK4)')).toBe('performance')
+  })
+
+  it('recognises OPEN MPK4 by its port name and never gives it the MPK screen', () => {
+    expect(isOpenMpk4('OPEN MPK4')).toBe(true)
+    expect(isOpenMpk4('MIDI Port (OPEN MPK4)')).toBe(true)
+    expect(isOpenMpk4('open mpk4 MIDI Port')).toBe(true)
+    for (const name of ['MPK mini IV', 'MIDIOUT2 (MPK mini IV)', 'MPK Mini IV DAW Port', 'MPK mini 3', '']) expect(isOpenMpk4(name)).toBe(false)
+    expect(isScreenPort('OPEN MPK4')).toBe(false)
+    expect(isScreenPort('MIDIOUT2 (MPK mini IV)')).toBe(true)
+    expect(isScreenPort('MPK mini IV DAW Port')).toBe(true)
+    expect(isScreenPort('MIDI Port (OPEN MPK4)')).toBe(false)
+    expect(isScreenPort('MIDIOUT5 (MPK mini IV)')).toBe(false)
+    expect(portRole('MIDIOUT2 (MPK mini IV)')).toBe('control')
+    expect(portRole('MPK mini IV DAW Port')).toBe('control')
+    expect(portRole('MIDIOUT5 (MPK mini IV)')).toBe('din')
   })
 
   it('routes notes to pads or keys and decodes knobs', () => {
