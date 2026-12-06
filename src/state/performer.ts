@@ -5,7 +5,7 @@ import { userSound } from '../core/userSounds'
 import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
-  addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
+  addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, withoutRecorded, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
   selectPart, setPartLength, setRepeats, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, trackLength, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type StepOptions, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
@@ -815,10 +815,9 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
       applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD))
     }
   }
-  for (const event of grooveEvents(groove, first, last, state.grooveMode, state.grooveSoloId)) {
+  // A note just recorded live is already sounding: none of its step's events play this pass.
+  for (const event of withoutRecorded(grooveEvents(groove, first, last, state.grooveMode, state.grooveSoloId), grooveSkip)) {
     moveMix(event.step)
-    // A note just recorded live is already sounding.
-    if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
     // `at` carries a ratchet's later hits within the step.
     const time = timeAt(event.at / 4)
     if (event.track.kind === 'drums') {
