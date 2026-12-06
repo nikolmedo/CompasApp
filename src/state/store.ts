@@ -137,7 +137,7 @@ export interface State {
   canRedo: boolean
   lastTakeOffsetMs: number | null
   /** Brief status banner (e.g. after clearing a track) with optional one-click Undo. */
-  toast: { id: number; key: 'trackCleared' | 'loopCleared' | 'freshStarted'; undo: boolean } | null
+  toast: { id: number; key: 'trackCleared' | 'loopCleared' | 'freshStarted' | 'grooveFreshStarted'; undo: boolean } | null
 
   /** 'released': the player let go of the MPK with Disconnect. */
   midiStatus: 'idle' | 'unsupported' | 'denied' | 'ready' | 'released'

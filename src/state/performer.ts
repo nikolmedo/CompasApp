@@ -27,7 +27,7 @@ import { helperAccess, webAccess, type AccessLike, type OutputLike, type PortLik
 import { padPlayOf, stepBarOf } from './padLook'
 import { attachPlugins, capturePluginStates, pluginChannels, renderChannelOffline, reopenPlugins, setPluginParam } from './plugins'
 import {
-  armedTrack, DEFAULT_KNOBS, defaultTracks, drumTrack, get, grooveCursor, grooveDrumKnobs, grooveKnob, grooveKnobIndex, grooveKnobs, grooveSynthIndex, KNOBS, withDrumKnobs, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, pluginKnob, set, updateTrack, useStore, withSound,
+  armedTrack, DEFAULT_KNOBS, defaultGroove, defaultTracks, drumTrack, get, grooveCursor, grooveDrumKnobs, grooveKnob, grooveKnobIndex, grooveKnobs, grooveSynthIndex, KNOBS, withDrumKnobs, knobValue, layerKnobs, loopBeats, PADS_VOLUME_KNOB, pluginKnob, set, updateTrack, useStore, withSound,
   type PortInfo, type State, type View,
 } from './store'
 
@@ -194,7 +194,7 @@ export function toggleSolo(trackId: string) {
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 let toastSeq = 0
-function showToast(key: 'trackCleared' | 'loopCleared' | 'freshStarted', undo = true) {
+function showToast(key: 'trackCleared' | 'loopCleared' | 'freshStarted' | 'grooveFreshStarted', undo = true) {
   clearTimeout(toastTimer)
   const id = ++toastSeq
   set({ toast: { id, key, undo } })
@@ -568,6 +568,21 @@ export function startFresh() {
   setBpm(96)
   refreshMix()
   showToast('freshStarted', true)
+  signal('fresh')
+}
+
+/**
+ * Back to an empty Groove song with the default tracks, sounds and tempo. The loop is left alone, and what was there
+ * stays one undo away.
+ */
+export function startFreshGroove() {
+  stop()
+  pushUndo()
+  const groove = defaultGroove()
+  set({ groove, ...grooveCursor(groove, 0, 0), grooveStep: null, grooveSoloId: null, grooveMode: 'part', lcd: { big: '', sub: '' } })
+  setBpm(96)
+  refreshMix()
+  showToast('grooveFreshStarted', true)
   signal('fresh')
 }
 
