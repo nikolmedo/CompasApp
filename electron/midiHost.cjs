@@ -11,6 +11,9 @@ const MAX_MESSAGE_BYTES = 65536
 // Other ids change device settings or enter firmware update mode.
 const AKAI = [0xf0, 0x47, 0x00, 0x5d]
 const SYSEX_IDS = new Set([0x10, 0x14, 0x19, 0x1c, 0x70])
+// The one message outside that frame: the universal identity request to all devices. It asks a device to say who it is
+// and changes nothing. Compared byte for byte, so no other message of the 0x7E family gets through.
+const IDENTITY_REQUEST = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]
 
 const isByte = (value) => Number.isInteger(value) && value >= 0 && value <= 255
 const hex = (data) => data.map((byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -23,10 +26,11 @@ function messageLength(status) {
   return status >= 0x80 ? 3 : 0
 }
 
-/** Whether the page may send `data`: one whole short message, or one Akai SysEx with an allowed id. */
+/** Whether the page may send `data`: one whole short message, the identity request, or one Akai SysEx with an allowed id. */
 function isAllowedMessage(data) {
   if (!Array.isArray(data) || data.length === 0 || data.length > MAX_SEND_BYTES || !data.every(isByte)) return false
   if (data[0] === 0xf0) {
+    if (data.length === IDENTITY_REQUEST.length && IDENTITY_REQUEST.every((byte, i) => data[i] === byte)) return true
     if (data.length < 8 || data[data.length - 1] !== 0xf7) return false
     if (AKAI.some((byte, i) => data[i] !== byte) || !SYSEX_IDS.has(data[4])) return false
     return data.slice(1, -1).every((byte) => byte < 0x80)

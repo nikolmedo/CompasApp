@@ -319,6 +319,36 @@ export function parseAkaiSysex(data: ArrayLike<number>): AkaiSysex | null {
   return { id: data[4], payload: Array.from({ length }, (_, i) => data[7 + i]) }
 }
 
+/** Universal SysEx identity request to every device: the only message outside Akai's frame the app sends. */
+export const IDENTITY_REQUEST = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]
+
+export interface DeviceIdentity {
+  manufacturer: number
+  family: number
+  model: number
+  /** The four version bytes as the device sends them. */
+  version: number[]
+}
+
+/**
+ * Reads a universal identity reply: F0 7E <device> 06 02 <manufacturer> <family 2> <model 2> <version 4> ... F7.
+ * Akai's manufacturer id is 0x47. Whatever follows the version (the serial) is ignored. Null for anything else.
+ */
+export function parseIdentityReply(data: ArrayLike<number>): DeviceIdentity | null {
+  if (data.length < 15 || data[0] !== 0xf0 || data[1] !== 0x7e || data[3] !== 0x06 || data[4] !== 0x02) return null
+  if (data[data.length - 1] !== 0xf7) return null
+  for (let i = 1; i < data.length - 1; i++) if (data[i] > 0x7f) return null
+  return {
+    manufacturer: data[5],
+    family: data[6] | (data[7] << 7),
+    model: data[8] | (data[9] << 7),
+    version: [data[10], data[11], data[12], data[13]],
+  }
+}
+
+/** The version bytes as text, dotted ("40.4.0.7"); the device's own numbering, not interpreted. */
+export const identityVersion = (identity: DeviceIdentity) => identity.version.join('.')
+
 export type DeviceReport =
   | { kind: 'bank'; bank: number }
   /** Raw octave value; the device counts from a centre the caller calibrates (see `octaveFromReport`). */

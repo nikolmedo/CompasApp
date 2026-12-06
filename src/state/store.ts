@@ -145,6 +145,8 @@ export interface State {
   inputs: PortInfo[]
   outputs: PortInfo[]
   portBusy: boolean
+  /** The controller's firmware version from its identity reply; not persisted, empty until it answers. */
+  firmware: string | null
   mapping: Mapping
   /** Run MIDI input through the app's own scale, chord and arp (off by default: the MPK already does this). */
   processMidi: boolean
@@ -310,6 +312,7 @@ const initial: State = {
   inputs: [],
   outputs: [],
   portBusy: false,
+  firmware: null,
   mapping: DEFAULT_MAPPING,
   processMidi: false,
   clockOut: false,

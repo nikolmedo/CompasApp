@@ -39,6 +39,27 @@ describe('isAllowedMessage', () => {
   })
 })
 
+describe('identity request', () => {
+  const request = [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]
+
+  it('allows exactly the universal identity request to every device', () => {
+    expect(isAllowedMessage(request)).toBe(true)
+    expect(sendCommand(open, DAW, request, 0)).toBe(`send ${DAW} 0 f07e7f0601f7`)
+  })
+
+  it('refuses every variation of it and the rest of the universal family', () => {
+    expect(isAllowedMessage([0xf0, 0x7e, 0x00, 0x06, 0x01, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x06, 0x02, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x06, 0x00, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x07, 0x01, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7f, 0x7f, 0x06, 0x01, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0x00, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x06, 0x01])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7, 0xf7])).toBe(false)
+    expect(isAllowedMessage([0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7])).toBe(false)
+  })
+})
+
 describe('sendCommand', () => {
   it('writes the helper line for an open output, the delay rounded and clamped', () => {
     expect(sendCommand(open, DAW, [0x96, 9, 0x7f], 12.4)).toBe(`send ${DAW} 12 96097f`)

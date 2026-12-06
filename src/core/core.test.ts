@@ -3,7 +3,7 @@ import { CATEGORIES, INSTRUMENTS, kitById, KITS, recommendedKnobs, PAD_NAMES, pa
 import { buildPreset, parseChord, PRESET_BARS, PRESETS, voice } from './presets'
 import { chordFor, chordName, chordPad, romanNumeral, snapToScale, SCALE_IDS, SCALES } from './theory'
 import { arpCycle, Arpeggiator, DEFAULT_ARP, defaultSteps, divisionBeats, stepStart } from './arp'
-import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, learnStep, octaveFromReport, parseAkaiSysex, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
+import { bindingFrom, clockBpm, DEFAULT_MAPPING, DEVICE_PARAM, inferOctave, identityVersion, IDENTITY_REQUEST, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, readDeviceReport, parseMidi, portRole, relativeDelta, resolve, type LearnTarget, type Mapping } from './mapping'
 import { assistTake, catchUp, drumSteps, firstTakeBars, magneticBeat, MAX_BARS, notesInRange, notesInWindow, placeNote, steadyTiming, quantizeBeat, duplicateNotes, removeNotes, resizeNotes, shiftNotes, snapDelta, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, validateSong, type LoopNote, type Track } from './loop'
 import { akaiSysex, BUTTON_LED, buttonLedMessage, colorBytes, displayRows, cssColor, PAD_KIND_COLORS, PAD_LIGHT_HIT, padColorMessage, rowMessages, SCREEN_OWNER, screenOwnerMessage, screenStatusReply, screenText, transportLeds } from './display'
 import { checkRelease, compareVersions, DOWNLOAD_STALL_MS, installerFor, needsCheck, nextUpdateState, releaseThenInstall, RELEASES_PAGE, type UpdateState } from './update'
@@ -13,6 +13,33 @@ import {
   mapTrackKnobs, partChanges, partKnobs, setPartKnobs, syncKnobs,
 } from './groove'
 import { addToAttempt, advanceSequence, evaluateDynamics, evaluateTiming, holdsChord, suggest, type CoachContext } from './coach'
+
+describe('identity', () => {
+  // Synthetic: built from the layout in odd/plans/open-mpk4-source-notes.md, not captured from a device.
+  const serial = Array.from({ length: 16 }, () => 0)
+  const reply = [0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x47, 0x5d, 0x00, 0x19, 0x00, 0x28, 0x04, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, ...serial, 0xf7]
+
+  it('asks every device with the universal request', () => {
+    expect(IDENTITY_REQUEST).toEqual([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7])
+  })
+
+  it('reads manufacturer, family, model and version and ignores the serial', () => {
+    const identity = parseIdentityReply(reply)
+    expect(identity).toEqual({ manufacturer: 0x47, family: 0x5d, model: 0x19, version: [0x28, 0x04, 0x00, 0x07] })
+    expect(identityVersion(identity!)).toBe('40.4.0.7')
+    expect(parseIdentityReply([...reply.slice(0, 18), ...Array.from({ length: 16 }, (_, i) => i + 1), 0xf7])).toEqual(identity)
+  })
+
+  it('returns null for anything that is not a whole identity reply', () => {
+    expect(parseIdentityReply(IDENTITY_REQUEST)).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, 13))).toBeNull()
+    expect(parseIdentityReply(reply.slice(0, -1))).toBeNull()
+    expect(parseIdentityReply([...reply.slice(0, 4), 0x01, ...reply.slice(5)])).toBeNull()
+    expect(parseIdentityReply([0xf0, 0x47, 0x00, 0x5d, 0x19, 0x00, 0x00, 0xf7])).toBeNull()
+    expect(parseIdentityReply([...reply.slice(0, 10), 0x90, ...reply.slice(11)])).toBeNull()
+    expect(parseIdentityReply([])).toBeNull()
+  })
+})
 
 describe('theory', () => {
   it('has the 19 scales of the MPK mini IV, each starting on its root', () => {
