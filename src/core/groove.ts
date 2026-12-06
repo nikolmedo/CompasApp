@@ -263,8 +263,10 @@ export function setStepNotes(groove: Groove, index: number, step: number, notes:
 /** Only the options that differ from the default, in range: what a step stores. */
 function cleanOptions(options: Record<string, unknown>): StepOptions {
   const out: StepOptions = {}
-  if (finite(options.probability) && options.probability < 100) out.probability = Math.round(clamp(options.probability, 0, 100))
-  if (finite(options.ratchet) && options.ratchet > 1) out.ratchet = Math.round(clamp(options.ratchet, 1, MAX_RATCHET))
+  const probability = finite(options.probability) ? Math.round(clamp(options.probability, 0, 100)) : 100
+  const ratchet = finite(options.ratchet) ? Math.round(clamp(options.ratchet, 1, MAX_RATCHET)) : 1
+  if (probability < 100) out.probability = probability
+  if (ratchet > 1) out.ratchet = ratchet
   if (options.accent === true) out.accent = true
   return out
 }
@@ -506,10 +508,11 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
       if (!cell || grooveTrackSilent(track, soloed)) return
       if (!stepPlays(cell.probability, groove.seed, at.part, step, track.id)) return
       const velocity = accented(cell.velocity, cell.accent)
-      // Swing goes by the song's sixteenths, not the track's steps, so it keeps the feel across parts and passes.
+      // Swing goes by the song's sixteenths, not the track's steps, so it keeps the feel across parts and passes. A swung
+      // step still ends on the grid: a note that ran into the next step would overlap that step's own start of it.
       const start = stepStart(step, 1, track.swing ?? 50)
       const push = (notes: number[], gate: number) => {
-        for (const hit of ratchetHits(start, gate, cell.ratchet)) out.push({ track, step, part: at.part, at: hit.at, notes, velocity, gate: hit.length })
+        for (const hit of ratchetHits(start, gate - (start - step), cell.ratchet)) out.push({ track, step, part: at.part, at: hit.at, notes, velocity, gate: hit.length })
       }
       if (track.kind === 'drums') {
         push([track.pad], cell.gate)

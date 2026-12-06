@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addPart, addSlot, grooveEvents, heldNotes, newGroove, positionAt, setPartLength, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, sharedNotes, stepsOf, toggleHit, trackLength, validateGroove, type Groove } from './groove'
+import { addPart, addSlot, grooveEvents, partChanges, heldNotes, newGroove, positionAt, setPartLength, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, sharedNotes, stepsOf, toggleHit, trackLength, validateGroove, type Groove } from './groove'
 import { ACCENT_BOOST } from './grooveSteps'
 
 /** Events as plain tuples, so a whole song's output reads in one assertion. */
@@ -97,6 +97,8 @@ describe('songs saved before step options', () => {
     // No step options: every event starts on its step.
     expect(grooveEvents(groove, 0, 128, 'song').every((e) => e.at === e.step)).toBe(true)
     expect(groove.seed).toBe(1)
+    // The mix still moves where each part starts.
+    expect(partChanges(groove, 0, 128, 'song')).toEqual([{ step: 0, part: 0 }, { step: 32, part: 1 }, { step: 64, part: 0 }, { step: 96, part: 1 }])
     expect(tuples(groove, 0, 64, 'part')).toMatchInlineSnapshot(`
       [
         "0 drum1 1 0 1 1",
@@ -159,6 +161,9 @@ describe('step probability', () => {
     const saved = JSON.parse(JSON.stringify(groove))
     expect(validateGroove(saved)?.parts[0].steps[KICK][0]).toEqual({ notes: [], velocity: 0.8, gate: 1, probability: 30, ratchet: 2, accent: true })
     expect(validateGroove(saved)?.seed).toBe(7)
+    // Rounded before it is compared with the default: 99.6 % is 100 % and is not stored.
+    saved.parts[0].steps[KICK][0] = { notes: [], velocity: 0.8, gate: 1, probability: 99.6, ratchet: 1.3 }
+    expect(validateGroove(saved)?.parts[0].steps[KICK][0]).toEqual({ notes: [], velocity: 0.8, gate: 1 })
     saved.parts[0].steps[KICK][0] = { notes: [], velocity: 0.8, gate: 1, probability: 140, ratchet: 9, accent: 'yes' }
     saved.seed = 'x'
     expect(validateGroove(saved)?.parts[0].steps[KICK][0]).toEqual({ notes: [], velocity: 0.8, gate: 1, ratchet: 4 })
@@ -239,7 +244,14 @@ describe('track swing', () => {
 
   it('moves a ratchet with its step', () => {
     const groove = setTrackSwing(setStepOptions(toggleHit(fresh(), KICK, 1), KICK, 1, { ratchet: 2 }), KICK, 75)
-    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.at, e.gate])).toEqual([[1.5, 0.5], [2, 0.5]])
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.at, e.gate])).toEqual([[1.5, 0.25], [1.75, 0.25]])
+  })
+
+  it('ends a swung step on the grid, so it never runs into the next step', () => {
+    let groove = setStepNotes(fresh(), SYNTH, 1, [60], 0.8, 1)
+    groove = setStepOptions(setStepNotes(groove, SYNTH, 2, [60]), SYNTH, 2, { ratchet: 2 })
+    groove = setTrackSwing(groove, SYNTH, 75)
+    expect(grooveEvents(groove, 0, 16, 'part').map((e) => [e.at, e.at + e.gate])).toEqual([[1.5, 2], [2, 2.5], [2.5, 3]])
   })
 
   it('is stored only when it swings, in range, and survives a save', () => {
