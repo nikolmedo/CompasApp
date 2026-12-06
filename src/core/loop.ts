@@ -1,5 +1,6 @@
 import { insertionIndex, validateGroove, type Groove } from './groove'
 import { SCALES, type ScaleId } from './theory'
+import { isWheelMode, type WheelMode } from './wheelFx'
 
 export interface LoopNote {
   /** Position in beats from the loop start, always within [0, loop length). */
@@ -26,6 +27,8 @@ export interface Track {
    * Absent until a knob is turned on this layer; until then it uses the loop's shared values.
    */
   knobs?: number[]
+  /** What the mod wheel does for notes played live on this keys layer; absent is `mod`, plain modulation. */
+  wheel?: WheelMode
 }
 
 /** How many knobs each layer keeps for itself: all but the pad volume. */
@@ -467,6 +470,7 @@ function validateTrack(item: unknown, length: number): Track | null {
     notes,
   }
   if (Array.isArray(t.knobs) && t.knobs.length === LAYER_KNOB_COUNT && t.knobs.every(finite)) track.knobs = t.knobs.map((v) => clamp(v, 0, 1))
+  if (t.kind === 'keys' && isWheelMode(t.wheel) && t.wheel !== 'mod') track.wheel = t.wheel
   return track
 }
 

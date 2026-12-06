@@ -114,6 +114,7 @@ In DAW mode the controller and the app stay in sync in both directions.
 | On the MPK | In Compas |
 | --- | --- |
 | Keys, pads (both banks), pitch and mod wheels, sustain pedal | Played with velocity, bend, vibrato and sustain |
+| Mod wheel | Vibrato by default. Each keys layer and Groove synth track can give it another job: Strum, Swell, Shimmer, Density or Stutter |
 | 8 knobs | Tone, resonance, attack, release, reverb, delay and volume of the armed layer; each layer keeps its own. Picking a sound for a layer arms it and sets the first six to that sound's recommended values. Pads volume is shared by the whole loop |
 | RECORD, OVERDUB, PLAY, UNDO | The same actions. With SHIFT: Quantize, Redo |
 | TAP TEMPO, and SHIFT + TAP | Sets the tempo, toggles the metronome |

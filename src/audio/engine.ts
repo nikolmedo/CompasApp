@@ -21,6 +21,8 @@ interface Channel {
   reverbSend: GainNode
   delaySend: GainNode
   shape: ChannelShape
+  /** The level the mix last asked for, so a swell knows where it ends. */
+  volume: number
 }
 
 interface Voice {
@@ -201,7 +203,7 @@ export class Engine {
       input.connect(delaySend)
       reverbSend.connect(this.reverb)
       delaySend.connect(this.delay)
-      channel = { input, reverbSend, delaySend, shape: { ...NEUTRAL_SHAPE } }
+      channel = { input, reverbSend, delaySend, shape: { ...NEUTRAL_SHAPE }, volume: input.gain.value }
       this.channels.set(id, channel)
     }
     return channel
@@ -209,7 +211,21 @@ export class Engine {
 
   /** `time` lets a change land on the audio clock, as a Groove part's mix does where that part starts. */
   setVolume(channelId: string, volume: number, time = this.ctx.currentTime) {
-    this.channel(channelId).input.gain.setTargetAtTime(volume, time, 0.02)
+    const channel = this.channel(channelId)
+    channel.volume = volume
+    channel.input.gain.setTargetAtTime(volume, time, 0.02)
+  }
+
+  /**
+   * The Swell wheel effect: the channel's level climbs from silence to where the mix has it, along `points` (fractions
+   * of `seconds`), starting at `time`. A later mix change takes over from wherever the ramp is.
+   */
+  swell(channelId: string, seconds: number, points: readonly { at: number; gain: number }[], time = this.ctx.currentTime) {
+    const channel = this.channel(channelId)
+    const gain = channel.input.gain
+    gain.cancelAndHoldAtTime(time)
+    gain.setValueAtTime(0.0001, time)
+    for (const point of points.slice(1)) gain.linearRampToValueAtTime(Math.max(0.0001, channel.volume * point.gain), time + seconds * point.at)
   }
 
   setShape(channelId: string, shape: Partial<ChannelShape>) {
@@ -548,16 +564,16 @@ export class Engine {
   }
 
   /** Starts a held note (live playing). `key` identifies it for noteOff. */
-  noteOn(channelId: string, instrumentId: string, note: number, velocity: number) {
+  noteOn(channelId: string, instrumentId: string, note: number, velocity: number, time = this.ctx.currentTime) {
     if (isPluginSound(instrumentId)) {
-      this.plugins?.noteOn(channelId, instrumentId, note, velocity, this.ctx.currentTime)
+      this.plugins?.noteOn(channelId, instrumentId, note, velocity, time)
       return
     }
     const key = `${channelId}:${note}`
     const previous = this.live.get(key)
     if (previous) this.releaseVoice(previous, this.ctx.currentTime)
     this.sustained.delete(key)
-    this.live.set(key, this.startVoice(channelId, instrumentById(instrumentId), note, velocity, this.ctx.currentTime))
+    this.live.set(key, this.startVoice(channelId, instrumentById(instrumentId), note, velocity, time))
   }
 
   noteOff(channelId: string, note: number) {
