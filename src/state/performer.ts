@@ -9,6 +9,7 @@ import {
   selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
+import { clockPorts, metronomeMessages, nextTempo, phaseShift, pulseTempo, PULSES_PER_BEAT } from '../core/clock'
 import { repeatVelocity } from '../core/pressure'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
@@ -242,11 +243,17 @@ export const positionBeats = () => (get().playing ? beatAt(audioTime()) : 0)
 /** Notes just recorded are already sounding; this keeps the loop from re-triggering them right away. */
 const skipUntil = new WeakMap<LoopNote, number>()
 
-export function play(countIn = false) {
+/** How far ahead of now the transport starts, so the first notes are scheduled before they are due. */
+const START_LEAD = 0.08
+
+/** `fromBeat` is where it starts: a followed clock's Continue picks up from its song position. */
+export function play(countIn = false, fromBeat = 0) {
   audio()
   const leadBeats = countIn ? 4 : 0
-  transport.t0 = audioTime() + 0.08 + leadBeats * secondsPerBeat()
-  transport.scheduledBeat = -leadBeats
+  transport.t0 = audioTime() + START_LEAD + (leadBeats - fromBeat) * secondsPerBeat()
+  transport.scheduledBeat = fromBeat - leadBeats
+  // Played from the app, the transport runs on its own; a followed Start or Continue sets the pulse count after this.
+  followPulse = null
   arpRun = repeatRun = null
   set({ playing: true, countingIn: countIn })
   sendRealtime(0xfa)
@@ -744,7 +751,10 @@ function tick() {
     const from = transport.scheduledBeat
     const until = beatAt(horizon)
     for (let beat = Math.ceil(from - 1e-9); beat < until; beat++) {
-      if (state.metronome || beat < 0) engine.click(timeAt(beat), ((beat % 4) + 4) % 4 === 0)
+      if (state.metronome || beat < 0) {
+        engine.click(timeAt(beat), ((beat % 4) + 4) % 4 === 0)
+        if (state.metronomeMidi) metronomeOut(state, beat)
+      }
       blinkBeat(Math.max(0, (timeAt(beat) - audioTime()) * 1000))
     }
     if (state.countingIn && beatAt(now) >= 0) set({ countingIn: false })
@@ -896,35 +906,50 @@ function runRepeat(state: State, horizon: number) {
 
 // ---------- MIDI clock out ----------
 
+/** Every connected output. The clock picks its ports from them by role (`clockPorts`). */
 let outputs: OutputLike[] = []
 const midiTimestamp = (time: number) => performance.now() + (time - audioTime()) * 1000
 
 /** A port that went away while the app was sending is dropped, so the scheduler never stops on it. */
-function sendTo(data: number[], timestamp?: number) {
-  outputs = outputs.filter((output) => {
+function sendTo(ports: readonly OutputLike[], data: number[], timestamp?: number) {
+  for (const port of ports) {
     try {
-      output.send(data, timestamp)
-      return true
+      port.send(data, timestamp)
     } catch {
-      return false
+      outputs = outputs.filter((output) => output !== port)
     }
-  })
+  }
 }
 
+/** While it follows a clock coming in, the app sends none: it would go back to the device it came from. */
+const sendsClock = (state: State) => state.clockOut && state.clockSource === 'internal'
+const clockOutputs = (state: State) => clockPorts(outputs, state.clockOutTo)
+
 function sendRealtime(status: number) {
-  if (!get().clockOut) return
-  sendTo([status])
+  const state = get()
+  if (sendsClock(state)) sendTo(clockOutputs(state), [status])
 }
 
 /** 24 pulses per beat so the MPK's arpeggiator and Note Repeat (Clock: Ext) follow the app's tempo. */
 function runClock(state: State, now: number, horizon: number) {
-  if (!state.clockOut || outputs.length === 0) return
+  const ports = sendsClock(state) ? clockOutputs(state) : []
+  if (ports.length === 0) return
   const pulse = secondsPerBeat() / 24
   if (transport.clockNext < now) transport.clockNext = now
   while (transport.clockNext < horizon) {
-    sendTo([0xf8], midiTimestamp(transport.clockNext))
+    sendTo(ports, [0xf8], midiTimestamp(transport.clockNext))
     transport.clockNext += pulse
   }
+}
+
+/** The metronome as MIDI notes to the clock outputs, on the same audio-clock time as the click. */
+function metronomeOut(state: State, beat: number) {
+  const ports = clockOutputs(state)
+  if (ports.length === 0) return
+  const time = timeAt(beat)
+  const { on, off } = metronomeMessages(beat)
+  sendTo(ports, on, midiTimestamp(time))
+  sendTo(ports, off, midiTimestamp(time + 0.05))
 }
 
 // ---------- playing: keys ----------
@@ -1847,6 +1872,7 @@ function releaseDevice() {
   deviceShift = false
   lastControl = { key: '', port: '', time: 0 }
   clockPulses = []
+  clockInput = null
   padPressures.clear()
   set({ shift: false, sustain: false, bend: 0, padPressure: 0 })
   engine?.setSustain(false)
@@ -1867,8 +1893,7 @@ function attachPorts() {
     // On Windows a port another program holds exclusively (a DAW, usually) fails to open.
     if (input.connection !== 'open') input.open().catch(() => set({ portBusy: true }))
   }
-  // Clock goes to the port that carries performance data; the DIN and control ports are left alone.
-  outputs = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected' && portRole(port.name ?? '') === 'performance')
+  outputs = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected')
   const daw = dawOutput()
   setDisplayOutput(daw)
   askIdentity(daw)
@@ -1911,17 +1936,84 @@ function isEcho(data: Uint8Array, portId: string): boolean {
   return echo
 }
 
+// ---------- MIDI clock in ----------
+
 let clockPulses: number[] = []
-/** Shows the device tempo when it sends MIDI clock. Skipped while the app is the clock source. */
-function followClock() {
-  if (get().clockOut) return
-  const now = performance.now()
-  if (clockPulses.length && now - clockPulses[clockPulses.length - 1] > 500) clockPulses = []
-  clockPulses.push(now)
+/**
+ * The input the clock is taken from: the first one that sends it, until it has been silent for half a second. A device
+ * that repeats its clock on two ports would otherwise have every pulse counted twice.
+ */
+let clockInput: string | null = null
+/** Following: the song position of the next pulse, in pulses; null while the followed transport is stopped. */
+let followPulse: number | null = null
+/** Following: where Continue starts, in beats (the last Song Position, or where Stop left the transport). */
+let followCue = 0
+
+/** Whether a clock or transport message from this input is the one to take. */
+function fromClockInput(portId: string): boolean {
+  const last = clockPulses[clockPulses.length - 1]
+  if (last === undefined || performance.now() - last > 500) {
+    clockPulses = []
+    clockInput = portId
+  }
+  return clockInput === portId
+}
+
+/**
+ * A clock pulse. Internal: shows the device tempo when it sends MIDI clock, skipped while the app is the clock source.
+ * Follow: sets the tempo, and keeps the playing transport on the pulses.
+ */
+function clockPulse(portId: string) {
+  const state = get()
+  const following = state.clockSource === 'follow'
+  if (!following && state.clockOut) return
+  if (!fromClockInput(portId)) return
+  clockPulses.push(performance.now())
   if (clockPulses.length > 49) clockPulses.shift()
-  if (clockPulses.length % 24 !== 1) return
-  const bpm = clockBpm(clockPulses)
-  if (bpm && Math.abs(bpm - get().bpm) >= 1) setBpm(bpm)
+  if (!following) {
+    if (clockPulses.length % 24 !== 1) return
+    const bpm = clockBpm(clockPulses)
+    if (bpm && Math.abs(bpm - get().bpm) >= 1) setBpm(bpm)
+    return
+  }
+  const measured = pulseTempo(clockPulses)
+  const tempo = measured === null ? null : nextTempo(state.bpm, measured)
+  if (tempo !== null) setBpm(tempo)
+  if (followPulse === null || !get().playing) return
+  const pulse = followPulse++
+  if (pulse % PULSES_PER_BEAT !== 0) return
+  // Once a beat: this pulse's beat is due START_LEAD from now, the lead the transport started with.
+  const now = audioTime()
+  const shift = phaseShift(beatAt(now + START_LEAD) - pulse / PULSES_PER_BEAT)
+  transport.t0 += shift * secondsPerBeat()
+  if (shift !== 0 && Math.abs(shift) >= 0.25) {
+    // A jump: the scheduler carries on from where the transport is now, and the step runs start again on its grid.
+    transport.scheduledBeat = beatAt(now)
+    arpRun = repeatRun = null
+  }
+}
+
+/** Start, Continue, Stop and Song Position from the followed clock. With the internal clock they change nothing. */
+function followTransport(kind: 'start' | 'continue' | 'stop' | 'position', portId: string, sixteenths = 0) {
+  if (get().clockSource !== 'follow' || !fromClockInput(portId)) return
+  const playing = get().playing
+  if (kind === 'start') {
+    followCue = 0
+    play(false, 0)
+    followPulse = 0
+  } else if (kind === 'continue') {
+    if (playing) return
+    play(false, followCue)
+    followPulse = Math.round(followCue * PULSES_PER_BEAT)
+  } else if (kind === 'stop') {
+    if (followPulse !== null) followCue = followPulse / PULSES_PER_BEAT
+    followPulse = null
+    if (playing) stop()
+  } else {
+    followCue = sixteenths / 4
+    // Sent while playing it moves the transport: the next beat's phase check jumps to it.
+    if (followPulse !== null) followPulse = sixteenths * (PULSES_PER_BEAT / 4)
+  }
 }
 
 // Backstop for Chords mode in case a report is missed: one key that sends three or more
@@ -2037,7 +2129,7 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
   }
   const event = parseMidi(data)
   if (!event) return
-  if (event.type === 'clock') return followClock()
+  if (event.type === 'clock') return clockPulse(portId)
   if (role === 'control' && isEcho(data, portId)) return
   if (state.view === 'setup') {
     set({ monitor: [`${role.padEnd(11)} ${describeEvent(event)}`, ...state.monitor].slice(0, 40) })
@@ -2099,7 +2191,9 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
     case 'program':
       return selectSound(state.armed, INSTRUMENTS[resolved.program % INSTRUMENTS.length].id)
     case 'transport':
-      return
+      return resolved.kind === 'clock' ? undefined : followTransport(resolved.kind, portId)
+    case 'position':
+      return followTransport('position', portId, resolved.sixteenths)
   }
 }
 

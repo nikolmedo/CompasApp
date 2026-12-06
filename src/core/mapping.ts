@@ -5,6 +5,8 @@ export type MidiEvent =
   | { type: 'pitchbend'; channel: number; value: number }
   | { type: 'pressure'; channel: number; note: number | null; value: number }
   | { type: 'clock' | 'start' | 'stop' | 'continue' }
+  /** Song Position Pointer: where a following transport continues from, in sixteenths since the song start. */
+  | { type: 'position'; sixteenths: number }
 
 /** Decodes one MIDI message. Channels are 1-16. Returns null for anything unhandled. */
 export function parseMidi(data: ArrayLike<number>): MidiEvent | null {
@@ -13,6 +15,7 @@ export function parseMidi(data: ArrayLike<number>): MidiEvent | null {
   if (status === 0xfa) return { type: 'start' }
   if (status === 0xfb) return { type: 'continue' }
   if (status === 0xfc) return { type: 'stop' }
+  if (status === 0xf2) return { type: 'position', sixteenths: ((data[1] ?? 0) & 0x7f) | (((data[2] ?? 0) & 0x7f) << 7) }
   if (status >= 0xf0) return null
   const channel = (status & 0x0f) + 1
   const d1 = data[1] ?? 0
@@ -135,6 +138,7 @@ export type Resolved =
   | { target: 'sustain'; on: boolean }
   | { target: 'program'; program: number }
   | { target: 'transport'; kind: 'clock' | 'start' | 'stop' | 'continue' }
+  | { target: 'position'; sixteenths: number }
   | { target: 'shift'; on: boolean }
   | { target: 'encoder'; delta: number }
   | { target: 'encoderPush' }
@@ -162,6 +166,8 @@ export function resolve(event: MidiEvent, role: PortRole, mapping: Mapping): Res
     case 'stop':
     case 'continue':
       return { target: 'transport', kind: event.type }
+    case 'position':
+      return { target: 'position', sixteenths: event.sixteenths }
     case 'noteon':
     case 'noteoff': {
       const on = event.type === 'noteon'
@@ -281,6 +287,8 @@ export function describeEvent(event: MidiEvent): string {
       return `Bend     ch${event.channel} ${event.value}`
     case 'pressure':
       return `Pressure ch${event.channel} ${event.note === null ? 'channel' : `#${event.note}`} = ${event.value}`
+    case 'position':
+      return `Position ${event.sixteenths} sixteenths`
     default:
       return event.type
   }

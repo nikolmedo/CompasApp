@@ -130,6 +130,8 @@ In DAW mode the controller and the app stay in sync in both directions.
 
 In Setup, *MPK screen colors* picks the palette of the three rows the app draws on the controller (the original, amber, olive LCD, paper, phosphor or ice).
 
+In Setup → MIDI, **Clock** is *Internal* (the app sets the tempo, and can send MIDI clock so the MPK's arpeggiator follows it) or *Follow MIDI clock*: the tempo, Start, Continue, Stop and the song position then come from a DAW, a drum machine or the MPK, and the app sends no clock. **Clock and MIDI metronome to** sends the app's clock to the MPK's own port, its 5-pin DIN output, or both, and **Metronome as MIDI notes** also plays the click as notes 76 (bar) and 77 (beats) on channel 10 there.
+
 The whole on-screen controller also works with a mouse and the computer keyboard, so you can use Compas with no hardware at all.
 
 ![The Device section of Setup with the detected ports and the MPK screen and light options](docs/screenshots/setup.png)

@@ -380,3 +380,247 @@ describe('load: the key map setting', () => {
     expect((await startStore({ keyMap: 3 })).store.useStore.getState().keyMap).toBe('snap')
   })
 })
+
+describe('load: the clock settings', () => {
+  it('starts on the internal clock to the performance port with no MIDI metronome, as before these settings', async () => {
+    const { store } = await startStore({ clockOut: true })
+    expect(store.get().clockSource).toBe('internal')
+    expect(store.get().clockOutTo).toBe('performance')
+    expect(store.get().metronomeMidi).toBe(false)
+    expect(store.get().clockOut).toBe(true)
+  })
+
+  it('keeps saved choices', async () => {
+    const { store } = await startStore({ clockSource: 'follow', clockOutTo: 'both', metronomeMidi: true })
+    expect(store.get().clockSource).toBe('follow')
+    expect(store.get().clockOutTo).toBe('both')
+    expect(store.get().metronomeMidi).toBe(true)
+  })
+
+  it('falls back to the defaults for values it does not know', async () => {
+    const { store } = await startStore({ clockSource: 'usb', clockOutTo: 'toString', metronomeMidi: 'yes' })
+    expect(store.get().clockSource).toBe('internal')
+    expect(store.get().clockOutTo).toBe('performance')
+    expect(store.get().metronomeMidi).toBe(false)
+  })
+})
+
+/**
+ * The performer on a fake MIDI helper (the Windows path): ports named like the MPK's, every send recorded with the
+ * time it is due, and the audio clock and `performance.now` moved together by the test.
+ */
+async function startMidi(save: object = {}) {
+  vi.resetModules()
+  vi.useFakeTimers()
+  const clock = { now: 0 }
+  const listeners = new Set<(event: unknown) => void>()
+  const sent: { port: string; data: number[]; at: number }[] = []
+  const port = (id: string) => ({ id, name: id.slice(id.indexOf(':') + 1, id.lastIndexOf('#')), open: true })
+  const fire = (event: unknown) => listeners.forEach((listener) => listener(event))
+  const bridge = {
+    available: async () => true,
+    connect: async () => {
+      fire({ type: 'ports', inputs: ['in:MPK mini IV#0', 'in:MIDIIN2 (MPK mini IV)#0'].map(port), outputs: ['out:MPK mini IV#0', 'out:MIDIOUT2 (MPK mini IV)#0', 'out:MIDIOUT5 (MPK mini IV)#0'].map(port) })
+      return true
+    },
+    release: async () => undefined,
+    send: (id: string, data: number[], delayMs: number) => void sent.push({ port: id, data, at: clock.now + delayMs / 1000 }),
+    onEvent: (listener: (event: unknown) => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  }
+  const storage = memoryStorage(JSON.stringify(save))
+  vi.stubGlobal('localStorage', storage)
+  const page = { addEventListener: () => undefined, visibilityState: 'visible', querySelectorAll: () => [], compas: { midi: bridge } }
+  vi.stubGlobal('window', page)
+  vi.stubGlobal('document', page)
+  vi.stubGlobal('performance', { now: () => clock.now * 1000 })
+  vi.stubGlobal('AudioContext', class { get currentTime() { return clock.now } state = 'running' })
+  const store = await import('./store')
+  const performer = await import('./performer')
+  await performer.connectMidi()
+  /** Moves both clocks to `seconds`, letting the scheduler run on the way. */
+  const runTo = (seconds: number) => {
+    while (clock.now < seconds - 1e-9) {
+      const step = Math.min(0.005, seconds - clock.now)
+      clock.now += step
+      vi.advanceTimersByTime(step * 1000)
+    }
+  }
+  const input = (data: number[], from = 'in:MPK mini IV#0') => fire({ type: 'midi', port: from, data })
+  /** Sends to a port whose first byte is `status` (the MPK's SysEx and identity request are not what these tests read). */
+  const to = (id: string, status?: number) => sent.filter((s) => s.port === id && s.data[0] !== 0xf0 && (status === undefined || s.data[0] === status))
+  return { store, performer, clock, sent, runTo, input, to }
+}
+
+const PERFORMANCE = 'out:MPK mini IV#0'
+const DIN = 'out:MIDIOUT5 (MPK mini IV)#0'
+const DAW = 'out:MIDIOUT2 (MPK mini IV)#0'
+
+describe('MIDI clock out', () => {
+  it('sends Start, 24 pulses a beat and Stop to the performance port only, as before the clock settings', async () => {
+    const s = await startMidi({ clockOut: true, bpm: 120 })
+    s.performer.play()
+    s.runTo(1.05)
+    s.performer.stop()
+    expect(s.to(PERFORMANCE, 0xfa)).toHaveLength(1)
+    expect(s.to(PERFORMANCE, 0xfc)).toHaveLength(1)
+    const pulses = s.to(PERFORMANCE, 0xf8)
+    // Half a second a beat: 24 pulses every 0.5 s, sent up to the scheduler's lookahead.
+    expect(pulses.length).toBeGreaterThanOrEqual(48)
+    expect(pulses[24].at - pulses[0].at).toBeCloseTo(0.5, 6)
+    expect(s.to(DIN)).toEqual([])
+    // The DAW port gets the MPK's button lights, never the clock.
+    expect([...s.to(DAW, 0xf8), ...s.to(DAW, 0xfa), ...s.to(DAW, 0xfc)]).toEqual([])
+  })
+
+  it('sends nothing with the clock off', async () => {
+    const s = await startMidi({ bpm: 120 })
+    s.performer.play()
+    s.runTo(1)
+    s.performer.stop()
+    expect(s.to(PERFORMANCE)).toEqual([])
+  })
+
+  it('goes to the DIN port alone, or to both, when chosen', async () => {
+    const din = await startMidi({ clockOut: true, clockOutTo: 'din' })
+    din.performer.play()
+    din.runTo(0.3)
+    expect(din.to(DIN, 0xfa)).toHaveLength(1)
+    expect(din.to(DIN, 0xf8).length).toBeGreaterThan(0)
+    expect(din.to(PERFORMANCE)).toEqual([])
+    const both = await startMidi({ clockOut: true, clockOutTo: 'both' })
+    both.performer.play()
+    both.runTo(0.3)
+    expect(both.to(DIN, 0xf8).length).toBe(both.to(PERFORMANCE, 0xf8).length)
+    expect(both.to(DAW, 0xf8)).toEqual([])
+  })
+})
+
+describe('MIDI metronome', () => {
+  it('plays note 76 on the bar and 77 on the beats on channel 10, on the click times, when turned on', async () => {
+    const s = await startMidi({ metronomeMidi: true, metronome: true, bpm: 120 })
+    s.performer.play()
+    // Beats every 0.5 s from 0.08 s; the scheduler looks 0.2 s ahead, so beat 4 (2.08 s) is not sent yet.
+    s.runTo(1.75)
+    const ons = s.to(PERFORMANCE, 0x99)
+    expect(ons.map((on) => on.data)).toEqual([[0x99, 76, 100], [0x99, 77, 100], [0x99, 77, 100], [0x99, 77, 100]])
+    expect(ons[1].at - ons[0].at).toBeCloseTo(0.5, 6)
+    expect(s.to(PERFORMANCE, 0x89).map((off) => off.data[1])).toEqual([76, 77, 77, 77])
+  })
+
+  it('sends no notes by default', async () => {
+    const s = await startMidi({ metronome: true })
+    s.performer.play()
+    s.runTo(1)
+    expect(s.to(PERFORMANCE, 0x99)).toEqual([])
+  })
+})
+
+/** Pulses at `bpm` from `from` seconds for `beats` beats, through the given input. */
+function pulseFor(s: Awaited<ReturnType<typeof startMidi>>, bpm: number, from: number, beats: number) {
+  const gap = 60 / bpm / 24
+  for (let i = 0; i < beats * 24; i++) {
+    s.runTo(from + i * gap)
+    s.input([0xf8])
+  }
+  return from + beats * 24 * gap
+}
+
+describe('MIDI clock in, internal clock (as before)', () => {
+  it('shows the tempo of a clock coming in while the app sends none, and ignores Start and Stop', async () => {
+    const s = await startMidi({ bpm: 120 })
+    s.input([0xfa])
+    pulseFor(s, 100, 0.01, 3)
+    expect(s.store.get().bpm).toBe(100)
+    expect(s.store.get().playing).toBe(false)
+  })
+
+  it('keeps its own tempo while it sends the clock', async () => {
+    const s = await startMidi({ bpm: 120, clockOut: true })
+    pulseFor(s, 100, 0.01, 3)
+    expect(s.store.get().bpm).toBe(120)
+  })
+})
+
+describe('MIDI clock in, follow', () => {
+  it('takes the tempo, and Start and Stop play and stop the transport', async () => {
+    const s = await startMidi({ bpm: 120, clockSource: 'follow' })
+    s.runTo(0.01)
+    s.input([0xfa])
+    expect(s.store.get().playing).toBe(true)
+    const end = pulseFor(s, 100, 0.02, 4)
+    expect(s.store.get().bpm).toBe(100)
+    s.runTo(end)
+    s.input([0xfc])
+    expect(s.store.get().playing).toBe(false)
+  })
+
+  it('sends no clock, Start or Stop while following, even with the clock out on', async () => {
+    const s = await startMidi({ clockSource: 'follow', clockOut: true })
+    s.input([0xfa])
+    pulseFor(s, 120, 0.01, 2)
+    s.input([0xfc])
+    s.performer.play()
+    s.runTo(1.5)
+    expect(s.to(PERFORMANCE)).toEqual([])
+  })
+
+  it('continues from the song position it was sent', async () => {
+    const s = await startMidi({ bpm: 120, clockSource: 'follow' })
+    s.runTo(0.1)
+    // 16 sixteenths: bar 2.
+    s.input([0xf2, 16, 0])
+    s.input([0xfb])
+    expect(s.store.get().playing).toBe(true)
+    s.runTo(0.18)
+    expect(s.performer.positionBeats()).toBeCloseTo(4, 2)
+  })
+
+  it('continues where Stop left it', async () => {
+    const s = await startMidi({ bpm: 120, clockSource: 'follow' })
+    s.runTo(0.01)
+    s.input([0xfa])
+    const end = pulseFor(s, 120, 0.01, 2)
+    s.runTo(end)
+    s.input([0xfc])
+    s.runTo(end + 1)
+    s.input([0xfb])
+    s.runTo(end + 1 + 0.08)
+    expect(s.performer.positionBeats()).toBeCloseTo(2, 2)
+  })
+
+  it('stays on the beat of a clock whose tempo is not a whole number', async () => {
+    const s = await startMidi({ bpm: 120, clockSource: 'follow' })
+    const bpm = 121.4
+    s.runTo(0.01)
+    s.input([0xfa])
+    const beats = 40
+    const end = pulseFor(s, bpm, 0.01, beats)
+    expect(s.store.get().bpm).toBe(121)
+    s.runTo(end)
+    // The transport is START_LEAD (0.08 s) behind the pulses, by design; without the phase lock it would drift
+    // 0.4 BPM for 20 s, about 0.13 beats.
+    const expected = (end - 0.01 - 0.08) / (60 / bpm)
+    expect(Math.abs(s.performer.positionBeats() - expected)).toBeLessThan(0.03)
+  })
+
+  it('takes the clock from one input only, so a clock repeated on a second port is not counted twice', async () => {
+    const s = await startMidi({ bpm: 120, clockSource: 'follow' })
+    const gap = 60 / 100 / 24
+    for (let i = 0; i < 72; i++) {
+      s.runTo(0.01 + i * gap)
+      s.input([0xf8])
+      s.input([0xf8], 'in:MIDIIN2 (MPK mini IV)#0')
+    }
+    expect(s.store.get().bpm).toBe(100)
+  })
+
+  it('ignores Start, Stop and Song Position with the internal clock', async () => {
+    const s = await startMidi({ bpm: 120 })
+    s.input([0xf2, 16, 0])
+    s.input([0xfb])
+    expect(s.store.get().playing).toBe(false)
+  })
+})
