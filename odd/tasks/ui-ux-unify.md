@@ -20,11 +20,12 @@ Branch: `feat/ui-ux-unify` (off `feat/track-fx-panel`). Delivery: work-unit comm
 
 ## Tasks
 
-- T1 S1 inline: one transport for every view (loop-only settings move to Play's toolbar, icons for undo/redo/metronome), one File menu for Play and Groove.
-- T2 S1 inline: one side panel for Play and Groove: Guide (coach in Play, how-to in Groove), Arp (Play), Samples (Pro, both).
-- T3 S2-S3 inline: Groove toolbars by scope: part row, selected-track row, step options shown on pick.
-- T4 S3 inline: smaller texts and icons (header language button, coach keyboard hint), docs and screenshots.
+- [x] T1 S1 inline: one transport for every view (loop-only settings move to Play's toolbar, icons for undo/redo/metronome), one File menu for Play and Groove. 18caa83
+- [x] T2 S1 inline: one side panel for Play and Groove: Guide (coach in Play, how-to in Groove), Arp (Play), Samples (Pro, both). 18caa83
+- [x] T3 S2-S3 inline: Groove toolbars by scope: part row, selected-track row, step options shown on pick. 18caa83
+- [x] T4 S3 inline: smaller texts and icons (header language button, coach keyboard hint, edit hint as "i", automation clear only with lanes, first song slot off red), docs. README screenshots not refreshed.
 
 ## Log
 
 - L1 (2026-12-06) "Hazle una revisión completa a la UI y la UX. Actualmente la pantalla de play y groove tienen diferencias en como muestran la parte de proyecto, guia, arp, archivo, etc. unifica esto de la mejor manera posible para las pantallas y para el usuario, que sea coherente y facil de usar. Revisa si las desiciones de UI/UX que se tomaron al inicio siguen teniendo sentido luego de tantos cambios y si hay mejoras logicas para aplicar que mejoren la experiencia del usuario y a la vez hagan que la app luzca mejor, mas ordenada y clara, creo que ahora parece un poco sobre cargadas en algunas partes o ante algunos usos. Agrupa lo que debas agrupar, agrega popups en donde sea necesario, mejora iconos o botones, reduce textos que no sean necesarios o que se puedan mostrar de otra forma, ya sea con iconos o de cualquier otra manera. Haz una revisión integra en la UI/UX de la app y mejora todo lo que puedas"
+- L2 (2026-12-06) Done in 18caa83. Checked: `npm test` 599 passed, `npm run build`, Electron captures at 1347x845 and 1040x700 (Play, Groove, panels, File menu, edit mode, preset, 32 steps, picked synth and drum steps, English and Spanish). At 1040 the transport no longer wraps; Groove's parts and track bars wrap to a second line there. Not checked: sound, the MPK, a real save/open/export through the menu. The modern-web-guidance search was refused by the permission classifier; the menus reuse the app's existing popover pattern.
