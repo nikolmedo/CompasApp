@@ -188,7 +188,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .seq-field > span:first-child { font-size: 10.5px; font-stretch: 80%; text-transform: uppercase; letter-spacing: .07em; }
 .seq-field .segmented button { padding: 4px 12px; }
 /* The picked track's automated knobs: read, not a label, so not in capitals. */
-.seq-field > .track-automation { color: var(--ink); text-transform: none; letter-spacing: 0; font-stretch: normal; font-size: 12px; }
+.seq-field > span.track-automation { color: var(--ink); text-transform: none; letter-spacing: 0; font-stretch: normal; font-size: 12px; }
 .seq-bar .grow { flex: 1; }
 .seq-bar > button { padding: 4px 12px; }
 .seq-page button { padding: 2px 9px; }

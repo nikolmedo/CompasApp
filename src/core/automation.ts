@@ -95,7 +95,8 @@ export function writeAutomation(groove: Groove, index: number, knob: number, par
   const track = groove.tracks[index]
   const target = groove.parts[part]
   if (!track || !target || !isKnob(knob) || !finite(at) || !finite(value)) return groove
-  const point = quantize(clamp(at, 0, GROOVE_STEPS - 1 / AUTOMATION_GRID))
+  // A turn in the last fraction of the part would round onto its end, a point that never plays.
+  const point = Math.min(quantize(clamp(at, 0, GROOVE_STEPS)), target.length - 1 / AUTOMATION_GRID)
   const start = from === null || quantize(from) > point ? null : quantize(from)
   const lanes = target.automation?.[track.id] ?? {}
   const lane = lanes[knob] ?? []

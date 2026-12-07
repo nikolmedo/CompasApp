@@ -938,7 +938,9 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
     while (changes.length && changes[0].step <= until) {
       const change = changes.shift()!
       soundingPart = change.part
-      applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD), { step: 0, absolute: change.step })
+      // A part's start, or where the song was taken back mid-part.
+      const step = automationPosition(groove, change.step, 'song').step
+      applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD), { step, absolute: change.step })
     }
   }
   // The lanes' values on the grid, after a part's mix and before the notes that follow them.
@@ -1649,7 +1651,12 @@ export function resetKnob(index: number) {
 
 // Each Groove part has its own knobs: a part picked, added, removed or synced, an undo, or another play mode moves the mix.
 useStore.subscribe((state, previous) => {
-  if (state.groove !== previous.groove || state.grooveMode !== previous.grooveMode) refreshMix()
+  if (state.groove === previous.groove && state.grooveMode === previous.grooveMode) return
+  // Lane values queued from the part that was playing would land after the switch, and a part without lanes would
+  // never set them back. Not on Song mode's own part changes: Follow moves the edited part at every one of them.
+  const switched = state.grooveMode !== previous.grooveMode || (state.grooveMode === 'part' && state.groove.part !== previous.groove.part)
+  if (switched && state.playing && state.view === 'groove') for (const track of state.groove.tracks) engine?.cancelMix(grooveChannel(track))
+  refreshMix()
 })
 
 useStore.subscribe((state, previous) => {

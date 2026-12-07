@@ -39,6 +39,12 @@ describe('writeAutomation', () => {
     expect(AUTOMATION_GRID).toBe(4)
   })
 
+  it('keeps a turn at the very end of the part on its last grid point, where it still plays', () => {
+    const groove = written(song(), SYNTH, VOLUME, [[15.9, 0.7]])
+    expect(laneOf(groove, SYNTH, VOLUME)).toEqual([[15.75, 0.7]])
+    expect(laneOf(written(setPartLength(song(), 64), SYNTH, VOLUME, [[63.99, 0.7]]), SYNTH, VOLUME)).toEqual([[63.75, 0.7]])
+  })
+
   it('replaces the point already on the same grid point', () => {
     const groove = written(song(), SYNTH, VOLUME, [[2, 0.1], [2.05, 0.9]])
     expect(laneOf(groove, SYNTH, VOLUME)).toEqual([[2, 0.9]])

@@ -9,6 +9,9 @@ const clock = { now: 0 }
 const calls: { name: string; args: unknown[] }[] = []
 
 // Web Audio does not exist here: the engine only records what it was asked to do.
+// No recordings to fetch here: the export waits on nothing.
+vi.mock('../audio/samples', async (original) => ({ ...(await original<typeof import('../audio/samples')>()), loadBanks: () => Promise.resolve([]) }))
+
 vi.mock('../audio/engine', () => ({
   Engine: class {
     constructor() {
@@ -258,6 +261,49 @@ describe('playing knob automation in Groove', () => {
     expect(volumeOf(s.channel)).toBe(0.8)
     s.performer.undo()
     expect(lane(s)).toEqual([[0, 0.1]])
+  })
+})
+
+describe('automation when the part changes while playing', () => {
+  it('drops the old part’s queued lane values when another part is picked in Part mode', async () => {
+    const s = await start()
+    s.performer.addGroovePart(false)
+    s.performer.selectGroovePart(0)
+    edit(s, (g) => writeAutomation(writeAutomation(g, s.synth, VOLUME, 0, null, 0, 0.1), s.synth, VOLUME, 0, null, 8, 0.9))
+    s.performer.play()
+    runTo(timeOf(3))
+    calls.length = 0
+    s.performer.selectGroovePart(1)
+    const cancel = calls.findIndex((call) => call.name === 'cancelMix' && call.args[0] === s.channel)
+    expect(cancel).toBeGreaterThanOrEqual(0)
+    expect(calls.findIndex((call, i) => i > cancel && call.name === 'setVolume' && call.args[0] === s.channel && call.args[1] === baseVolume(s, 1))).toBeGreaterThan(cancel)
+  })
+})
+
+describe('the Groove WAV', () => {
+  it('renders the lanes as they play: volume on the clock, the shape before each note', async () => {
+    const s = await start()
+    const page = { addEventListener: () => undefined, visibilityState: 'visible', querySelectorAll: () => [], createElement: () => ({ click: () => undefined }) }
+    vi.stubGlobal('document', page)
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:', revokeObjectURL: () => undefined })
+    vi.stubGlobal('OfflineAudioContext', class { startRendering = () => Promise.resolve({}) })
+    edit(s, (g) => {
+      let next = setStepNotes(setStepNotes(g, s.synth, 0, [60]), s.synth, 8, [62])
+      next = writeAutomation(writeAutomation(next, s.synth, VOLUME, 0, null, 0, 0.2), s.synth, VOLUME, 0, null, 8, 0.6)
+      return writeAutomation(writeAutomation(next, s.synth, TONE, 0, null, 0, 0.1), s.synth, TONE, 0, null, 8, 0.9)
+    })
+    calls.length = 0
+    expect(await s.performer.exportGrooveWav('part')).toEqual([])
+    // The export starts 0.05 s in; a sixteenth is 0.125 s.
+    const at = (sixteenth: number) => volumes(s.channel).find((call) => Math.abs((call.args[2] as number) - (0.05 + sixteenth * SIXTEENTH)) < 1e-6)?.args[1] as number
+    expect(at(0)).toBeCloseTo(0.2)
+    expect(at(4)).toBeCloseTo(0.4)
+    expect(at(8)).toBeCloseTo(0.6)
+    const notes = calls.flatMap((call, index) => (call.name === 'playNote' && call.args[0] === s.channel ? [index] : []))
+    const toneBefore = (index: number) => (calls.slice(0, index).filter((call) => call.name === 'setShape' && call.args[0] === s.channel).at(-1)?.args[1] as { tone: number }).tone
+    expect(notes).toHaveLength(2)
+    expect(toneBefore(notes[0])).toBeCloseTo(0.1)
+    expect(toneBefore(notes[1])).toBeCloseTo(0.9)
   })
 })
 
