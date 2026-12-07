@@ -29,11 +29,11 @@ Branch: `feat/open-mpk4-coverage`. Delivery: ask-on-risk (local work-unit commit
 | T2 | S8 | delegated, wave 1, sonnet (parallel units) | done (gate, swing, octaves, pattern accent already existed; no downbeat accent added) | d88fbed |
 | T3 | S12 | delegated, wave 1, sonnet (parallel units) | done (pad lights not themed: colours shared with on-screen pads) | c5caf0a, merge e575594 |
 | T4 | S1, S3, S2 | delegated, wave 1, opus (parallel units; format change, risk item 3) | done; verifier PASS S1-S3 (Groove had no swing: absent = straight) | 26e9d7b, 125a0e0, 5bc8e0f, 6898d57 |
-| T5 | S11, S10 | delegated, wave 2, opus (risk items 3, 4) | pending | |
+| T5 | S11, S10 | delegated, wave 2, opus (risk items 3, 4) | merged; verifier pending | 5eee1f8, 40f0369 |
 | T6 | S4 | delegated, wave 2, sonnet (needs T4 fields) | done (no accent flip in Mutate; parts are at most 4 bars so no bar repeat) | 86ff795 |
 | T7 | S9 | delegated, wave 2, sonnet | done (glide skipped; effects on live notes only) | 4e034a9 |
 | T8 | S14, S15 | delegated, wave 2, sonnet (bridge allow-list: risk item 2, own commit + verifier) | done; verifier PASS S14+S15, probes pinned | 8b7f725 (risk 2), 1654a92, 5103c66 |
-| T9 | S5 | delegated, wave 3, opus (design first; risk items 3, 4) | pending | |
+| T9 | S5 | delegated, wave 3, opus (design first; risk items 3, 4) | in progress (design: odd/plans/automation-design.md) | 997babc (design) |
 | T10 | S13 | not started: blocked on device captures | blocked | |
 
 Route evidence: the user asked for work across several agents and models; units are independent with mostly disjoint
@@ -45,3 +45,5 @@ surfaces, each several files. Each wave runs in isolated worktrees (shared hot f
 - L1 (2026-12-06, user): "Empezá a trabajar en esto usando diferentes agentes, puedes usar Haiku, Sonnet y Opus segun sea requerido para optimizar el consumo de tokens, eres el orquestador, trabaja en todos los items y mejoras"
 - L2: the "Compas today" column of the plan came from filename greps; every worker reconciles it with the real code first.
 - L3: C1, C2, C4 stay unimplemented: their byte formats come only from OPEN MPK4's docs, never captured on this repo's device (AGENTS.md: never claim unobserved hardware behaviour).
+- L4 (T5 findings): incoming clock already set the tempo (`followClock`, only with clock out off); Start/Continue/Stop were parsed but ignored; SPP not parsed. Choices made: Follow sends no clock out; the MIDI metronome plays besides the audio click; a new MIDI out port defaults to `both`; Follow runs the transport 80 ms behind the pulses (the local Play lead); clock is taken from the first input that sends it; sustain, bend, mod and pressure are not sent out; `external` layers still sound in the WAV export; when a port goes away its sounding notes are dropped (a helper restart while the synth keeps the notes can leave one hanging).
+- L5 (T4 findings): Groove had no swing, so per-track swing has no song value to override (absent plays straight); the probability roll is a hash of seed, part, absolute sixteenth and track id; old songs get seed 1.
