@@ -2006,6 +2006,18 @@ export function generateGrooveTrack() {
   set({ grooveStep: null })
 }
 
+/** Fills every track of the edited part with a starter pattern in the song's key and scale. One undo step. */
+export function generateGroovePart() {
+  const state = get()
+  const rand = freshRandom()
+  const next = state.groove.tracks.reduce(
+    (groove, _, index) => withRow(groove, index, generateTrack(groove, groove.part, index, { key: state.key, scale: state.scale }, rand)),
+    state.groove,
+  )
+  editGroove(next)
+  set({ grooveStep: null })
+}
+
 /** Changes some of the selected track's hits in the edited part. One undo step, and none when the track is empty. */
 export function mutateGrooveTrack() {
   const state = get()

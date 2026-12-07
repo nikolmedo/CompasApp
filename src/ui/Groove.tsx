@@ -10,7 +10,7 @@ import { noteLabel } from '../core/theory'
 import { KNOB_LABELS, useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
-  addGroovePart, addGrooveTrackOf, clearGrooveAutomation, toggleGrooveAutomation, generateGrooveTrack, mutateGrooveTrack, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
+  addGroovePart, addGrooveTrackOf, clearGrooveAutomation, toggleGrooveAutomation, generateGroovePart, generateGrooveTrack, mutateGrooveTrack, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, setGrooveMidiOut, setGrooveWheel, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
   pickGrooveStep, setGrooveStepOptions, setGrooveTrackLength, setGrooveTrackSwing, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
@@ -469,7 +469,17 @@ function StepBar({ empty }: { empty: boolean }) {
   const picked = useStore((s) => s.grooveStep)
   const synth = useStore((s) => s.groove.tracks[s.grooveTrack]?.kind === 'synth')
   const steps = useStore((s) => stepsOf(s.groove, s.grooveTrack))
-  if (picked === null) return <p className="hint seq-step-bar">{t(empty ? 'grooveEmpty' : 'grooveStepPickHint')}</p>
+  if (picked === null) {
+    if (empty) {
+      return (
+        <div className="seq-bar seq-step-bar seq-empty-cta">
+          <p className="hint">{t('grooveEmpty')}</p>
+          <button type="button" className="accent" onClick={generateGroovePart}>{t('grooveQuickStart')}</button>
+        </div>
+      )
+    }
+    return <p className="hint seq-step-bar">{t('grooveStepPickHint')}</p>
+  }
   return (
     <div className="seq-bar seq-step-bar" role="group" aria-label={t('grooveStepOptions')}>
       <span className="step-name">{synth ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : `${t('grooveStepOptions')} · ${picked + 1}`}</span>

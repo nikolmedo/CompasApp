@@ -7,6 +7,8 @@ import { PAGE_STEPS, partLength, songSteps } from '../core/groove'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
+import { LESSONS } from '../lessons/lessons'
+import { startLesson } from '../lessons/runner'
 import {
   addLoopLayer, analyser, setLayerMidiOut, setLayerWheel, armPads, clearAll, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, quantizeAll, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
@@ -275,14 +277,14 @@ function SoundPicker({ track }: { track: Track }) {
 }
 
 /** Starter loops by genre, one click away from the loop they fill. */
-function PresetPicker() {
+function PresetPicker({ highlight = false }: { highlight?: boolean }) {
   const t = useT()
   const lang = useStore((s) => s.lang)
   const presetId = useStore((s) => s.presetId)
   const panel = useRef<HTMLDivElement>(null)
   return (
     <>
-      <button type="button" popoverTarget="preset-picker" style={{ anchorName: '--presets' } as React.CSSProperties}>
+      <button type="button" className={highlight ? 'accent' : ''} popoverTarget="preset-picker" style={{ anchorName: '--presets' } as React.CSSProperties}>
         {t('starterLoops')}
       </button>
       <div ref={panel} id="preset-picker" popover="auto" className="presets" style={{ positionAnchor: '--presets' } as React.CSSProperties}>
@@ -536,14 +538,25 @@ export function Tracks() {
     return () => cancelAnimationFrame(frame)
   }, [playing, bars])
 
+  const [dismissedQuickStart, setDismissedQuickStart] = useState(false)
+  const showLessons = useStore((s) => s.showLessons)
+  const sidePanelOpen = useStore((s) => s.sidePanelOpen)
   let layer = 0
   let pads = 0
   const padLayers = tracks.filter((track) => track.kind === 'drums').length
   const keysLayers = tracks.length - padLayers
+  const openPresets = () => {
+    const el = document.getElementById('preset-picker') as (HTMLElement & { showPopover?: () => void }) | null
+    el?.showPopover?.()
+  }
+  const openFirstLesson = () => {
+    set({ view: 'learn' })
+    if (LESSONS[0]) startLesson(LESSONS[0].id)
+  }
   return (
     <section className={`tracks${recording ? ' recording' : ''}${editing ? ' editing' : ''}`} aria-label="Loop">
       <div className="tracks-bar">
-        {!editing && <PresetPicker />}
+        {!editing && <PresetPicker highlight={!hasNotes} />}
         {!editing && (
           <AddMenu
             id="add-layer" label={t('addLayer')} disabled={tracks.length >= MAX_LOOP_TRACKS}
@@ -572,6 +585,22 @@ export function Tracks() {
         </button>
         <LoopActions hasNotes={hasNotes} />
       </div>
+      {!hasNotes && !editing && !dismissedQuickStart && (
+        <div className="quick-start" role="region" aria-label={t('quickStartTitle')}>
+          <div className="quick-start-copy">
+            <strong>{t('quickStartTitle')}</strong>
+            <span>{t('quickStartBody')}</span>
+          </div>
+          <div className="quick-start-actions">
+            <button type="button" className="accent" onClick={openPresets}>{t('starterLoops')}</button>
+            {showLessons && <button type="button" onClick={openFirstLesson}>{t('quickStartLesson')}</button>}
+            {!sidePanelOpen && (
+              <button type="button" onClick={() => set({ sidePanelOpen: true, panel: 'coach' })}>{t('quickStartGuide')}</button>
+            )}
+            <button type="button" className="link quick-start-close" aria-label={t('dismiss')} onClick={() => setDismissedQuickStart(true)}>×</button>
+          </div>
+        </div>
+      )}
       <div className="track-rows">
         {tracks.map((track) => {
           const isDrums = track.kind === 'drums'
