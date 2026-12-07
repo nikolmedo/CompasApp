@@ -16,8 +16,11 @@ export type PartAutomation = Record<string, TrackLanes>
 
 /** Points per sixteenth a lane can hold. */
 export const AUTOMATION_GRID = 4
-/** One point per grid point over the longest part. */
-export const MAX_LANE_POINTS = GROOVE_STEPS * AUTOMATION_GRID
+/**
+ * One point per grid point over the longest part (`GROOVE_STEPS`, 64). Written out because `groove.ts` imports this
+ * module: in the browser its constants are not initialised yet when this line runs.
+ */
+export const MAX_LANE_POINTS = 64 * AUTOMATION_GRID
 /** The song is saved in local storage beside plugin states, so the whole of its automation is capped. */
 export const MAX_SONG_POINTS = 4096
 const KNOB_COUNT = 7
