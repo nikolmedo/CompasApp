@@ -82,3 +82,12 @@ describe('which outputs a layer can send to', () => {
     expect(findOutPort(ports, 'Gone synth')).toBeUndefined()
   })
 })
+
+describe('note bytes from values that are not numbers', () => {
+  it('keeps every data byte below 0x80', () => {
+    for (const bytes of [noteOnBytes(1, NaN, NaN), noteOffBytes(1, NaN), noteOnBytes(1, Infinity, -Infinity)]) {
+      expect(bytes.slice(1).every((byte) => Number.isInteger(byte) && byte >= 0 && byte < 0x80)).toBe(true)
+    }
+    expect(noteOnBytes(1, NaN, NaN)[2]).toBe(1)
+  })
+})

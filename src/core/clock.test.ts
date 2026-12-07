@@ -124,3 +124,27 @@ describe('clock settings', () => {
     }
   })
 })
+
+describe('clock follow regressions', () => {
+  it('keeps the app tempo range: a clock above 240 or below 30 BPM is no change at the limit', () => {
+    expect(nextTempo(240, 400)).toBeNull()
+    expect(nextTempo(30, 10)).toBeNull()
+    expect(nextTempo(200, 400)).toBe(240)
+    expect(nextTempo(60, 10)).toBe(30)
+  })
+
+  it('reads the tempo across one missing pulse', () => {
+    const times = pulses(120, 50)
+    times.splice(30, 1)
+    expect(pulseTempo(times)).toBeCloseTo(120, 3)
+  })
+
+  it('gives no tempo for identical timestamps', () => {
+    expect(pulseTempo(Array(49).fill(1234))).toBeNull()
+  })
+
+  it('ignores a Song Position Pointer without both data bytes', () => {
+    expect(parseMidi([0xf2])).toBeNull()
+    expect(parseMidi([0xf2, 1])).toBeNull()
+  })
+})

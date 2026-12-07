@@ -15,7 +15,8 @@ export function parseMidi(data: ArrayLike<number>): MidiEvent | null {
   if (status === 0xfa) return { type: 'start' }
   if (status === 0xfb) return { type: 'continue' }
   if (status === 0xfc) return { type: 'stop' }
-  if (status === 0xf2) return { type: 'position', sixteenths: ((data[1] ?? 0) & 0x7f) | (((data[2] ?? 0) & 0x7f) << 7) }
+  // A pointer without both data bytes is not a position: read as 0 it would jump the song to its start.
+  if (status === 0xf2) return data.length < 3 ? null : { type: 'position', sixteenths: ((data[1] ?? 0) & 0x7f) | (((data[2] ?? 0) & 0x7f) << 7) }
   if (status >= 0xf0) return null
   const channel = (status & 0x0f) + 1
   const d1 = data[1] ?? 0

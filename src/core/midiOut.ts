@@ -33,7 +33,7 @@ export const soundsInApp = (out: MidiOut | undefined) => !out || out.mode === 'b
 /** Whether two settings send to the same port and channel (the mode does not change where a note off must go). */
 export const sameMidiOut = (a: MidiOut | undefined, b: MidiOut | undefined) => a === b || (!!a && !!b && a.port === b.port && a.channel === b.channel)
 
-const dataByte = (value: number) => Math.min(127, Math.max(0, Math.round(value)))
+const dataByte = (value: number) => (Number.isFinite(value) ? Math.min(127, Math.max(0, Math.round(value))) : 0)
 
 /** Note on for a velocity 0-1; never velocity 0, which the receiver would read as a note off. */
 export function noteOnBytes(channel: number, note: number, velocity: number): number[] {

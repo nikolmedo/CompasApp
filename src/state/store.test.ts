@@ -851,3 +851,74 @@ describe('load: MIDI out on the saved loop', () => {
     expect(store.get().tracks[1].midiOut).toBeUndefined()
   })
 })
+
+describe('MIDI out and clock follow regressions', () => {
+  it('sends the note off of a pad hit on an External layer before anything started the engine', async () => {
+    const s = await startMidi(midiLoop(undefined, toDin(10, 'external')))
+    s.performer.padDown(2, 0.8)
+    s.performer.padUp(2)
+    s.runTo(0.5)
+    expect(s.to(DIN, 0x99).map((sent) => sent.data)).toEqual([[0x99, 38, 102]])
+    expect(s.to(DIN, 0x89).map((sent) => sent.data)).toEqual([[0x89, 38, 0]])
+  })
+
+  it('sends the note off of a previewed note on an External layer before anything started the engine', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'external')))
+    const track = s.store.get().tracks[1]
+    s.performer.previewNote(track, track.notes[0])
+    s.runTo(1)
+    expect(s.to(DIN, 0x80)).toHaveLength(1)
+  })
+
+  it('stamps an off on Stop at least 10 ms after its on, for a note queued 50 ms ahead', async () => {
+    const s = await startMidi(midiLoop(toDin(1, 'external')))
+    s.performer.play()
+    s.runTo(0.53)
+    const [on] = s.to(DIN, 0x90)
+    expect(on.at - s.clock.now).toBeGreaterThan(0.04)
+    s.performer.stop()
+    const [off] = s.to(DIN, 0x80)
+    expect(off.at - on.at).toBeGreaterThanOrEqual(0.01 - 1e-9)
+  })
+
+  it('keeps every off at least 10 ms after its on and 10 ms before a retrigger of its pitch', async () => {
+    const loop = midiLoop(toDin(1, 'external'))
+    // A note 5 ms long, then the same pitch again a 1/64 note (31 ms) after it starts.
+    loop.tracks[1].notes = [{ start: 1, duration: 0.01, note: 60, velocity: 0.5 }, { start: 1.0625, duration: 0.5, note: 60, velocity: 0.5 }]
+    const s = await startMidi(loop)
+    s.performer.play()
+    s.runTo(1.5)
+    const notes = s.to(DIN).filter((sent) => sent.data[0] === 0x90 || sent.data[0] === 0x80)
+    expect(notes.map((sent) => sent.data[0])).toEqual([0x90, 0x80, 0x90, 0x80])
+    expect(notes[1].at - notes[0].at).toBeGreaterThanOrEqual(0.01 - 1e-9)
+    expect(notes[2].at - notes[1].at).toBeGreaterThanOrEqual(0.01 - 1e-9)
+  })
+
+  it('plays once for a Start that arrives on two ports within a millisecond', async () => {
+    const s = await startMidi({ bpm: 120, clockSource: 'follow', clockOut: false })
+    s.runTo(0.1)
+    // Every store write while playing: a second play() writes `playing` again.
+    let writes = 0
+    s.store.useStore.subscribe((state) => void (state.playing && writes++))
+    s.input([0xfa])
+    expect(s.store.get().playing).toBe(true)
+    const afterFirst = writes
+    s.runTo(0.1005)
+    const beforeSecond = writes
+    s.input([0xfa], 'in:MIDIIN2 (MPK mini IV)#0')
+    expect(afterFirst).toBeGreaterThan(0)
+    expect(writes).toBe(beforeSecond)
+  })
+
+  it('forgets where a followed Stop left the transport when the app stops it', async () => {
+    const s = await startMidi({ bpm: 120, clockSource: 'follow' })
+    s.runTo(0.1)
+    s.input([0xf2, 16, 0])
+    s.performer.play()
+    s.runTo(0.3)
+    s.performer.stop()
+    s.input([0xfb])
+    s.runTo(0.38)
+    expect(s.performer.positionBeats()).toBeCloseTo(0, 2)
+  })
+})
