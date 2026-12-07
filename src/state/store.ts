@@ -134,6 +134,13 @@ export interface State {
   soloTrackId: string | null
   /** When set, only this Groove track sounds; ignored once the song has no track with this id. */
   grooveSoloId: string | null
+  /** While recording in Groove, knob turns write automation lanes instead of the part's knobs. Never persisted. */
+  grooveAutomation: boolean
+  /**
+   * The values knobs were last turned to while recording automation (`trackId:knob`), shown and turned from until the
+   * recording ends: the part's own knobs stay where they were. Never persisted.
+   */
+  grooveLive: Record<string, number>
   /** Id of the starter preset currently loaded, if any. */
   presetId: string | null
   sampleNames: Record<number, string>
@@ -315,6 +322,8 @@ const initial: State = {
   armedPads: 'drums',
   soloTrackId: null,
   grooveSoloId: null,
+  grooveAutomation: false,
+  grooveLive: {},
   presetId: null,
   sampleNames: {},
   canUndo: false,
@@ -593,7 +602,8 @@ export function knobValue(state: State, index: number): number {
     const plugin = pluginKnob(state, index)
     if (plugin) return plugin.param.value
     const track = state.groove.tracks[grooveKnobIndex(state)]
-    return track ? grooveKnobs(state.groove, track)[grooveKnob(index)] : DEFAULT_KNOBS[index]
+    if (!track) return DEFAULT_KNOBS[index]
+    return state.grooveLive[`${track.id}:${grooveKnob(index)}`] ?? grooveKnobs(state.groove, track)[grooveKnob(index)]
   }
   if (index === PADS_VOLUME_KNOB) return state.knobs[index]
   const plugin = pluginKnob(state, index)

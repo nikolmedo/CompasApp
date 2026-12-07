@@ -4,12 +4,13 @@ import { cssColor } from '../core/display'
 import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
 import { userSound } from '../core/userSounds'
 import { MAX_RATCHET } from '../core/grooveSteps'
+import { automatedKnobsOf } from '../core/automation'
 import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, trackLength, heldNotes, sharedNotes, grooveSolo, grooveTrackSilent, type GrooveStep } from '../core/groove'
 import { noteLabel } from '../core/theory'
-import { useT } from '../i18n/strings'
+import { KNOB_LABELS, useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
-  addGroovePart, addGrooveTrackOf, generateGrooveTrack, mutateGrooveTrack, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
+  addGroovePart, addGrooveTrackOf, clearGrooveAutomation, toggleGrooveAutomation, generateGrooveTrack, mutateGrooveTrack, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, setGrooveMidiOut, setGrooveWheel, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
   pickGrooveStep, setGrooveStepOptions, setGrooveTrackLength, setGrooveTrackSwing, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
@@ -196,7 +197,29 @@ function PartsBar() {
           <ModeButton mode="song" />
         </div>
         <FollowButton />
+        <AutomationButton />
       </div>
+    </div>
+  )
+}
+
+/** Whether Record also writes knob moves into the part's automation lanes. */
+function AutomationButton() {
+  const t = useT()
+  const on = useStore((s) => s.grooveAutomation)
+  return <button type="button" className={`small${on ? ' on' : ''}`} aria-pressed={on} title={t('grooveAutomationHint')} onClick={toggleGrooveAutomation}>{t('grooveAutomation')}</button>
+}
+
+/** The knobs of the picked track with lanes in the part being edited, and the button that clears them. */
+function TrackAutomation({ index }: { index: number }) {
+  const t = useT()
+  const lang = useStore((s) => s.lang)
+  const knobs = useStore((s) => automatedKnobsOf(s.groove, index, s.groove.part).join(','))
+  const names = knobs ? knobs.split(',').map((knob) => KNOB_LABELS[KNOBS[Number(knob)]][lang]) : []
+  return (
+    <div className="seq-field">
+      {names.length > 0 && <span className="track-automation" title={t('grooveAutomationLanes')}>{t('grooveAutomationLanes')}: {names.join(' · ')}</span>}
+      <button type="button" className="small" disabled={names.length === 0} title={t('grooveAutomationClearTitle')} onClick={clearGrooveAutomation}>{t('grooveAutomationClear')}</button>
     </div>
   )
 }
@@ -404,6 +427,7 @@ function GrooveBar() {
       </div>
       <TrackLength index={selected} />
       <TrackSwing index={selected} />
+      <TrackAutomation index={selected} />
       <AddMenu
         id="add-groove-track" label={t('grooveAddTrack')} disabled={full} title={t('grooveTrackLimit').replace('{n}', String(MAX_GROOVE_TRACKS))}
         choices={[{ label: t('grooveAddSynth'), onPick: () => addGrooveTrackOf('synth') }, { label: t('grooveAddDrum'), onPick: () => addGrooveTrackOf('drums') }]}

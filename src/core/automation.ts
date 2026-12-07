@@ -175,9 +175,10 @@ export interface AutomationSample {
  * The mix knobs' values to set in the absolute sixteenths [from, to), on the grid: one wherever a lane's value differs
  * from the grid point before it, and one at every pass start of the part, so each pass begins where its lane does
  * whatever played before. Windows that cover a span between them give the same samples as one call over it. Only
- * the part's timeline counts, never a track's own length.
+ * the part's timeline counts, never a track's own length. A sample less than `lead` sixteenths before another part
+ * starts is left out: that part's mix already moves in that early, and the sample would land on top of it.
  */
-export function automationSamples(groove: Groove, from: number, to: number, mode: PlayMode): AutomationSample[] {
+export function automationSamples(groove: Groove, from: number, to: number, mode: PlayMode, lead = 0): AutomationSample[] {
   const out: AutomationSample[] = []
   if (!groove.parts.some((part) => part.automation)) return out
   for (let q = Math.max(0, Math.ceil(from * AUTOMATION_GRID - 1e-9)); q < to * AUTOMATION_GRID; q++) {
@@ -185,6 +186,8 @@ export function automationSamples(groove: Groove, from: number, to: number, mode
     const { part, step } = automationPosition(groove, at, mode)
     const automation = groove.parts[part].automation
     if (!automation) continue
+    const ahead = Math.floor(at + lead)
+    if (ahead > Math.floor(at) && positionAt(groove, ahead, mode).part !== part) continue
     const length = groove.parts[part].length
     groove.tracks.forEach((track, index) => {
       const lanes = automation[track.id]

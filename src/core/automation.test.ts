@@ -143,6 +143,14 @@ describe('automationSamples', () => {
     expect(partMode.map((s) => [s.at, s.value])).toEqual([[0, 0.3], [16, 0.3]])
   })
 
+  it('leaves out samples just before another part, whose mix already moves in', () => {
+    const groove = written(twoParts(), SYNTH, REVERB, [[0, 0], [15.75, 1]])
+    const reverb = (samples: ReturnType<typeof automationSamples>) => samples.filter((s) => s.knob === REVERB).map((s) => s.at)
+    expect(reverb(automationSamples(groove, 15, 16, 'song', 0.4))).toEqual([15, 15.25, 15.5])
+    // The same part again (Part mode, or a repeat) has no mix move to make room for.
+    expect(reverb(automationSamples(groove, 15, 16, 'part', 0.4))).toEqual([15, 15.25, 15.5, 15.75])
+  })
+
   it('goes by the part’s timeline, whatever the track’s own length', () => {
     const groove = written(song(), SYNTH, VOLUME, [[0, 0], [12, 1]])
     expect(automationSamples(setTrackLength(groove, SYNTH, 5), 0, 32, 'part')).toEqual(automationSamples(groove, 0, 32, 'part'))
