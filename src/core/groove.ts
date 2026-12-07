@@ -1,3 +1,4 @@
+import { copyAutomation, dropTrackLanes, MAX_SONG_POINTS, automationPoints, validAutomation, type PartAutomation } from './automation'
 import { validMidiOut, type MidiOut } from './midiOut'
 import { isWheelMode, type WheelMode } from './wheelFx'
 
@@ -86,6 +87,8 @@ export interface GroovePart {
    * Null until set: the sound's or kit's defaults.
    */
   knobs: (number[] | null)[]
+  /** Knob lanes recorded in this part, by track id (`core/automation.ts`). Absent when there are none. */
+  automation?: PartAutomation
 }
 
 export interface SongSlot {
@@ -195,7 +198,12 @@ export function removeGrooveTrack(groove: Groove, index: number): Groove {
   const track = groove.tracks[index]
   if (!track || groove.tracks.filter((t) => t.kind === track.kind).length <= 1) return groove
   const without = <T>(row: T[]) => row.filter((_, i) => i !== index)
-  return { ...groove, tracks: without(groove.tracks), parts: groove.parts.map((part) => ({ ...part, steps: without(part.steps), knobs: without(part.knobs) })) }
+  // Lanes are keyed by id, and a later track may be given this one's id: they go with the track.
+  const parts = groove.parts.map(({ automation, ...part }) => {
+    const lanes = dropTrackLanes(automation, track.id)
+    return { ...part, steps: without(part.steps), knobs: without(part.knobs), ...(lanes ? { automation: lanes } : {}) }
+  })
+  return { ...groove, tracks: without(groove.tracks), parts }
 }
 
 /** A swing worth storing: 51-75, rounded; straight (50 or less) is none. */
@@ -370,6 +378,9 @@ export function addPart(groove: Groove, copyOf?: number): Groove {
     steps: source ? source.steps.map((row) => row.map((step) => (step ? { ...step, notes: [...step.notes] } : null))) : emptyRows(groove.tracks.length),
     knobs: copyKnobs((source ?? currentPart(groove)).knobs),
   }
+  // A copy plays the same moves, unless they would take the song over its automation cap.
+  const lanes = copyAutomation(source?.automation)
+  if (lanes && automationPoints(lanes) + groove.parts.reduce((sum, p) => sum + automationPoints(p.automation), 0) <= MAX_SONG_POINTS) part.automation = lanes
   const index = groove.parts.length
   const song = groove.song.length < MAX_SLOTS ? [...groove.song, { part: index, repeats: 1 }] : groove.song
   return { ...groove, parts: [...groove.parts, part], part: index, song }
@@ -614,12 +625,15 @@ export function validateGroove(raw: unknown): Groove | null {
   const parts: GroovePart[] = []
   // Saved part index -> its index once broken parts are dropped, so the song and the cursor keep their parts.
   const kept = new Map<unknown, number>()
+  let room = MAX_SONG_POINTS
   groove.parts.slice(0, MAX_PARTS).forEach((item, index) => {
     if (!item || typeof item !== 'object') return
     const p = item as Record<string, unknown>
     const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, MAX_NAME) : freeName(parts)
     kept.set(index, parts.length)
-    parts.push({ name, length: validLength(p.length), steps: rowsOf(p.steps), knobs: knobsOf(p.knobs) })
+    const automation = validAutomation(p.automation, tracks, room)
+    room -= automationPoints(automation)
+    parts.push({ name, length: validLength(p.length), steps: rowsOf(p.steps), knobs: knobsOf(p.knobs), ...(automation ? { automation } : {}) })
   })
   if (parts.length === 0) return null
   const song = (Array.isArray(groove.song) ? groove.song : [])
