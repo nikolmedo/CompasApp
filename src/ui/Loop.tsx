@@ -68,6 +68,7 @@ export function Transport() {
   const span = useStore((s) => (s.view === 'groove' ? (s.grooveMode === 'song' ? songSteps(s.groove) : partLength(s.groove)) / PAGE_STEPS : s.bars))
   const canUndo = useStore((s) => s.canUndo)
   const canRedo = useStore((s) => s.canRedo)
+  const connected = useStore((s) => s.inputs.length > 0)
   const readout = useRef<HTMLSpanElement>(null)
   const [bpmDraft, setBpmDraft] = useState(String(bpm))
 
@@ -102,10 +103,12 @@ export function Transport() {
       <button type="button" className={`record${recording ? ' on' : ''}`} onClick={toggleRecord} aria-pressed={recording} title={`${t('record')} (R)`}>
         <i />
         {recording ? (countingIn ? t('countIn') : t('stopRecording')) : t('record')}
+        {!connected && !recording && <kbd className="inline-kbd">R</kbd>}
       </button>
-      <button type="button" className="play" onClick={togglePlay} title={`${t(playing ? 'stop' : 'playLoop')} (Space)`}>
+      <button type="button" className="play" onClick={togglePlay} title={`${t(playing ? 'stop' : 'playLoop')} (${t('spaceKey')})`}>
         <i className={playing ? 'square' : 'triangle'} />
         {playing ? t('stop') : t('playLoop')}
+        {!connected && <kbd className="inline-kbd">{t('spaceKey')}</kbd>}
       </button>
       <span className="position" ref={readout}>1.1</span>
 

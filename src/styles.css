@@ -408,6 +408,28 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .hw-button.arp.on { background: var(--magenta); border-color: var(--magenta); }
 .hw-button.shift.on { background: var(--orange); border-color: var(--orange); }
 .hw-button.readonly { pointer-events: none; }
+.hw-owned-group { display: inline-flex; align-items: center; gap: 5px; align-self: flex-end; }
+.buttons-owned { grid-column: 1 / -1; align-self: center; padding-top: 2px; }
+.hw-owned {
+  display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+  font: 600 10px var(--mono); letter-spacing: .04em; text-transform: uppercase;
+  color: var(--lime); background: color-mix(in oklab, var(--lime) 12%, #0d0e11);
+  border: 1px solid color-mix(in oklab, var(--lime) 35%, var(--line));
+}
+.inline-kbd {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 1px 5px; border-radius: 4px; font: 600 10px/1.2 var(--mono);
+  color: var(--mute); background: color-mix(in oklab, var(--bg) 75%, transparent);
+  border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
+  margin-left: 2px;
+}
+.record.on .inline-kbd { color: #fff; border-color: #ffffff55; }
+.pad b.keycap-pad {
+  display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 4px;
+  border-radius: 4px; font-size: 11px; background: color-mix(in oklab, var(--bg) 65%, transparent);
+  border: 1px solid color-mix(in oklab, var(--line) 90%, transparent);
+}
+.pad.lit b.keycap-pad { background: #00000022; border-color: #00000033; }
 
 .display-block { flex: 1 1 200px; display: flex; flex-direction: column; gap: 8px; }
 .lcd { background: #08090b; border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; min-height: 104px; display: flex; flex-direction: column; gap: 3px; }
@@ -493,6 +515,18 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .key.white { position: relative; flex: 1; margin: 0 1px; background: linear-gradient(#fafafa, #dedee3); border: 0; color: #55575f; }
 .key.black { position: absolute; top: 0; z-index: 2; width: calc(100% / 15 * .6); height: 60%; translate: -50%; background: linear-gradient(#30323a, #0c0c0f); border: 1px solid #000; color: #8f919b; }
 .key span { position: absolute; left: 0; right: 0; bottom: 6px; font-size: 10px; font-weight: 600; font-stretch: 78%; text-align: center; pointer-events: none; }
+.key .keycap {
+  position: absolute; left: 50%; translate: -50%; bottom: 26px;
+  display: inline-grid; place-items: center; min-width: 18px; height: 17px; padding: 0 3px;
+  border-radius: 4px; font: 600 10px/1 var(--mono); pointer-events: none;
+  color: #3a3d46; background: #ffffffc8; border: 1px solid #b5b7c2; box-shadow: 0 1px 0 #00000020;
+}
+.key.black .keycap {
+  bottom: 22px; min-width: 16px; height: 15px; font-size: 9px;
+  color: #d6d8e0; background: #262830e6; border-color: #4a4d59; box-shadow: 0 1px 0 #00000066;
+}
+.key.in .keycap, .key.root .keycap { bottom: 38px; }
+.key.down .keycap, .key.lit .keycap { background: #11111126; border-color: #11111144; color: #111; }
 .key.in::before, .key.root::before { content: ''; position: absolute; left: 50%; bottom: 24px; translate: -50%; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); }
 .key.root::before { background: var(--cyan); width: 10px; height: 10px; }
 .key.out { filter: brightness(.55); }

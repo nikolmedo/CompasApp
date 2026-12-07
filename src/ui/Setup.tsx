@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { CLOCK_OUTPUTS, CLOCK_SOURCES, type ClockOutTo, type ClockSource } from '../core/clock'
 import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
 import { soundName } from '../audio/sounds'
@@ -362,17 +362,29 @@ function Cheats() {
   )
 }
 
-type Category = 'general' | 'device' | 'controls' | 'sounds' | 'updates' | 'monitor' | 'shortcuts'
+export type SetupCategory = 'general' | 'device' | 'controls' | 'sounds' | 'updates' | 'monitor' | 'shortcuts'
 
 /** The category open when Setup was last left, so coming back lands on the same page. */
-let lastCategory: Category = 'general'
+let lastCategory: SetupCategory = 'general'
+let onCategoryChange: ((id: SetupCategory) => void) | null = null
+
+/** Opens Setup directly on a specific category (e.g. Device from the header chip). */
+export function openSetup(id: SetupCategory) {
+  lastCategory = id
+  onCategoryChange?.(id)
+  set({ view: 'setup' })
+}
 
 export function Setup() {
   const t = useT()
   const version = useStore((s) => s.appVersion)
   const connected = useStore((s) => s.inputs.length > 0)
-  const [category, setCategory] = useState<Category>(lastCategory)
-  const categories: { id: Category; label: string; hint: string; accent: string; page: () => ReactNode }[] = [
+  const [category, setCategory] = useState<SetupCategory>(lastCategory)
+  useEffect(() => {
+    onCategoryChange = setCategory
+    return () => { onCategoryChange = null }
+  }, [])
+  const categories: { id: SetupCategory; label: string; hint: string; accent: string; page: () => ReactNode }[] = [
     { id: 'general', label: t('setupGeneral'), hint: t('setupGeneralHint'), accent: 'var(--cyan)', page: () => <General /> },
     { id: 'device', label: t('setupDevice'), hint: t('setupDeviceHint'), accent: 'var(--lime)', page: () => <Device /> },
     { id: 'controls', label: t('setupControls'), hint: t('setupControlsHint'), accent: 'var(--orange)', page: () => <Mapping /> },
@@ -383,7 +395,7 @@ export function Setup() {
     { id: 'shortcuts', label: t('setupShortcuts'), hint: t('setupShortcutsHint'), accent: 'var(--orange)', page: () => <Cheats /> },
   ]
   const current = categories.find((c) => c.id === category) ?? categories[0]
-  const open = (id: Category) => {
+  const open = (id: SetupCategory) => {
     lastCategory = id
     setCategory(id)
   }
