@@ -46,6 +46,7 @@ async function start(navigatorStub?: object) {
 
 type Started = Awaited<ReturnType<typeof start>>
 const TONE = 0
+const REVERB = 4
 const VOLUME = 6
 /** Playback starts this long after Play (`START_LEAD`). */
 const LEAD = 0.08
@@ -277,6 +278,72 @@ describe('automation when the part changes while playing', () => {
     const cancel = calls.findIndex((call) => call.name === 'cancelMix' && call.args[0] === s.channel)
     expect(cancel).toBeGreaterThanOrEqual(0)
     expect(calls.findIndex((call, i) => i > cancel && call.name === 'setVolume' && call.args[0] === s.channel && call.args[1] === baseVolume(s, 1))).toBeGreaterThan(cancel)
+  })
+})
+
+describe('lane values after a restart or a cancelled mix', () => {
+  it('starts a part mid-pass at the value a held lane has there', async () => {
+    const s = await start()
+    edit(s, (g) => writeAutomation(writeAutomation(g, s.synth, VOLUME, 0, null, 0, 0.2), s.synth, VOLUME, 0, null, 4, 0.7))
+    calls.length = 0
+    // From step 10, as a followed Continue or Song Position starts it.
+    s.performer.play(false, 10 / 4)
+    runTo(0.3)
+    expect(volumes(s.channel).some((call) => call.args[1] === 0.7)).toBe(true)
+  })
+
+  it('queues a lane’s values again after a cancel on its channel', async () => {
+    const s = await start()
+    edit(s, (g) => writeAutomation(writeAutomation(g, s.synth, VOLUME, 0, null, 0, 0), s.synth, VOLUME, 0, null, 8, 1))
+    s.performer.play()
+    s.performer.toggleRecord()
+    s.performer.toggleGrooveAutomation()
+    runTo(timeOf(2))
+    calls.length = 0
+    // Writing the reverb lane drops everything queued on the channel, the volume ramp too.
+    s.performer.setKnob(REVERB, 0.5)
+    const cancel = calls.findIndex((call) => call.name === 'cancelMix' && call.args[0] === s.channel)
+    expect(cancel).toBeGreaterThanOrEqual(0)
+    const again = calls.slice(cancel).find((call) => call.name === 'setVolume' && call.args[0] === s.channel && Math.abs((call.args[2] as number) - timeOf(3)) < 1e-6)
+    expect(again?.args[1]).toBeCloseTo(3 / 8)
+    expect(lane(s, REVERB)).toEqual([[2, 0.5]])
+  })
+
+  it('schedules every grid point of a lane once when the scheduler runs in 0.07-beat steps', async () => {
+    const s = await start()
+    edit(s, (g) => Array.from({ length: 64 }, (_, i) => i).reduce((next, i) => writeAutomation(next, s.synth, VOLUME, 0, null, i / 4, (i % 2) / 2), g))
+    calls.length = 0
+    s.performer.play()
+    // 0.07 of a beat at 120 BPM.
+    for (clock.now = 0; clock.now < timeOf(15); clock.now += 0.035) vi.advanceTimersByTime(25)
+    const times = volumes(s.channel).filter((call) => call.args[2] !== undefined).map((call) => Number(((call.args[2] as number) - LEAD).toFixed(6)))
+    expect(new Set(times).size).toBe(times.length)
+    const grid = Array.from({ length: 15 * 4 }, (_, i) => Number(((i / 4) * SIXTEENTH).toFixed(6)))
+    expect(grid.every((time) => times.includes(time))).toBe(true)
+  })
+
+  it('puts the base knobs back on a Stop pressed in another view', async () => {
+    const s = await start()
+    edit(s, (g) => writeAutomation(g, s.synth, VOLUME, 0, null, 0, 0.1))
+    s.performer.play()
+    runTo(timeOf(4))
+    expect(volumeOf(s.channel)).toBe(0.1)
+    s.store.set({ view: 'play' })
+    runTo(timeOf(6))
+    s.performer.stop()
+    expect(volumeOf(s.channel)).toBe(0.8)
+  })
+
+  it('lets go of the hand’s values when a recording is undone', async () => {
+    const s = await start()
+    s.performer.play()
+    s.performer.toggleRecord()
+    s.performer.toggleGrooveAutomation()
+    runTo(timeOf(2))
+    s.performer.setKnob(VOLUME, 0.3)
+    s.performer.undo()
+    expect(s.store.get().grooveLive).toEqual({})
+    expect(s.store.knobValue(s.store.get(), VOLUME)).toBe(0.8)
   })
 })
 

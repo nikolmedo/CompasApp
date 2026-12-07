@@ -275,6 +275,41 @@ function livePoint(state: State, part: number): PlayPoint | undefined {
   return { step: at.part === part ? at.step : 0, absolute }
 }
 
+const hasAutomation = (groove: Groove) => groove.parts.some((part) => part.automation)
+
+/**
+ * Set when playback starts (from the top, a followed Continue or Song Position) or Groove is shown again while playing:
+ * the scheduler then sets the mix from the lanes where its next window starts, since it only sends a lane's value
+ * where it moves or a pass starts.
+ */
+let laneResync = false
+
+/**
+ * Queues again what `cancelMix` dropped on Groove channels (only `ids`' when given) while Groove plays: the mix at the
+ * playhead now, then the parts' mixes and the lanes' values up to where the scheduler has reached. Without it a lane
+ * that holds or moves later would stay where the cancel left it.
+ */
+function requeueGrooveMix(ids?: ReadonlySet<string>) {
+  const state = get()
+  if (!engine || !state.playing || state.view !== 'groove') return
+  const now = audioTime()
+  const from = beatAt(now) * 4
+  const to = transport.scheduledBeat * 4
+  if (from < 0) return
+  const { groove, grooveMode: mode } = state
+  const picked = (index: number) => !ids || ids.has(groove.tracks[index].id)
+  const mixAt = (part: number, time: number, at: PlayPoint) =>
+    groove.tracks.forEach((track, index) => picked(index) && applyGrooveTrackMix(engine!, state, track, grooveKnobsAt(state, index, part, at), time))
+  const here = automationPosition(groove, from, mode)
+  mixAt(here.part, now, { step: here.step, absolute: from })
+  if (to <= from) return
+  for (const change of mode === 'song' ? partChanges(groove, from, to, 'song') : []) {
+    if (change.step > from) mixAt(change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD), { step: 0, absolute: change.step })
+  }
+  const samples = automationSamples(groove, from, to, mode, MIX_LEAD / (secondsPerBeat() / 4)).filter((sample) => picked(sample.track))
+  sampleRunner(engine, state, samples, (at) => Math.max(now, timeAt(at / 4)))(Infinity)
+}
+
 /** Drops the Groove mix changes queued ahead (a part's, the lanes'), then sets the mix for now. */
 function resetGrooveMix() {
   for (const track of get().groove.tracks) engine?.cancelMix(grooveChannel(track))
@@ -357,13 +392,15 @@ export function play(countIn = false, fromBeat = 0) {
   // Played from the app, the transport runs on its own; a followed Start or Continue sets the pulse count after this.
   followPulse = null
   arpRun = repeatRun = null
+  laneResync = true
   set({ playing: true, countingIn: countIn })
   sendRealtime(0xfa)
 }
 
 export function stop() {
   const before = get()
-  const grooveMix = soundingPart !== null || (before.playing && before.view === 'groove')
+  // Lanes leave their last value on the Groove channels even after Groove stopped being shown.
+  const grooveMix = soundingPart !== null || (before.playing && before.view === 'groove') || hasAutomation(before.groove)
   finishTake()
   endAutomationTake()
   set({ playing: false, recording: false, countingIn: false })
@@ -509,7 +546,11 @@ function restore(snap: Snapshot) {
   // Lane values queued ahead from the song being replaced would land after it.
   const before = get()
   if (before.playing && before.view === 'groove') for (const track of before.groove.tracks) engine?.cancelMix(grooveChannel(track))
+  // The lanes the hand was writing may be gone: it lets go of them.
+  latches.clear()
+  writtenLanes.clear()
   set((state) => ({
+    grooveLive: {},
     bars: snap.bars,
     key: snap.key,
     scale: snap.scale,
@@ -521,6 +562,7 @@ function restore(snap: Snapshot) {
   }))
   if (snap.bpm !== get().bpm) setBpm(snap.bpm)
   refreshMix()
+  requeueGrooveMix()
 }
 /** A new set of loop layers, with the armed layer and solo moved off any layer that is gone. */
 function withLayers(state: State, tracks: Track[]): Pick<State, 'tracks' | 'armed' | 'soloTrackId'> {
@@ -920,8 +962,9 @@ function scheduleLoop(state: State, from: number, until: number, now: number) {
 function scheduleGroove(state: State, from: number, until: number, now: number) {
   const groove = state.groove
   const stepSeconds = secondsPerBeat() / 4
+  // Both edges round the same way, so a sixteenth on the edge between two windows is scheduled once.
   const first = Math.ceil(Math.max(0, from) * 4 - 1e-9)
-  const last = until * 4
+  const last = Math.ceil(until * 4 - 1e-9)
   for (let step = first; step < last; step++) {
     // The pads show the picked track, so the light walks its own steps.
     const at = positionAt(groove, step, state.grooveMode, state.grooveTrack)
@@ -946,8 +989,19 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
       applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD), { step, absolute: change.step })
     }
   }
+  // After a start the mix takes the lanes' values where this window starts, before anything later in it.
+  const start = Math.max(0, from) * 4
+  if (laneResync && until * 4 > start) {
+    laneResync = false
+    if (hasAutomation(groove)) {
+      const here = automationPosition(groove, start, state.grooveMode)
+      if (state.grooveMode === 'song') soundingPart = here.part
+      // At a pass start the lanes send every value anyway.
+      if (here.step !== 0) applyGrooveMix(engine!, state, here.part, Math.max(now, timeAt(start / 4)), { step: here.step, absolute: start })
+    }
+  }
   // The lanes' values on the grid, after a part's mix and before the notes that follow them.
-  const lanes = sampleRunner(engine!, state, automationSamples(groove, Math.max(0, from) * 4, last, state.grooveMode, MIX_LEAD / stepSeconds), (at) => Math.max(now, timeAt(at / 4)))
+  const lanes = sampleRunner(engine!, state, automationSamples(groove, start, until * 4, state.grooveMode, MIX_LEAD / stepSeconds), (at) => Math.max(now, timeAt(at / 4)))
   // A note just recorded live is already sounding: none of its step's events play this pass.
   for (const event of withoutRecorded(grooveEvents(groove, first, last, state.grooveMode, state.grooveSoloId), grooveSkip)) {
     moveMix(event.step)
@@ -1629,6 +1683,8 @@ function recordKnob(state: State, index: number, knob: number, value: number, lc
   latches.set(key, { trackId: track.id, knob, part: at.part, passEnd: at.passStart + state.groove.parts[at.part].length, at: at.step })
   writtenLanes.set(`${at.part}:${key}`, { part: at.part, track: track.id, knob })
   set({ groove, grooveLive: { ...state.grooveLive, [key]: value }, lcd })
+  // The cancel dropped the channel's other lanes too.
+  if (!same) requeueGrooveMix(new Set([track.id]))
 }
 
 /** Turns automation recording on or off; turning it off lets go of the lanes being written. */
@@ -1649,6 +1705,7 @@ export function clearGrooveAutomation() {
   // Its values queued ahead would land after the clear.
   engine?.cancelMix(grooveChannel(track))
   editGroove(groove)
+  requeueGrooveMix(new Set([track.id]))
 }
 
 /** Puts a knob back to its default: the plugin's own default for a plugin parameter. */
@@ -1666,8 +1723,15 @@ useStore.subscribe((state, previous) => {
   // Lane values queued from the part that was playing would land after the switch, and a part without lanes would
   // never set them back. Not on Song mode's own part changes: Follow moves the edited part at every one of them.
   const switched = state.grooveMode !== previous.grooveMode || (state.grooveMode === 'part' && state.groove.part !== previous.groove.part)
-  if (switched && state.playing && state.view === 'groove') for (const track of state.groove.tracks) engine?.cancelMix(grooveChannel(track))
+  const cancel = switched && state.playing && state.view === 'groove'
+  if (cancel) for (const track of state.groove.tracks) engine?.cancelMix(grooveChannel(track))
   refreshMix()
+  if (cancel) requeueGrooveMix()
+})
+
+// Back in Groove while playing, the lanes start again from where the playhead is.
+useStore.subscribe((state, previous) => {
+  if (state.view === 'groove' && previous.view !== 'groove' && state.playing) laneResync = true
 })
 
 useStore.subscribe((state, previous) => {

@@ -185,7 +185,9 @@ export interface AutomationSample {
 export function automationSamples(groove: Groove, from: number, to: number, mode: PlayMode, lead = 0): AutomationSample[] {
   const out: AutomationSample[] = []
   if (!groove.parts.some((part) => part.automation)) return out
-  for (let q = Math.max(0, Math.ceil(from * AUTOMATION_GRID - 1e-9)); q < to * AUTOMATION_GRID; q++) {
+  // Both edges round the same way, so a grid point on the edge between two windows belongs to exactly one of them.
+  const gridIndex = (at: number) => Math.ceil(at * AUTOMATION_GRID - 1e-9)
+  for (let q = Math.max(0, gridIndex(from)), end = gridIndex(to); q < end; q++) {
     const at = q / AUTOMATION_GRID
     const { part, step } = automationPosition(groove, at, mode)
     const automation = groove.parts[part].automation
