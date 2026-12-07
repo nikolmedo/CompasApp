@@ -1,6 +1,8 @@
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
+import { CLOCK_OUTPUTS, CLOCK_SOURCES, type ClockOutTo, type ClockSource } from '../core/clock'
 import { ACTIONS, DEFAULT_MAPPING } from '../core/mapping'
 import { soundName } from '../audio/sounds'
+import { SCREEN_THEME_IDS, type ScreenThemeId } from '../core/display'
 import { LIBRARIES, type Library } from '../core/plugins'
 import { ACTION_LABELS, CHEATS, useT } from '../i18n/strings'
 import { connectMidi, disconnectMidi } from '../state/performer'
@@ -50,6 +52,13 @@ function Card({ title, children }: { title?: string; children: ReactNode }) {
   )
 }
 
+const CLOCK_SOURCE_LABELS = { internal: 'clockInternal', follow: 'clockFollow' } as const satisfies Record<ClockSource, string>
+const CLOCK_OUT_LABELS = { performance: 'clockToPerformance', din: 'clockToDin', both: 'clockToBoth' } as const satisfies Record<ClockOutTo, string>
+
+const THEME_LABELS = {
+  default: 'themeDefault', amber: 'themeAmber', lcd: 'themeLcd', paper: 'themePaper', phosphor: 'themePhosphor', ice: 'themeIce',
+} as const satisfies Record<ScreenThemeId, string>
+
 function General() {
   const t = useT()
   const lang = useStore((s) => s.lang)
@@ -83,9 +92,15 @@ function Device() {
   const status = useStore((s) => s.midiStatus)
   const inputs = useStore((s) => s.inputs)
   const busy = useStore((s) => s.portBusy)
+  const firmware = useStore((s) => s.firmware)
+  const openMpk4 = useStore((s) => s.openMpk4)
   const processMidi = useStore((s) => s.processMidi)
   const clockOut = useStore((s) => s.clockOut)
+  const clockSource = useStore((s) => s.clockSource)
+  const clockOutTo = useStore((s) => s.clockOutTo)
+  const metronomeMidi = useStore((s) => s.metronomeMidi)
   const deviceDisplay = useStore((s) => s.deviceDisplay)
+  const screenTheme = useStore((s) => s.screenTheme)
   const padLights = useStore((s) => s.padLights)
   return (
     <>
@@ -102,6 +117,8 @@ function Device() {
         {busy && <p className="error card-note" role="alert">{t('busy')}</p>}
         {status === 'ready' && inputs.length === 0 && <p className="hint card-note">{t('noDeviceHint')}</p>}
         {status === 'released' && <p className="hint card-note">{t('disconnectedHint')}</p>}
+        {openMpk4 && <p className="hint card-note">{t('openMpk4')}</p>}
+        {firmware && <p className="hint card-note">{t('firmware')}: <span className="mono">{firmware}</span></p>}
         {inputs.length > 0 && (
           <div className="card-block">
             <h4>{t('ports')}</h4>
@@ -114,10 +131,32 @@ function Device() {
       </Card>
       <Card title={t('mpkHeading')}>
         <Toggle label={t('deviceDisplay')} hint={t('deviceDisplayHint')} checked={deviceDisplay} onChange={(on) => set({ deviceDisplay: on })} />
+        <Setting label={t('screenTheme')} hint={t('screenThemeHint')}>
+          {(id, hintId) => (
+            <select id={id} aria-describedby={hintId} value={screenTheme} onChange={(e) => set({ screenTheme: e.target.value as ScreenThemeId })}>
+              {SCREEN_THEME_IDS.map((choice) => <option key={choice} value={choice}>{t(THEME_LABELS[choice])}</option>)}
+            </select>
+          )}
+        </Setting>
         <Toggle label={t('padLights')} hint={t('padLightsHint')} checked={padLights} onChange={(on) => set({ padLights: on })} />
       </Card>
       <Card title={t('midiHeading')}>
-        <Toggle label={t('clockOut')} hint={t('clockOutHint')} checked={clockOut} onChange={(on) => set({ clockOut: on })} />
+        <Setting label={t('clockSource')} hint={t('clockSourceHint')}>
+          {(id, hintId) => (
+            <select id={id} aria-describedby={hintId} value={clockSource} onChange={(e) => set({ clockSource: e.target.value as ClockSource })}>
+              {CLOCK_SOURCES.map((choice) => <option key={choice} value={choice}>{t(CLOCK_SOURCE_LABELS[choice])}</option>)}
+            </select>
+          )}
+        </Setting>
+        {clockSource === 'internal' && <Toggle label={t('clockOut')} hint={t('clockOutHint')} checked={clockOut} onChange={(on) => set({ clockOut: on })} />}
+        <Setting label={t('clockOutTo')} hint={t('clockOutToHint')}>
+          {(id, hintId) => (
+            <select id={id} aria-describedby={hintId} value={clockOutTo} onChange={(e) => set({ clockOutTo: e.target.value as ClockOutTo })}>
+              {CLOCK_OUTPUTS.map((choice) => <option key={choice} value={choice}>{t(CLOCK_OUT_LABELS[choice])}</option>)}
+            </select>
+          )}
+        </Setting>
+        <Toggle label={t('metronomeMidi')} hint={t('metronomeMidiHint')} checked={metronomeMidi} onChange={(on) => set({ metronomeMidi: on })} />
         <Toggle label={t('processMidi')} hint={t('processMidiHint')} checked={processMidi} onChange={(on) => set({ processMidi: on })} />
       </Card>
     </>

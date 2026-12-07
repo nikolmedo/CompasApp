@@ -1,6 +1,6 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { KNOB_LABELS, SHIFT_PADS, STRINGS, useT } from '../i18n/strings'
-import { CHORD_TYPES, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type ScaleId } from '../core/theory'
+import { CHORD_TYPES, KEY_MAPS, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type KeyMap, type ScaleId } from '../core/theory'
 import { padNameOf } from '../audio/sounds'
 import { audio, grooveTrackName, keyDown, selectGrooveTrack, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar, syncGrooveKnobs } from '../state/performer'
 import { padPlayOf, stepBarOf } from '../state/padLook'
@@ -377,6 +377,7 @@ function Display() {
   const chordType = useStore((s) => s.chordType)
   const inversion = useStore((s) => s.inversion)
   const nonScale = useStore((s) => s.nonScale)
+  const keyMap = useStore((s) => s.keyMap)
   const locked = useDeviceOwnsKeys()
   const keyLocked = useDeviceOwnsKey()
   return (
@@ -403,6 +404,12 @@ function Display() {
           {t('scaleLabel')}
           <select id="scale-select" disabled={keyLocked} value={scale} onChange={(e) => set({ scale: e.target.value as ScaleId })}>
             {SCALE_IDS.map((id) => <option key={id}>{id}</option>)}
+          </select>
+        </label>
+        <label>
+          {t('keyMapLabel')}
+          <select id="key-map" disabled={locked} value={keyMap} onChange={(e) => set({ keyMap: e.target.value as KeyMap })}>
+            {KEY_MAPS.map((map) => <option key={map} value={map}>{t(map === 'snap' ? 'keyMapSnap' : map === 'white' ? 'keyMapWhite' : 'keyMapChromatic')}</option>)}
           </select>
         </label>
         <label>

@@ -43,6 +43,8 @@ The first recording in an empty loop sets its length. The timeline grows while y
 
 **Chord pads.** Switch the pads from *Drums* to *Chords* (the toggle above them) and they play the chords of the key on the armed keys layer: bank A the triads in order (I, ii, iii, IV, V, vi, vii° and I an octave up), bank B the same with a seventh. Each pad shows its chord and numeral and lights like a traffic light, on screen and on the MPK: green for home, yellow for away, red for tension. Lessons always keep drum pads. A chord pad holds its chord while you keep it pressed, and the pressure of your finger shapes it: press harder and it swells, ease off and it fades (a plugin gets that pressure as aftertouch, if it uses it). With note repeat on, how hard you press a held drum pad sets how hard its repeats hit.
 
+**Scales, chords and key maps.** The on-screen keyboard offers 31 scales (the MPK's 19 plus Hijaz, Hirajoshi, Slendro, Neapolitan and others) and chords beyond the sevenths: sus2, sus4, add9, 6th, 11th, power and quartal, built from the scale's own degrees. *Key map* decides how the keys meet the scale: *Snap to scale* moves out-of-scale keys to the closest tone, *White keys* plays one scale degree per white key and silences the black keys, *Chromatic* ignores the scale. These apply to on-screen playing, or to the MPK once you turn that on in Setup.
+
 **Step edit on the pads.** The same toggle has *Steps*: each pad becomes a sixteenth of one bar (bank A steps 1-8, bank B 9-16) and pressing it adds or removes a hit of the chosen drum sound, one undo step each. Pick the sound under the pads (it starts on the last pad you played) and move between bars with ‹ ›. Filled steps light in the sound's colour, empty ones go dark, and while the loop plays a white light walks over the steps, on screen and on the MPK.
 
 Not sure where to begin? **Starter loops** fills the first pad layer and the first three keys layers with a beat, chords, a bass line and a melody in one of 17 styles, each with its own tempo, key and sounds. Mute a layer and play it yourself, or open edit mode and change it.
@@ -72,20 +74,25 @@ Drag a hit or a note to move it in time. It snaps to the quantize grid and wraps
 The **Groove** tab is a groovebox-style sequencer with its own song, apart from the loop. Drum tracks (each one pad of the kit you pick) and synth tracks: a new song starts with four and three, and **+ Add track** adds a synth track or a drum track on another pad of the kit, up to 16 tracks. Each track has **S** (solo: only that track sounds, so you can follow one melody) and **M** (mute).
 
 - A song is made of up to 8 **parts** (a verse, a chorus...), each with its own steps and a length of 16, 32 or 64 steps. Name them, duplicate one to start the next from it, and line them up in the **Song** lane, each repeated as many times as you want. Each track keeps its sound for the whole song, and has its own volume and knobs in each part, so a chorus can bring one instrument forward. A new part starts from the current part's knobs, then each part goes its own way; **Sync track** and **Sync all** copy the knobs of the part you are on to every other part.
+- **Automation** (next to Follow) records knob moves: turn it on and record, and what you do with the picked track's knobs is written into the part playing, a quarter of a sixteenth at a time, and plays back with that part on every pass, in the Song and in the WAV. Moving a knob over what was recorded writes over it. The part's own knob settings stay as they were, so Stop brings them back. Under the track the bar shows which knobs are automated in this part, and **Clear automation** removes them. The volume, tone, reverb, delay and the other app-side knobs can be automated; a knob that turns a plugin's own parameter cannot yet, nor the wheels or the pedal.
 - **Plays: Part / Song** loops the part you are editing or plays the whole song and starts over. With **Follow** on, the grid, the pads and the part shown move with the playhead.
 - Click a step to turn a hit on. On a synth track, pick a step and play a key or a chord to put it there.
 - A note repeated on consecutive synth steps is held, as if you kept the key down: the run is drawn as one bar, labelled on its first step. To hear it played again on a step, pick that step and press **Split** (the step gets a light edge); **Tie** joins it back. Only the notes a chord shares with the step before are held, and every pass of a part starts its notes again.
+- Any step, drums included, can carry three options: right-click it (or click a synth step) and set them next to **Split**. **Chance** plays the step only in that many passes out of 100 (drawn fainter on the grid); which passes play is fixed by the song, so the same song always plays and exports the same way. **Ratchet** repeats it 2, 3 or 4 times within its length (`×3`). **Accent** plays it louder (`>`). A ratcheted step, or one under 100 %, is never held into the next one.
+- **Track steps** makes the picked track loop on fewer steps than the part, from 1 up: a 3-step hat against a 16-step kick drifts across the bar (polymeter), and starts again with each pass of the part. Steps past it are greyed out and do not play.
+- **Track swing** gives the picked track its own swing, from 50 % (straight) to 75 %, so the hats can shuffle while the kick stays on the grid.
 - On the MPK the 16 pads are the steps of the picked track on the page shown, lit in its colour, with a white light following the playhead. A drum pad turns its hit on or off; hold a synth pad and play keys to fill it.
 - With **Record** on, what you play on the keys lands on the nearest step, as long as you held it; in Song mode, in the part playing at that moment.
 - The encoder picks the track (SHIFT + encoder changes the kit), pushing it turns the page of steps and SHIFT + push moves to the next part. LOOP switches between Part and Song. Play, Record and Undo work as in the loop.
 - There is no on-screen keyboard here: the eight knobs sit in a row with what each one does and where it stands, for the track you pick above them or on the grid. Every track, drum tracks included, keeps its own volume, tone, reverb and the rest in each part, starting from its sound's or kit's defaults (on a plugin track the knobs that turn a plugin parameter hold for the whole song); Pads volume turns the picked track's volume, since Groove has no volume shared by all tracks. On a plugin kit the drum tracks share the kit's macros, and a track's volume lowers its hits.
+- **Generate** fills the picked track of the part you are editing with a new pattern (a Euclidean rhythm on drums, a melody in the song's key and scale on synths) and **Mutate** changes about 15 % of its hits: a scale degree up or down, one step earlier or later, or a little louder or softer, never adding or removing a hit. Each press gives a different result, and one undo takes it back.
 - The **File** menu at the right end of the top bar saves, opens and exports. **Save** writes a `.compas` project file that opens back in Groove (one saved from Tocar opens in Tocar). **Song WAV** and **Part WAV** render the audio without playing it, plugin tracks included: each plugin is rendered by a separate copy opened from its current sound.
 
 ![Groove playing a song of two parts, A twice then B then A, with part A open on all seven tracks and the knob strip below](docs/screenshots/groove.png)
 
 ### Pro mode when you are ready
 
-The same engine with every control visible: arpeggiator with seven modes, swing, gate, mutate and a 16-step pattern editor with accents, sustain and ratchets; per-layer volume; your own audio files on the pads; export to WAV or MIDI.
+The same engine with every control visible: arpeggiator with thirteen modes (including Down/Up, Converge, Pinky, Thumb, Bounce and ScaleWalk, which walks the scale between the held notes), swing, gate, mutate and a 16-step pattern editor with accents, sustain and ratchets; per-layer volume; your own audio files on the pads; export to WAV or MIDI.
 
 ![Pro mode with the arpeggiator pattern editor open](docs/screenshots/pro.png)
 
@@ -114,6 +121,7 @@ In DAW mode the controller and the app stay in sync in both directions.
 | On the MPK | In Compas |
 | --- | --- |
 | Keys, pads (both banks), pitch and mod wheels, sustain pedal | Played with velocity, bend, vibrato and sustain |
+| Mod wheel | Vibrato by default. Each keys layer and Groove synth track can give it another job: Strum, Swell, Shimmer, Density or Stutter |
 | 8 knobs | Tone, resonance, attack, release, reverb, delay and volume of the armed layer; each layer keeps its own. Picking a sound for a layer arms it and sets the first six to that sound's recommended values. Pads volume is shared by the whole loop |
 | RECORD, OVERDUB, PLAY, UNDO | The same actions. With SHIFT: Quantize, Redo |
 | TAP TEMPO, and SHIFT + TAP | Sets the tempo, toggles the metronome |
@@ -124,6 +132,12 @@ In DAW mode the controller and the app stay in sync in both directions.
 | The screen | Shows transport state, what you are playing, tempo and key |
 | The pad lights | Each pad takes the colour of its kind of sound in the chosen kit (kick red, snare orange, hi-hat yellow, your own samples grey), the same as on screen, and flashes white when it plays. Turn it off in Setup |
 | The button lights | PLAY lit while the loop runs, RECORD while recording (blinking during the count-in), UNDO when there is something to undo, TAP TEMPO blinking the beat |
+
+In Setup, *MPK screen colors* picks the palette of the three rows the app draws on the controller (the original, amber, olive LCD, paper, phosphor or ice).
+
+In Setup → MIDI, **Clock** is *Internal* (the app sets the tempo, and can send MIDI clock so the MPK's arpeggiator follows it) or *Follow MIDI clock*: the tempo, Start, Continue, Stop and the song position then come from a DAW, a drum machine or the MPK, and the app sends no clock. **Clock and MIDI metronome to** sends the app's clock to the MPK's own port, its 5-pin DIN output, or both, and **Metronome as MIDI notes** also plays the click as notes 76 (bar) and 77 (beats) on channel 10 there.
+
+Any loop layer or Groove track can also play external MIDI gear: under its sound, **MIDI out** picks a connected output (the MPK's DIN port included, its control ports not), a channel, and *MIDI only* (the app stays silent on that layer) or *MIDI and the app*. Pads send notes 36 and up. Notes are timed on the same clock as the app's sound, and every note gets its note off, also on Stop, when the layer is muted or when its output changes. A song keeps the port by name; if that port is not connected, the layer sends nothing and the menu says so.
 
 The whole on-screen controller also works with a mouse and the computer keyboard, so you can use Compas with no hardware at all.
 

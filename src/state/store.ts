@@ -1,13 +1,15 @@
 import { create } from 'zustand'
 import { kitById, recommendedKnobs } from '../audio/sounds'
-import { DEFAULT_ARP, type ArpSettings, type Division } from '../core/arp'
+import { DEFAULT_ARP, validArp, type ArpSettings, type Division } from '../core/arp'
 import type { Tip } from '../core/coach'
 import { mapTrackKnobs, newGroove, partKnobs, partLength, PAGE_STEPS, validateGroove, type Groove, type GrooveTrack, type PlayMode } from '../core/groove'
 import { MAX_BARS, validateLoop, type GridId, type LoopFields, type Track } from '../core/loop'
 import type { UserSoundInfo } from '../audio/userSounds'
+import { isClockOutTo, isClockSource, type ClockOutTo, type ClockSource } from '../core/clock'
+import { isScreenTheme, type ScreenThemeId } from '../core/display'
 import { isLibrary, isPluginSound, validPluginStates, type KnobParam, type Library, type PluginFailure, type PluginInfo, type PluginKnobs, type PluginStates } from '../core/plugins'
 import { DEFAULT_MAPPING, MAPPING_VERSION, type LearnTarget, type Mapping, type PadMode, type PortRole } from '../core/mapping'
-import type { ChordType, NonScale, ScaleId } from '../core/theory'
+import { isKeyMap, type ChordType, type KeyMap, type NonScale, type ScaleId } from '../core/theory'
 import type { UpdateState } from '../core/update'
 
 export type Lang = 'es' | 'en'
@@ -82,6 +84,8 @@ export interface State {
   key: number
   scale: ScaleId
   nonScale: NonScale
+  /** How keys meet the scale when the app owns it: snap to it, one white key per degree, or ignore it. */
+  keyMap: KeyMap
   scaleOn: boolean
   chordOn: boolean
   chordType: ChordType
@@ -130,6 +134,13 @@ export interface State {
   soloTrackId: string | null
   /** When set, only this Groove track sounds; ignored once the song has no track with this id. */
   grooveSoloId: string | null
+  /** While recording in Groove, knob turns write automation lanes instead of the part's knobs. Never persisted. */
+  grooveAutomation: boolean
+  /**
+   * The values knobs were last turned to while recording automation (`trackId:knob`), shown and turned from until the
+   * recording ends: the part's own knobs stay where they were. Never persisted.
+   */
+  grooveLive: Record<string, number>
   /** Id of the starter preset currently loaded, if any. */
   presetId: string | null
   sampleNames: Record<number, string>
@@ -144,12 +155,24 @@ export interface State {
   inputs: PortInfo[]
   outputs: PortInfo[]
   portBusy: boolean
+  /** The controller's firmware version from its identity reply; not persisted, empty until it answers. */
+  firmware: string | null
+  /** A port named OPEN MPK4 is connected (by name only; not verified on a device). Not persisted. */
+  openMpk4: boolean
   mapping: Mapping
   /** Run MIDI input through the app's own scale, chord and arp (off by default: the MPK already does this). */
   processMidi: boolean
   clockOut: boolean
+  /** `follow` takes the tempo and Start / Continue / Stop / Song Position from MIDI clock coming in, and sends none. */
+  clockSource: ClockSource
+  /** The outputs the clock and the MIDI metronome go to: the performance port (as always), the MPK's DIN port, or both. */
+  clockOutTo: ClockOutTo
+  /** Also play the metronome as MIDI notes on channel 10 (76 on the bar, 77 on the beats) to the clock outputs. */
+  metronomeMidi: boolean
   /** Show transport, tempo and what is being played on the controller's own screen. */
   deviceDisplay: boolean
+  /** Colours of what the app draws on the MPK screen. */
+  screenTheme: ScreenThemeId
   /** Light each MPK pad with the colour of its drum sound, flashing when it plays. */
   padLights: boolean
   /** What the pads do: play drums, play the chords of the key, or edit the drum steps of one bar (lessons always get drums). */
@@ -222,7 +245,8 @@ export function withDrumKnobs(groove: Groove, padsVolume: number): Groove {
 
 /** A new Groove pattern: the synth tracks start on the loop's default sounds with their recommended knobs, the drum tracks on the kit's. */
 export function defaultGroove(): Groove {
-  const groove = newGroove(['epiano', 'subbass', 'pluck'])
+  // Each new song rolls its step probabilities its own way; the seed is saved with it, so it keeps them.
+  const groove = newGroove(['epiano', 'subbass', 'pluck'], '808', Math.floor(Math.random() * 2 ** 32))
   return groove.tracks.reduce((next, track, index) => mapTrackKnobs(next, index, () => grooveDefaultKnobs(groove, track)), groove)
 }
 
@@ -262,6 +286,7 @@ const initial: State = {
   key: 0,
   scale: 'Maj',
   nonScale: 'Trans',
+  keyMap: 'snap',
   scaleOn: false,
   chordOn: false,
   chordType: '1-3-5',
@@ -297,6 +322,8 @@ const initial: State = {
   armedPads: 'drums',
   soloTrackId: null,
   grooveSoloId: null,
+  grooveAutomation: false,
+  grooveLive: {},
   presetId: null,
   sampleNames: {},
   canUndo: false,
@@ -307,10 +334,16 @@ const initial: State = {
   inputs: [],
   outputs: [],
   portBusy: false,
+  firmware: null,
+  openMpk4: false,
   mapping: DEFAULT_MAPPING,
   processMidi: false,
   clockOut: false,
+  clockSource: 'internal',
+  clockOutTo: 'performance',
+  metronomeMidi: false,
   deviceDisplay: true,
+  screenTheme: 'default',
   padLights: true,
   padPlay: 'drums',
   stepPad: 0,
@@ -333,8 +366,8 @@ const initial: State = {
 
 /** What survives a restart: preferences, the mapping, lesson progress and the current loop. */
 const PERSISTED = [
-  'lang', 'mode', 'key', 'scale', 'nonScale', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
-  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'armedPads', 'mapping', 'processMidi', 'clockOut', 'deviceDisplay', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
+  'lang', 'mode', 'key', 'scale', 'nonScale', 'keyMap', 'chordType', 'inversion', 'arp', 'repeatDivision', 'knobs', 'bpm', 'bars',
+  'metronome', 'quantize', 'timingAssist', 'tracks', 'armed', 'armedPads', 'mapping', 'processMidi', 'clockOut', 'clockSource', 'clockOutTo', 'metronomeMidi', 'deviceDisplay', 'screenTheme', 'padLights', 'padPlay', 'stepPad', 'keyMarks', 'lessonsDone',
   'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'grooveMode', 'grooveFollow', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
@@ -438,8 +471,14 @@ function load(): Partial<State> {
     Object.assign(saved, grooveCursor(saved.groove ?? initial.groove, saved.grooveTrack, saved.groovePage))
     if (saved.grooveMode !== 'part' && saved.grooveMode !== 'song') delete saved.grooveMode
     if (typeof saved.grooveFollow !== 'boolean') delete saved.grooveFollow
+    if (saved.screenTheme !== undefined && !isScreenTheme(saved.screenTheme)) delete saved.screenTheme
+    if (saved.keyMap !== undefined && !isKeyMap(saved.keyMap)) delete saved.keyMap
+    if (saved.clockSource !== undefined && !isClockSource(saved.clockSource)) delete saved.clockSource
+    if (saved.clockOutTo !== undefined && !isClockOutTo(saved.clockOutTo)) delete saved.clockOutTo
+    if (saved.metronomeMidi !== undefined && typeof saved.metronomeMidi !== 'boolean') delete saved.metronomeMidi
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
+    if (saved.arp !== undefined) saved.arp = validArp(saved.arp)
     if (typeof saved.armedPads !== 'string') delete saved.armedPads
     if (saved.grooveSoloId !== undefined && typeof saved.grooveSoloId !== 'string') delete saved.grooveSoloId
     if (saved.soloTrackId && !(saved.tracks ?? initial.tracks).some((track) => track.id === saved.soloTrackId)) delete saved.soloTrackId
@@ -563,7 +602,8 @@ export function knobValue(state: State, index: number): number {
     const plugin = pluginKnob(state, index)
     if (plugin) return plugin.param.value
     const track = state.groove.tracks[grooveKnobIndex(state)]
-    return track ? grooveKnobs(state.groove, track)[grooveKnob(index)] : DEFAULT_KNOBS[index]
+    if (!track) return DEFAULT_KNOBS[index]
+    return state.grooveLive[`${track.id}:${grooveKnob(index)}`] ?? grooveKnobs(state.groove, track)[grooveKnob(index)]
   }
   if (index === PADS_VOLUME_KNOB) return state.knobs[index]
   const plugin = pluginKnob(state, index)

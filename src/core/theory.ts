@@ -1,7 +1,10 @@
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
 export const SOLFEGE = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'] as const
 
-/** The 19 scales of the MPK mini IV, keyed by the label its display shows. */
+/**
+ * The 19 scales of the MPK mini IV, keyed by the label its display shows, then the ones added after (the order of ids is
+ * kept stable for saved settings; labels stay ASCII and short because they are drawn on the MPK's screen).
+ */
 export const SCALES = {
   Chrom: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   Maj: [0, 2, 4, 5, 7, 9, 11],
@@ -22,12 +25,24 @@ export const SCALES = {
   Persn: [0, 1, 4, 5, 6, 8, 11],
   Bebop: [0, 2, 4, 5, 7, 9, 10, 11],
   Whole: [0, 2, 4, 6, 8, 10],
+  'Maj Bl': [0, 2, 3, 4, 7, 9],
+  Afro: [0, 2, 4, 7, 10],
+  Japan: [0, 1, 5, 7, 8],
+  Hiraj: [0, 2, 3, 7, 8],
+  Kumoi: [0, 2, 3, 7, 9],
+  Pelog: [0, 1, 3, 7, 8],
+  Slend: [0, 2, 5, 7, 9],
+  Egypt: [0, 2, 5, 7, 10],
+  Hijaz: [0, 1, 4, 5, 7, 8, 10],
+  Bhrav: [0, 1, 4, 5, 7, 8, 11],
+  Neapl: [0, 1, 3, 5, 7, 8, 11],
+  'Lyd D': [0, 2, 4, 6, 7, 9, 10],
 } as const satisfies Record<string, readonly number[]>
 
 export type ScaleId = keyof typeof SCALES
 export const SCALE_IDS = Object.keys(SCALES) as ScaleId[]
 
-export const CHORD_TYPES = ['1-3-5', '+7', '+7+9', 'Maj7', 'Min7', 'Dom7'] as const
+export const CHORD_TYPES = ['1-3-5', '+7', '+7+9', 'Maj7', 'Min7', 'Dom7', 'Sus2', 'Sus4', 'Add9', '6th', '11th', 'Power', 'Quartal'] as const
 export type ChordType = (typeof CHORD_TYPES)[number]
 export type NonScale = 'Trans' | 'Igno'
 
@@ -35,8 +50,21 @@ const FIXED_CHORDS: Partial<Record<ChordType, number[]>> = {
   Maj7: [0, 4, 7, 11],
   Min7: [0, 3, 7, 10],
   Dom7: [0, 4, 7, 10],
+  Power: [0, 7, 12],
 }
 const STACK_SIZE: Partial<Record<ChordType, number>> = { '1-3-5': 3, '+7': 4, '+7+9': 5 }
+/**
+ * Chords that are not plain stacks of thirds, as scale-degree steps above the root counted on a seven-note scale.
+ * A scale with fewer notes maps each step onto its own degrees, so they work on pentatonics too.
+ */
+const DEGREE_STEPS: Partial<Record<ChordType, number[]>> = {
+  Sus2: [0, 1, 4],
+  Sus4: [0, 3, 4],
+  Add9: [0, 2, 4, 8],
+  '6th': [0, 2, 4, 5],
+  '11th': [0, 2, 4, 6, 8, 10],
+  Quartal: [0, 3, 6],
+}
 
 export const pitchClass = (note: number) => ((note % 12) + 12) % 12
 export const noteName = (note: number) => NOTE_NAMES[pitchClass(note)]
@@ -65,6 +93,30 @@ export function snapToScale(note: number, key: number, scale: ScaleId, nonScale:
   return note
 }
 
+export const KEY_MAPS = ['snap', 'white', 'chromatic'] as const
+export type KeyMap = (typeof KEY_MAPS)[number]
+export const isKeyMap = (value: unknown): value is KeyMap => KEY_MAPS.includes(value as KeyMap)
+
+const WHITE_KEY_INDEX = [0, null, 1, null, 2, 3, null, 4, null, 5, null, 6]
+
+/**
+ * What a played key sounds under a key map. snap: the closest scale tone (today's behaviour). white: each white key is
+ * the next scale degree from the key's root, anchored so C4 plays the root (or the nearest one to it) and black keys are
+ * silent (null). chromatic: the scale is ignored and the note passes through.
+ */
+export function mapKey(note: number, key: number, scale: ScaleId, keyMap: KeyMap, nonScale: NonScale = 'Trans'): number | null {
+  if (keyMap === 'chromatic') return note
+  if (keyMap === 'snap') return snapToScale(note, key, scale, nonScale)
+  const white = WHITE_KEY_INDEX[pitchClass(note)]
+  if (white === null) return null
+  const steps: readonly number[] = SCALES[scale]
+  const index = Math.floor(note / 12) * 7 + white - 5 * 7
+  const octave = Math.floor(index / steps.length)
+  // The root nearest C4, so a key like B maps C4 to B3 and not to B4.
+  const anchor = 60 + (key >= 6 ? key - 12 : key)
+  return anchor + steps[((index % steps.length) + steps.length) % steps.length] + 12 * octave
+}
+
 export interface ChordSettings {
   type: ChordType
   key: number
@@ -84,8 +136,10 @@ export function chordFor(root: number, settings: ChordSettings): number[] {
     const degree = steps.indexOf(pitchClass(root - settings.key) as never)
     if (degree < 0) return [root]
     notes = []
-    for (let i = 0; i < (STACK_SIZE[settings.type] ?? 3); i++) {
-      const index = degree + 2 * i
+    const spread = DEGREE_STEPS[settings.type]
+    const size = spread ? spread.length : STACK_SIZE[settings.type] ?? 3
+    for (let i = 0; i < size; i++) {
+      const index = degree + (spread ? (steps.length < 7 ? Math.floor((spread[i] * steps.length + 3) / 7) : spread[i]) : 2 * i)
       const octave = Math.floor(index / steps.length)
       notes.push(root + steps[index % steps.length] + 12 * octave - steps[degree])
     }

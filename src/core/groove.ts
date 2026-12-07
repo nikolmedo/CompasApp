@@ -1,3 +1,7 @@
+import { copyAutomation, dropTrackLanes, MAX_SONG_POINTS, automationPoints, validAutomation, type PartAutomation } from './automation'
+import { validMidiOut, type MidiOut } from './midiOut'
+import { isWheelMode, type WheelMode } from './wheelFx'
+
 /**
  * The Groove view's song: a step sequencer with its own data, apart from the loop.
  * Drum tracks each play one pad of the Groove kit (a new song starts with four); synth tracks
@@ -11,6 +15,9 @@
  * per track (volume, tone, sends...), so a part can bring one track forward: a new part starts from
  * a copy of the current one's, and sync copies them to every part on request.
  */
+
+import { stepStart } from './arp'
+import { accented, DEFAULT_SEED, MAX_RATCHET, neverTies, ratchetHits, stepPlays } from './grooveSteps'
 
 /** Steps stored per track in each part. The part's length decides how many of them play. */
 export const GROOVE_STEPS = 64
@@ -29,6 +36,7 @@ const MAX_NAME = 16
 const START_PADS = [0, 1, 2, 4]
 const LAYER_KNOB_COUNT = 7
 
+
 export interface GrooveStep {
   /** Synth notes, sorted. Empty for a drum hit. */
   notes: number[]
@@ -40,7 +48,16 @@ export interface GrooveStep {
    * consecutive steps is held across them.
    */
   split?: boolean
+  /** Chance it plays on a pass, 0-100; absent means 100. Rolled per pass from the song's `seed` (`stepPlays`). */
+  probability?: number
+  /** Equal hits the step is split into within its gate, 2-4; absent means one. */
+  ratchet?: number
+  /** Plays louder (`ACCENT_BOOST`). */
+  accent?: boolean
 }
+
+/** The options a step may carry besides its notes; a value equal to the default is not stored. */
+export type StepOptions = Pick<GrooveStep, 'probability' | 'ratchet' | 'accent'>
 
 export interface GrooveTrack {
   id: string
@@ -50,6 +67,14 @@ export interface GrooveTrack {
   /** Synth tracks: the instrument id. */
   sound: string
   muted: boolean
+  /** Synth tracks: what the mod wheel does for notes played live on it; absent is `mod`. */
+  wheel?: WheelMode
+  /** Swing of this track, 51-75 (as the arpeggiator's: 66 is a triplet feel); absent plays straight. */
+  swing?: number
+  /** Steps this track loops on inside every part, 1-63; absent, or longer than the part, plays the part's length (`trackLength`). */
+  length?: number
+  /** Also (or only) sends this track's notes to an external MIDI output; absent sends nothing. */
+  midiOut?: MidiOut
 }
 
 export interface GroovePart {
@@ -62,6 +87,8 @@ export interface GroovePart {
    * Null until set: the sound's or kit's defaults.
    */
   knobs: (number[] | null)[]
+  /** Knob lanes recorded in this part, by track id (`core/automation.ts`). Absent when there are none. */
+  automation?: PartAutomation
 }
 
 export interface SongSlot {
@@ -79,6 +106,8 @@ export interface Groove {
   part: number
   /** The arrangement Song mode plays, then starts over. Never empty. */
   song: SongSlot[]
+  /** Seeds every step's probability roll, so a song plays the same passes live, in the export and after a reload. */
+  seed: number
 }
 
 /** Part loops the part being edited; Song walks the arrangement. */
@@ -91,12 +120,12 @@ const copyKnobs = (knobs: (number[] | null)[]) => knobs.map((values) => (values 
 /** A, B, C...: the first letter no part is named yet. */
 const freeName = (parts: GroovePart[]) => 'ABCDEFGH'.split('').find((letter) => !parts.some((part) => part.name === letter)) ?? String(parts.length + 1)
 
-export function newGroove(synthSounds: string[], kit = '808'): Groove {
+export function newGroove(synthSounds: string[], kit = '808', seed = DEFAULT_SEED): Groove {
   const tracks = [
     ...START_PADS.map((pad, i): GrooveTrack => ({ id: `drum${i + 1}`, kind: 'drums', pad, sound: '', muted: false })),
     ...synthSounds.map((sound, i): GrooveTrack => ({ id: `synth${i + 1}`, kind: 'synth', pad: 0, sound, muted: false })),
   ]
-  return { kit, tracks, parts: [{ name: 'A', length: 16, steps: emptyRows(tracks.length), knobs: noKnobs(tracks.length) }], part: 0, song: [{ part: 0, repeats: 1 }] }
+  return { kit, tracks, parts: [{ name: 'A', length: 16, steps: emptyRows(tracks.length), knobs: noKnobs(tracks.length) }], part: 0, song: [{ part: 0, repeats: 1 }], seed }
 }
 
 export const currentPart = (groove: Groove): GroovePart => groove.parts[groove.part]
@@ -169,7 +198,42 @@ export function removeGrooveTrack(groove: Groove, index: number): Groove {
   const track = groove.tracks[index]
   if (!track || groove.tracks.filter((t) => t.kind === track.kind).length <= 1) return groove
   const without = <T>(row: T[]) => row.filter((_, i) => i !== index)
-  return { ...groove, tracks: without(groove.tracks), parts: groove.parts.map((part) => ({ ...part, steps: without(part.steps), knobs: without(part.knobs) })) }
+  // Lanes are keyed by id, and a later track may be given this one's id: they go with the track.
+  const parts = groove.parts.map(({ automation, ...part }) => {
+    const lanes = dropTrackLanes(automation, track.id)
+    return { ...part, steps: without(part.steps), knobs: without(part.knobs), ...(lanes ? { automation: lanes } : {}) }
+  })
+  return { ...groove, tracks: without(groove.tracks), parts }
+}
+
+/** A swing worth storing: 51-75, rounded; straight (50 or less) is none. */
+const cleanSwing = (swing: unknown): number | undefined => (finite(swing) && swing > 50 ? Math.round(clamp(swing, 50, 75)) : undefined)
+
+/** A track length worth storing: 1-63, rounded; the longest part's 64 or more is none. */
+const cleanLength = (length: unknown): number | undefined => (finite(length) && length < GROOVE_STEPS ? Math.round(clamp(length, 1, GROOVE_STEPS)) : undefined)
+
+/** Sets the steps a track loops on; 64 or more removes it, so the track plays each part's whole length. */
+export function setTrackLength(groove: Groove, index: number, length: number): Groove {
+  const track = groove.tracks[index]
+  const next = cleanLength(length)
+  if (!track || next === track.length) return groove
+  const { length: _old, ...rest } = track
+  return { ...groove, tracks: groove.tracks.map((t, i) => (i === index ? { ...rest, ...(next ? { length: next } : {}) } : t)) }
+}
+
+/** The steps a track plays in a part, by default the part being edited: its own length, never past the part's. */
+export function trackLength(groove: Groove, index: number, part = groove.part): number {
+  const length = groove.parts[part]?.length ?? 16
+  return Math.min(length, groove.tracks[index]?.length ?? length)
+}
+
+/** Sets a track's swing; 50 (straight) removes it. */
+export function setTrackSwing(groove: Groove, index: number, swing: number): Groove {
+  const track = groove.tracks[index]
+  const next = cleanSwing(swing)
+  if (!track || next === track.swing) return groove
+  const { swing: _old, ...rest } = track
+  return { ...groove, tracks: groove.tracks.map((t, i) => (i === index ? { ...rest, ...(next ? { swing: next } : {}) } : t)) }
 }
 
 export function patchTrack(groove: Groove, index: number, patch: Partial<GrooveTrack>): Groove {
@@ -197,18 +261,49 @@ export function toggleHit(groove: Groove, index: number, step: number, velocity 
   return setStep(groove, index, step, on ? null : { notes: [], velocity, gate: 1 })
 }
 
-/** Puts a note or a chord on a synth step, by default in the part being edited; no notes clears the step. */
-export function setStepNotes(groove: Groove, index: number, step: number, notes: number[], velocity = 0.8, gate = 1, part = groove.part): Groove {
-  const sorted = [...new Set(notes)].sort((a, b) => a - b)
-  const split = stepsOf(groove, index, part)[step]?.split
-  return setStep(groove, index, step, sorted.length ? { notes: sorted, velocity, gate, ...(split ? { split } : {}) } : null, part)
+/** A step's split and options, to carry over when its notes change. */
+function keptOf(cell: GrooveStep | null | undefined): Omit<GrooveStep, 'notes' | 'velocity' | 'gate'> {
+  if (!cell) return {}
+  const { notes: _notes, velocity: _velocity, gate: _gate, ...kept } = cell
+  return kept
 }
 
-/** The nearest step before `step` in a part's row that holds something, if its notes still sound at `step`. */
+/** Puts a note or a chord on a synth step, by default in the part being edited; no notes clears the step. Split and the step options stay. */
+export function setStepNotes(groove: Groove, index: number, step: number, notes: number[], velocity = 0.8, gate = 1, part = groove.part): Groove {
+  const sorted = [...new Set(notes)].sort((a, b) => a - b)
+  const kept = keptOf(stepsOf(groove, index, part)[step])
+  return setStep(groove, index, step, sorted.length ? { notes: sorted, velocity, gate, ...kept } : null, part)
+}
+
+/** Only the options that differ from the default, in range: what a step stores. */
+function cleanOptions(options: Record<string, unknown>): StepOptions {
+  const out: StepOptions = {}
+  const probability = finite(options.probability) ? Math.round(clamp(options.probability, 0, 100)) : 100
+  const ratchet = finite(options.ratchet) ? Math.round(clamp(options.ratchet, 1, MAX_RATCHET)) : 1
+  if (probability < 100) out.probability = probability
+  if (ratchet > 1) out.ratchet = ratchet
+  if (options.accent === true) out.accent = true
+  return out
+}
+
+/** Changes a filled step's probability, ratchet or accent, by default in the part being edited; an empty step is left alone. */
+export function setStepOptions(groove: Groove, index: number, step: number, options: StepOptions, part = groove.part): Groove {
+  const cell = stepsOf(groove, index, part)[step]
+  if (!cell) return groove
+  const { probability, ratchet, accent, ...rest } = cell
+  const next = cleanOptions({ ...cell, ...options })
+  if (next.probability === probability && next.ratchet === ratchet && next.accent === accent) return groove
+  return setStep(groove, index, step, { ...rest, ...next }, part)
+}
+
+/**
+ * The nearest step before `step` in a part's row that holds something, if its notes still sound at `step`. A step
+ * that may play differently from pass to pass (ratchet, probability) holds nothing into the next one.
+ */
 function soundingBefore(row: (GrooveStep | null)[], step: number): GrooveStep | null {
   for (let back = 1; back <= step; back++) {
     const cell = row[step - back]
-    if (cell) return cell.gate >= back ? cell : null
+    if (cell) return cell.gate >= back && !neverTies(cell) ? cell : null
   }
   return null
 }
@@ -222,10 +317,13 @@ export function heldNotes(row: (GrooveStep | null)[], step: number): number[] {
   return row[step]?.split ? [] : sharedNotes(row, step)
 }
 
-/** The notes of a synth step that the step before it still sounds, split or not: what Split and Tie act on. */
+/**
+ * The notes of a synth step that the step before it still sounds, split or not: what Split and Tie act on. A ratcheted
+ * step, or one that may not play, never ties, so the grid draws what is heard whatever the rolls.
+ */
 export function sharedNotes(row: (GrooveStep | null)[], step: number): number[] {
   const cell = row[step]
-  const before = cell && soundingBefore(row, step)
+  const before = cell && !neverTies(cell) && soundingBefore(row, step)
   return before ? cell.notes.filter((note) => before.notes.includes(note)) : []
 }
 
@@ -280,6 +378,9 @@ export function addPart(groove: Groove, copyOf?: number): Groove {
     steps: source ? source.steps.map((row) => row.map((step) => (step ? { ...step, notes: [...step.notes] } : null))) : emptyRows(groove.tracks.length),
     knobs: copyKnobs((source ?? currentPart(groove)).knobs),
   }
+  // A copy plays the same moves, unless they would take the song over its automation cap.
+  const lanes = copyAutomation(source?.automation)
+  if (lanes && automationPoints(lanes) + groove.parts.reduce((sum, p) => sum + automationPoints(p.automation), 0) <= MAX_SONG_POINTS) part.automation = lanes
   const index = groove.parts.length
   const song = groove.song.length < MAX_SLOTS ? [...groove.song, { part: index, repeats: 1 }] : groove.song
   return { ...groove, parts: [...groove.parts, part], part: index, song }
@@ -349,9 +450,15 @@ export interface GroovePosition {
 
 /**
  * Where an absolute sixteenth since playback started falls: in Part mode, the part being edited repeats; in
- * Song mode the arrangement plays and starts over at its end.
+ * Song mode the arrangement plays and starts over at its end. With `track`, `step` is that track's own step: a
+ * track shorter than the part loops on its length, starting again with every pass of the part.
  */
-export function positionAt(groove: Groove, absolute: number, mode: PlayMode): GroovePosition {
+export function positionAt(groove: Groove, absolute: number, mode: PlayMode, track?: number): GroovePosition {
+  const at = partPosition(groove, absolute, mode)
+  return track === undefined ? at : { ...at, step: at.step % trackLength(groove, track, at.part) }
+}
+
+function partPosition(groove: Groove, absolute: number, mode: PlayMode): GroovePosition {
   const step = Math.max(0, Math.floor(absolute))
   if (mode === 'part') return { slot: -1, part: groove.part, step: step % partLength(groove) }
   let left = step % Math.max(1, songSteps(groove))
@@ -383,9 +490,15 @@ export interface GrooveEvent {
   step: number
   /** The part it belongs to. */
   part: number
+  /**
+   * When it starts, in sixteenths since playback started: `step`, or later within it for a ratchet's later hits. Never
+   * before `step`, so a scheduler that asks a few sixteenths at a time never misses one.
+   */
+  at: number
   /** Synth notes, or the pad a drum track plays. */
   notes: number[]
   velocity: number
+  /** How long it lasts, in sixteenths (a fraction for a ratchet's hits). */
   gate: number
 }
 
@@ -400,18 +513,27 @@ export const grooveTrackSilent = (track: GrooveTrack, solo: string | null) => (s
 /**
  * The events of the absolute sixteenths in [from, to). A synth note that the next steps of its part repeat while it
  * still sounds, without being split, is one event held across them (`heldNotes`); those steps do not start it again.
- * `solo` is the soloed track's id (see `grooveSolo`).
+ * A step that fails its probability roll plays nothing this pass; a ratchet makes equal hits within the step's gate;
+ * an accent raises the velocity. `solo` is the soloed track's id (see `grooveSolo`).
  */
 export function grooveEvents(groove: Groove, from: number, to: number, mode: PlayMode, solo?: string | null): GrooveEvent[] {
   const out: GrooveEvent[] = []
   const soloed = grooveSolo(groove, solo)
   for (let step = Math.max(0, Math.ceil(from)); step < to; step++) {
-    const at = positionAt(groove, step, mode)
     groove.tracks.forEach((track, index) => {
+      const at = positionAt(groove, step, mode, index)
       const cell = stepsOf(groove, index, at.part)[at.step]
       if (!cell || grooveTrackSilent(track, soloed)) return
+      if (!stepPlays(cell.probability, groove.seed, at.part, step, track.id)) return
+      const velocity = accented(cell.velocity, cell.accent)
+      // Swing goes by the song's sixteenths, not the track's steps, so it keeps the feel across parts and passes. A swung
+      // step still ends on the grid: a note that ran into the next step would overlap that step's own start of it.
+      const start = stepStart(step, 1, track.swing ?? 50)
+      const push = (notes: number[], gate: number) => {
+        for (const hit of ratchetHits(start, gate - (start - step), cell.ratchet)) out.push({ track, step, part: at.part, at: hit.at, notes, velocity, gate: hit.length })
+      }
       if (track.kind === 'drums') {
-        out.push({ track, step, part: at.part, notes: [track.pad], velocity: cell.velocity, gate: cell.gate })
+        push([track.pad], cell.gate)
         return
       }
       // Notes that start here, grouped by how long they are held.
@@ -420,13 +542,27 @@ export function grooveEvents(groove: Groove, from: number, to: number, mode: Pla
       const lengths = new Map<number, number[]>()
       for (const note of cell.notes) {
         if (held.includes(note)) continue
-        const gate = heldLength(row, at.step, note, groove.parts[at.part].length)
+        const gate = heldLength(row, at.step, note, trackLength(groove, index, at.part))
         lengths.set(gate, [...(lengths.get(gate) ?? []), note])
       }
-      for (const [gate, notes] of lengths) out.push({ track, step, part: at.part, notes, velocity: cell.velocity, gate })
+      for (const [gate, notes] of lengths) push(notes, gate)
     })
   }
   return out
+}
+
+/**
+ * The events left once the steps in `recorded` (`trackId:absoluteStep`, notes recorded live that already sound) are
+ * taken out: every event of such a step, a ratchet's later hits and a chord's notes of other lengths too. Each key is
+ * used once, so the next pass plays the step again.
+ */
+export function withoutRecorded(events: GrooveEvent[], recorded: Set<string>): GrooveEvent[] {
+  const skipped = new Set<string>()
+  for (const event of events) {
+    const key = `${event.track.id}:${event.step}`
+    if (recorded.delete(key)) skipped.add(key)
+  }
+  return skipped.size ? events.filter((event) => !skipped.has(`${event.track.id}:${event.step}`)) : events
 }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -442,6 +578,7 @@ function validStep(raw: unknown, drums: boolean): GrooveStep | null {
     velocity: finite(step.velocity) ? clamp(step.velocity, 0.01, 1) : 0.8,
     gate: finite(step.gate) ? Math.round(clamp(step.gate, 1, GROOVE_STEPS)) : 1,
     ...(!drums && step.split === true ? { split: true } : {}),
+    ...cleanOptions(step),
   }
 }
 
@@ -465,25 +602,38 @@ export function validateGroove(raw: unknown): Groove | null {
     const t = item as Record<string, unknown>
     if (typeof t.id !== 'string' || (t.kind !== 'drums' && t.kind !== 'synth') || typeof t.sound !== 'string') return null
     if (tracks.some((other) => other.id === t.id)) return null
-    const track: GrooveTrack = { id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted) }
+    const swing = cleanSwing(t.swing)
+    const length = cleanLength(t.length)
+    const track: GrooveTrack = {
+      id: t.id, kind: t.kind, pad: finite(t.pad) ? Math.round(clamp(t.pad, 0, 15)) : 0, sound: t.sound, muted: Boolean(t.muted),
+      ...(swing ? { swing } : {}), ...(length ? { length } : {}),
+    }
+    if (t.kind === 'synth' && isWheelMode(t.wheel) && t.wheel !== 'mod') track.wheel = t.wheel
+    const midiOut = validMidiOut(t.midiOut)
+    if (midiOut) track.midiOut = midiOut
     oldKnobs.push(validKnobs(t.knobs))
     tracks.push(track)
     oldRows.push(validRow(t.steps, t.kind === 'drums'))
   }
   const rowsOf = (raw: unknown) => tracks.map((track, i) => validRow(Array.isArray(raw) ? raw[i] : null, track.kind === 'drums'))
   const knobsOf = (raw: unknown) => tracks.map((_, i) => (Array.isArray(raw) ? validKnobs(raw[i]) : null) ?? (oldKnobs[i] ? [...oldKnobs[i]!] : null))
+  // Songs saved before seeds all get the same one: their steps have no probability, so it changes nothing they play.
+  const seed = finite(groove.seed) ? Math.trunc(groove.seed) >>> 0 : DEFAULT_SEED
   if (!Array.isArray(groove.parts)) {
-    return { kit: groove.kit, tracks, parts: [{ name: 'A', length: validLength(groove.length), steps: oldRows, knobs: knobsOf(null) }], part: 0, song: [{ part: 0, repeats: 1 }] }
+    return { kit: groove.kit, tracks, parts: [{ name: 'A', length: validLength(groove.length), steps: oldRows, knobs: knobsOf(null) }], part: 0, song: [{ part: 0, repeats: 1 }], seed }
   }
   const parts: GroovePart[] = []
   // Saved part index -> its index once broken parts are dropped, so the song and the cursor keep their parts.
   const kept = new Map<unknown, number>()
+  let room = MAX_SONG_POINTS
   groove.parts.slice(0, MAX_PARTS).forEach((item, index) => {
     if (!item || typeof item !== 'object') return
     const p = item as Record<string, unknown>
     const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, MAX_NAME) : freeName(parts)
     kept.set(index, parts.length)
-    parts.push({ name, length: validLength(p.length), steps: rowsOf(p.steps), knobs: knobsOf(p.knobs) })
+    const automation = validAutomation(p.automation, tracks, room)
+    room -= automationPoints(automation)
+    parts.push({ name, length: validLength(p.length), steps: rowsOf(p.steps), knobs: knobsOf(p.knobs), ...(automation ? { automation } : {}) })
   })
   if (parts.length === 0) return null
   const song = (Array.isArray(groove.song) ? groove.song : [])
@@ -491,5 +641,5 @@ export function validateGroove(raw: unknown): Groove | null {
     .slice(0, MAX_SLOTS)
     .map((slot) => ({ part: kept.get(slot.part)!, repeats: finite(slot.repeats) ? Math.round(clamp(slot.repeats, 1, MAX_REPEATS)) : 1 }))
   const part = kept.get(groove.part) ?? 0
-  return { kit: groove.kit, tracks, parts, part, song: song.length ? song : [{ part: 0, repeats: 1 }] }
+  return { kit: groove.kit, tracks, parts, part, song: song.length ? song : [{ part: 0, repeats: 1 }], seed }
 }

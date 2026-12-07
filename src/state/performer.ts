@@ -2,25 +2,31 @@ import { Engine, encodeWav } from '../audio/engine'
 import type { OfflineNote } from '../audio/pluginRack'
 import { banksFor, loadBanks } from '../audio/samples'
 import { userSound } from '../core/userSounds'
-import { drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
+import { DRUM_GATE_SECONDS, drumNote, isPluginSound, paramLabel, quantizeParam, soundChoices, validPluginStates, type KnobParam } from '../core/plugins'
 import { INSTRUMENTS, instrumentById, kitById, KITS, padNameOf, recommendedKnobs, soundName } from '../audio/sounds'
 import {
-  addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
-  selectPart, setPartLength, setRepeats, setStepNotes, songSteps, stepsOf, toggleHit, toggleSplit, type Groove, type GrooveLength, type GrooveTrack,
+  addGrooveTrack, addPart, addSlot, clearStep, removeGrooveTrack, mapTrackKnobs, partChanges, setPartKnobs, syncKnobs, clearTrack as clearGrooveRow, GROOVE_STEPS, grooveEvents, grooveSolo, withoutRecorded, moveSlot, PAGE_STEPS, partLength, patchTrack, positionAt, removePart, removeSlot, renamePart,
+  selectPart, setPartLength, setRepeats, setStepNotes, setStepOptions, setTrackLength, setTrackSwing, trackLength, songSteps, stepsOf, toggleHit, toggleSplit, grooveTrackSilent, type Groove, type GrooveEvent, type GrooveLength, type StepOptions, type GrooveTrack,
 } from '../core/groove'
 import { Arpeggiator, divisionBeats, stepStart } from '../core/arp'
+import { automatedKnobs, automatedKnobsOf, automationPosition, automationSamples, clearAutomation, MIX_KNOBS, thinAutomation, writeAutomation, type AutomationSample } from '../core/automation'
+import { clockPorts, metronomeMessages, nextTempo, phaseShift, pulseTempo, PULSES_PER_BEAT } from '../core/clock'
+import { findOutPort, noteOffBytes, noteOnBytes, sameMidiOut, soundsInApp, validMidiOut, type MidiOut } from '../core/midiOut'
 import { repeatVelocity } from '../core/pressure'
 import { suggest, type PlayedNote } from '../core/coach'
 import {
   addLayer, ASSIST_GRID, assistTake, removeLayer, catchUp, drumSteps, duplicateNotes, firstTakeBars, GRIDS, magneticBeat, MAX_BARS, STEPS_PER_BAR, notesInWindow, placeNote, quantizeBeat, quantizeNotes, removeNotes, resizeNotes, shiftNotes, stretchNotes, tidyNotes, toggleDrumStep, toMidiFile, SONG_EXTENSION, validateSong, type LoopNote, type SongKind, type TakeHit, type Track, type TrackKind,
 } from '../core/loop'
 import {
-  clockBpm, describeEvent, DEVICE_PARAM, inferOctave, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseMidi, portRole, readDeviceReport, resolve,
+  clockBpm, describeEvent, DEVICE_PARAM, identityVersion, IDENTITY_REQUEST, inferOctave, isOpenMpk4, isScreenPort, learnStep, octaveFromReport, parseAkaiSysex, parseIdentityReply, parseMidi, portRole, readDeviceReport, resolve,
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
-import { chordFor, chordName, chordPad, noteLabel, romanNumeral, snapToScale, type ScaleId } from '../core/theory'
+import { chordFor, chordName, chordPad, mapKey, noteLabel, romanNumeral, type ScaleId } from '../core/theory'
 import { DISPLAY } from '../core/display'
+import { generateTrack, MUTATE_DEFAULT, mutateTrack, withRow } from '../core/generate'
+import { seededRandom } from '../core/grooveSteps'
+import { densityDivision, shimmerEchoes, strumNotes, stutterBeats, swellRamp, swellVelocity, wheelOf, type WheelMode } from '../core/wheelFx'
 import { KNOB_LABELS, STRINGS } from '../i18n/strings'
 import { answerScreenQuery, blinkBeat, flashPadLight, handBackDevice, setDisplayOutput } from './deviceDisplay'
 import { helperAccess, webAccess, type AccessLike, type OutputLike, type PortLike } from './midiHelper'
@@ -108,9 +114,10 @@ const DRUM_LEVEL = 1.1
  * Where a Groove drum track's hit plays: its own channel, so its knobs shape it alone. A plugin kit is one instance on
  * the shared kit channel, so there the track's volume scales the hit's velocity (it can lower a track, not raise it).
  */
-function grooveDrumHit(state: State, track: GrooveTrack, pad: number, velocity: number, part = state.groove.part): { channel: string; velocity: number } {
+function grooveDrumHit(state: State, track: GrooveTrack, pad: number, velocity: number, part = state.groove.part, at?: PlayPoint): { channel: string; velocity: number } {
   if (!isPluginSound(state.groove.kit) || sampleBuffers.has(pad)) return { channel: grooveChannel(track), velocity }
-  const volume = grooveKnobs(state.groove, track, part)[KNOBS.indexOf('keysVolume')]
+  const index = state.groove.tracks.findIndex((t) => t.id === track.id)
+  const volume = grooveKnobsAt(state, index, part, at)[KNOBS.indexOf('keysVolume')]
   return { channel: GROOVE_DRUMS, velocity: Math.min(1, velocity * (volume / DEFAULT_KNOBS[KNOBS.indexOf('keysVolume')])) }
 }
 
@@ -142,17 +149,96 @@ const mixPartOf = (state: State): number =>
     ? soundingPart
     : state.groove.part
 
+/** A point of Groove playback for automation: the fractional step in its part, and the absolute sixteenth. */
+interface PlayPoint {
+  step: number
+  absolute: number
+}
+
 /**
- * Sets every Groove channel to its track's knobs in one part. Volume and sends move at `time` on the audio clock; the
- * shape is read when a note is scheduled, so it changes now, before that part's notes are.
+ * A lane being written by the hand in this pass (`trackId:knob`): playback leaves that knob to the hand until the pass
+ * ends at `passEnd` (an absolute sixteenth), then plays the lane again. `at` is where the turn wrote last.
  */
-function applyGrooveMix(target: Engine, state: State, part: number, time?: number) {
-  for (const track of state.groove.tracks) {
-    const [tone, resonance, attack, release, reverb, delay, volume] = grooveKnobs(state.groove, track, part)
-    target.setVolume(grooveChannel(track), track.kind === 'drums' ? volume * DRUM_LEVEL : volume, time)
-    target.setSends(grooveChannel(track), ...sendsOf(state, grooveChannel(track), track.sound, reverb, delay), time)
-    target.setShape(grooveChannel(track), { tone, resonance, attack, release })
+const latches = new Map<string, { trackId: string; knob: number; part: number; passEnd: number; at: number }>()
+/** Lanes the running recording wrote, thinned when it ends. */
+const writtenLanes = new Map<string, { part: number; track: string; knob: number }>()
+
+const latchedAt = (trackId: string, knob: number, part: number, absolute: number) => {
+  const latch = latches.get(`${trackId}:${knob}`)
+  return Boolean(latch && latch.part === part && absolute < latch.passEnd)
+}
+
+/**
+ * A Groove track's knobs in a part: its own there, and at a point of playback, its lanes there, with the hand's value
+ * on a lane being written.
+ */
+function grooveKnobsAt(state: State, index: number, part: number, at?: PlayPoint): number[] {
+  const track = state.groove.tracks[index]
+  const base = grooveKnobs(state.groove, track, part)
+  if (!at) return base
+  const knobs = [...automatedKnobs(state.groove, index, part, at.step, base)]
+  for (const knob of knobs.keys()) {
+    if (latchedAt(track.id, knob, part, at.absolute)) knobs[knob] = state.grooveLive[`${track.id}:${knob}`] ?? knobs[knob]
   }
+  return knobs
+}
+
+/**
+ * Sets one Groove channel from its track's knobs: volume and sends at `time` on the audio clock, and the shape, which
+ * a note reads when it is scheduled, now. `only` limits it to some of them, for a lane moving one knob.
+ */
+function applyGrooveTrackMix(target: Engine, state: State, track: GrooveTrack, knobs: number[], time?: number, only = { volume: true, sends: true, shape: true }) {
+  const [tone, resonance, attack, release, reverb, delay, volume] = knobs
+  const channel = grooveChannel(track)
+  if (only.volume) target.setVolume(channel, track.kind === 'drums' ? volume * DRUM_LEVEL : volume, time)
+  if (only.sends) target.setSends(channel, ...sendsOf(state, channel, track.sound, reverb, delay), time)
+  if (only.shape) target.setShape(channel, { tone, resonance, attack, release })
+}
+
+/**
+ * Sets every Groove channel to its track's knobs in one part, with its lanes at `at` when playing. Volume and sends
+ * move at `time` on the audio clock; the shape is read when a note is scheduled, so it changes now, before that part's
+ * notes are.
+ */
+function applyGrooveMix(target: Engine, state: State, part: number, time?: number, at?: PlayPoint) {
+  state.groove.tracks.forEach((track, index) => applyGrooveTrackMix(target, state, track, grooveKnobsAt(state, index, part, at), time))
+}
+
+const VOLUME_KNOB = KNOBS.indexOf('keysVolume')
+
+/**
+ * Plays a window's lane samples (sorted by time) as their time comes: `until(at)` sets the ones up to `at`, so a part's
+ * mix, then the lanes, then each note land in that order. One change per track and time, skipping a knob the hand is
+ * writing.
+ */
+function sampleRunner(target: Engine, state: State, samples: AutomationSample[], timeOf: (sixteenth: number) => number) {
+  let next = 0
+  return (until: number) => {
+    while (next < samples.length && samples[next].at <= until) {
+      const { track: index, part, at, step } = samples[next]
+      const track = state.groove.tracks[index]
+      const moved = new Set<number>()
+      for (; next < samples.length && samples[next].track === index && samples[next].at === at; next++) {
+        if (!latchedAt(track.id, samples[next].knob, part, at)) moved.add(samples[next].knob)
+      }
+      if (moved.size === 0) continue
+      const sends = MIX_KNOBS.some((knob) => knob !== VOLUME_KNOB && moved.has(knob))
+      applyGrooveTrackMix(target, state, track, grooveKnobsAt(state, index, part, { step, absolute: at }), timeOf(at), { volume: moved.has(VOLUME_KNOB), sends, shape: false })
+    }
+  }
+}
+
+/**
+ * Sets a note's shape from its track's lanes right before it is played: a note reads the shape when it is scheduled.
+ * Tracks with no lane on a shape knob in that part keep the part's, set where the mix last moved.
+ */
+function shapeEvent(target: Engine, state: State, event: GrooveEvent, mode: State['grooveMode']) {
+  const index = state.groove.tracks.indexOf(event.track)
+  const shaped = automatedKnobsOf(state.groove, index, event.part).some((knob) => !MIX_KNOBS.includes(knob))
+  if (!shaped) return
+  const at = automationPosition(state.groove, event.step, mode)
+  const knobs = grooveKnobsAt(state, index, event.part, { step: at.step + (event.at - event.step), absolute: event.at })
+  applyGrooveTrackMix(target, state, event.track, knobs, undefined, { volume: false, sends: false, shape: true })
 }
 
 function applyMix(target: Engine, state: State, part = mixPartOf(state)) {
@@ -173,8 +259,61 @@ function applyMix(target: Engine, state: State, part = mixPartOf(state)) {
   // A plugin kit plays on one shared channel at the kit's level; each drum track's volume scales its hits instead.
   target.setVolume(GROOVE_DRUMS, DEFAULT_KNOBS[KNOBS.indexOf('keysVolume')] * DRUM_LEVEL)
   target.setSends(GROOVE_DRUMS, kitById(state.groove.kit).reverb * 0.35, 0)
-  applyGrooveMix(target, state, part)
+  applyGrooveMix(target, state, part, undefined, livePoint(state, part))
   target.setTempo(state.bpm)
+}
+
+/**
+ * Where Groove is playing, for a mix set now: lanes apply from there. Stopped, counting in or in another view, the
+ * part's own knobs. Song mode may already have moved the mix to the next part, ahead of the playhead: that part's start.
+ */
+function livePoint(state: State, part: number): PlayPoint | undefined {
+  if (!state.playing || state.view !== 'groove' || !ctx) return undefined
+  const absolute = beatAt(audioTime()) * 4
+  if (absolute < 0) return undefined
+  const at = automationPosition(state.groove, absolute, state.grooveMode)
+  return { step: at.part === part ? at.step : 0, absolute }
+}
+
+const hasAutomation = (groove: Groove) => groove.parts.some((part) => part.automation)
+
+/**
+ * Set when playback starts (from the top, a followed Continue or Song Position) or Groove is shown again while playing:
+ * the scheduler then sets the mix from the lanes where its next window starts, since it only sends a lane's value
+ * where it moves or a pass starts.
+ */
+let laneResync = false
+
+/**
+ * Queues again what `cancelMix` dropped on Groove channels (only `ids`' when given) while Groove plays: the mix at the
+ * playhead now, then the parts' mixes and the lanes' values up to where the scheduler has reached. Without it a lane
+ * that holds or moves later would stay where the cancel left it.
+ */
+function requeueGrooveMix(ids?: ReadonlySet<string>) {
+  const state = get()
+  if (!engine || !state.playing || state.view !== 'groove') return
+  const now = audioTime()
+  const from = beatAt(now) * 4
+  const to = transport.scheduledBeat * 4
+  if (from < 0) return
+  const { groove, grooveMode: mode } = state
+  const picked = (index: number) => !ids || ids.has(groove.tracks[index].id)
+  const mixAt = (part: number, time: number, at: PlayPoint) =>
+    groove.tracks.forEach((track, index) => picked(index) && applyGrooveTrackMix(engine!, state, track, grooveKnobsAt(state, index, part, at), time))
+  const here = automationPosition(groove, from, mode)
+  mixAt(here.part, now, { step: here.step, absolute: from })
+  if (to <= from) return
+  for (const change of mode === 'song' ? partChanges(groove, from, to, 'song') : []) {
+    if (change.step > from) mixAt(change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD), { step: 0, absolute: change.step })
+  }
+  const samples = automationSamples(groove, from, to, mode, MIX_LEAD / (secondsPerBeat() / 4)).filter((sample) => picked(sample.track))
+  sampleRunner(engine, state, samples, (at) => Math.max(now, timeAt(at / 4)))(Infinity)
+}
+
+/** Drops the Groove mix changes queued ahead (a part's, the lanes'), then sets the mix for now. */
+function resetGrooveMix() {
+  for (const track of get().groove.tracks) engine?.cancelMix(grooveChannel(track))
+  refreshMix()
 }
 
 export function refreshMix() {
@@ -241,27 +380,40 @@ export const positionBeats = () => (get().playing ? beatAt(audioTime()) : 0)
 /** Notes just recorded are already sounding; this keeps the loop from re-triggering them right away. */
 const skipUntil = new WeakMap<LoopNote, number>()
 
-export function play(countIn = false) {
+/** How far ahead of now the transport starts, so the first notes are scheduled before they are due. */
+const START_LEAD = 0.08
+
+/** `fromBeat` is where it starts: a followed clock's Continue picks up from its song position. */
+export function play(countIn = false, fromBeat = 0) {
   audio()
   const leadBeats = countIn ? 4 : 0
-  transport.t0 = audioTime() + 0.08 + leadBeats * secondsPerBeat()
-  transport.scheduledBeat = -leadBeats
+  transport.t0 = audioTime() + START_LEAD + (leadBeats - fromBeat) * secondsPerBeat()
+  transport.scheduledBeat = fromBeat - leadBeats
+  // Played from the app, the transport runs on its own; a followed Start or Continue sets the pulse count after this.
+  followPulse = null
   arpRun = repeatRun = null
+  laneResync = true
   set({ playing: true, countingIn: countIn })
   sendRealtime(0xfa)
 }
 
 export function stop() {
+  const before = get()
+  // Lanes leave their last value on the Groove channels even after Groove stopped being shown.
+  const grooveMix = soundingPart !== null || (before.playing && before.view === 'groove') || hasAutomation(before.groove)
   finishTake()
+  endAutomationTake()
   set({ playing: false, recording: false, countingIn: false })
   arpRun = repeatRun = null
-  if (soundingPart !== null) {
-    soundingPart = null
-    // A part's mix scheduled ahead would land after Stop and leave the engine on that part.
-    for (const track of get().groove.tracks) engine?.cancelMix(grooveChannel(track))
-    refreshMix()
-  }
+  // Stopped from the app, a later Continue from the followed clock starts from the top, not from a stale position.
+  followCue = 0
+  followPulse = null
+  soundingPart = null
+  // A part's mix or a lane's values scheduled ahead would land after Stop and leave the engine there, so Stop puts
+  // back the edited part's own knobs, in Part mode too.
+  if (grooveMix) resetGrooveMix()
   engine?.allNotesOff()
+  releaseSent(() => true)
   sendRealtime(0xfc)
 }
 
@@ -273,7 +425,18 @@ let recordingView: View = 'play'
 /** Ends a recording the way the view it started in ends it: the loop closes its take, Groove only stops writing. */
 function endRecording() {
   if (recordingView !== 'groove') finishTake()
+  else endAutomationTake()
   set({ recording: false })
+}
+
+/** Ends what a recording wrote into lanes: the hand lets go of them and they are thinned. Part of the take's undo step. */
+function endAutomationTake() {
+  latches.clear()
+  const lanes = [...writtenLanes.values()]
+  writtenLanes.clear()
+  const state = get()
+  if (lanes.length) set({ groove: thinAutomation(state.groove, lanes) })
+  if (Object.keys(state.grooveLive).length) set({ grooveLive: {} })
 }
 
 /** The red button: from stopped it counts one bar in, while playing it punches in or out. */
@@ -380,7 +543,14 @@ const snapshot = (): Snapshot => {
   }
 }
 function restore(snap: Snapshot) {
+  // Lane values queued ahead from the song being replaced would land after it.
+  const before = get()
+  if (before.playing && before.view === 'groove') for (const track of before.groove.tracks) engine?.cancelMix(grooveChannel(track))
+  // The lanes the hand was writing may be gone: it lets go of them.
+  latches.clear()
+  writtenLanes.clear()
   set((state) => ({
+    grooveLive: {},
     bars: snap.bars,
     key: snap.key,
     scale: snap.scale,
@@ -392,6 +562,7 @@ function restore(snap: Snapshot) {
   }))
   if (snap.bpm !== get().bpm) setBpm(snap.bpm)
   refreshMix()
+  requeueGrooveMix()
 }
 /** A new set of loop layers, with the armed layer and solo moved off any layer that is gone. */
 function withLayers(state: State, tracks: Track[]): Pick<State, 'tracks' | 'armed' | 'soloTrackId'> {
@@ -511,9 +682,8 @@ export function stretchSelection(trackId: string, indices: ReadonlySet<number>, 
 
 /** Plays one loop note on its own, so a note can be identified by ear while editing. */
 export function previewNote(track: Track, note: LoopNote) {
-  const engine = audio()
-  if (track.kind === 'drums') engine.drum(track.id, track.sound, note.note, note.velocity)
-  else engine.playNote(track.id, track.sound, note.note, note.velocity, audioTime(), Math.min(0.6, note.duration * secondsPerBeat()))
+  if (track.kind === 'drums') drumOn(track.id, track.id, track.sound, note.note, note.velocity, note.velocity, audioTime())
+  else playOn(track.id, track.sound, note.note, note.velocity, audioTime(), Math.min(0.6, note.duration * secondsPerBeat()))
 }
 
 /**
@@ -718,6 +888,7 @@ interface StepRun {
   index: number
 }
 let arpRun: StepRun | null = null
+let arpRunBeats = 0
 let repeatRun: StepRun | null = null
 const arpeggiator = new Arpeggiator()
 let arpHeld: number[] = []
@@ -742,7 +913,10 @@ function tick() {
     const from = transport.scheduledBeat
     const until = beatAt(horizon)
     for (let beat = Math.ceil(from - 1e-9); beat < until; beat++) {
-      if (state.metronome || beat < 0) engine.click(timeAt(beat), ((beat % 4) + 4) % 4 === 0)
+      if (state.metronome || beat < 0) {
+        engine.click(timeAt(beat), ((beat % 4) + 4) % 4 === 0)
+        if (state.metronomeMidi) metronomeOut(state, beat)
+      }
       blinkBeat(Math.max(0, (timeAt(beat) - audioTime()) * 1000))
     }
     if (state.countingIn && beatAt(now) >= 0) set({ countingIn: false })
@@ -752,8 +926,10 @@ function tick() {
   }
 
   runArp(state, horizon)
+  runStutter(state, horizon)
   runRepeat(state, horizon)
   runClock(state, now, horizon)
+  runMidiOut(state, now, horizon)
 }
 
 /** Plays the loop's notes in [from, until) beats. */
@@ -770,12 +946,12 @@ function scheduleLoop(state: State, from: number, until: number, now: number) {
         // A hit can only be a little late before it lands off the beat; past that it is dropped.
         const hit = catchUp(timeAt(note.at), DRUM_GRACE, now)
         if (!hit) continue
-        engine!.drum(track.id, track.sound, note.note, note.velocity, hit.time)
+        drumOn(track.id, track.id, track.sound, note.note, note.velocity, note.velocity, hit.time, true)
         if (!stepEdit) flash('pad', note.note, hit.time, 0.09)
       } else {
         const left = catchUp(timeAt(note.at), note.duration * secondsPerBeat(), now)
         if (!left) continue
-        engine!.playNote(track.id, track.sound, note.note, note.velocity, left.time, left.seconds)
+        playOn(track.id, track.sound, note.note, note.velocity, left.time, left.seconds, true)
         if (track.id === state.armed) flash('key', note.note, left.time, left.seconds)
       }
     }
@@ -786,10 +962,12 @@ function scheduleLoop(state: State, from: number, until: number, now: number) {
 function scheduleGroove(state: State, from: number, until: number, now: number) {
   const groove = state.groove
   const stepSeconds = secondsPerBeat() / 4
+  // Both edges round the same way, so a sixteenth on the edge between two windows is scheduled once.
   const first = Math.ceil(Math.max(0, from) * 4 - 1e-9)
-  const last = until * 4
+  const last = Math.ceil(until * 4 - 1e-9)
   for (let step = first; step < last; step++) {
-    const at = positionAt(groove, step, state.grooveMode)
+    // The pads show the picked track, so the light walks its own steps.
+    const at = positionAt(groove, step, state.grooveMode, state.grooveTrack)
     if (at.part === groove.part && Math.floor(at.step / PAGE_STEPS) === state.groovePage) flash('pad', at.step % PAGE_STEPS, timeAt(step / 4), 0.09)
   }
   // Song mode moves the mix to each part's knobs where that part starts, before its notes are scheduled.
@@ -806,29 +984,48 @@ function scheduleGroove(state: State, from: number, until: number, now: number) 
     while (changes.length && changes[0].step <= until) {
       const change = changes.shift()!
       soundingPart = change.part
-      applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD))
+      // A part's start, or where the song was taken back mid-part.
+      const step = automationPosition(groove, change.step, 'song').step
+      applyGrooveMix(engine!, state, change.part, Math.max(now, timeAt(change.step / 4) - MIX_LEAD), { step, absolute: change.step })
     }
   }
-  for (const event of grooveEvents(groove, first, last, state.grooveMode, state.grooveSoloId)) {
+  // After a start the mix takes the lanes' values where this window starts, before anything later in it.
+  const start = Math.max(0, from) * 4
+  if (laneResync && until * 4 > start) {
+    laneResync = false
+    if (hasAutomation(groove)) {
+      const here = automationPosition(groove, start, state.grooveMode)
+      if (state.grooveMode === 'song') soundingPart = here.part
+      // At a pass start the lanes send every value anyway.
+      if (here.step !== 0) applyGrooveMix(engine!, state, here.part, Math.max(now, timeAt(start / 4)), { step: here.step, absolute: start })
+    }
+  }
+  // The lanes' values on the grid, after a part's mix and before the notes that follow them.
+  const lanes = sampleRunner(engine!, state, automationSamples(groove, start, until * 4, state.grooveMode, MIX_LEAD / stepSeconds), (at) => Math.max(now, timeAt(at / 4)))
+  // A note just recorded live is already sounding: none of its step's events play this pass.
+  for (const event of withoutRecorded(grooveEvents(groove, first, last, state.grooveMode, state.grooveSoloId), grooveSkip)) {
     moveMix(event.step)
-    // A note just recorded live is already sounding.
-    if (grooveSkip.delete(`${event.track.id}:${event.step}`)) continue
-    const time = timeAt(event.step / 4)
+    lanes(event.at)
+    shapeEvent(engine!, state, event, state.grooveMode)
+    // `at` carries a ratchet's later hits within the step.
+    const time = timeAt(event.at / 4)
+    const point = { step: automationPosition(groove, event.step, state.grooveMode).step + (event.at - event.step), absolute: event.at }
     if (event.track.kind === 'drums') {
       const hit = catchUp(time, DRUM_GRACE, now)
-      const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part)
-      if (hit && to.velocity > 0) engine!.drum(to.channel, groove.kit, event.notes[0], to.velocity, hit.time)
+      const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part, point)
+      if (hit) drumOn(grooveChannel(event.track), to.channel, groove.kit, event.notes[0], to.velocity, event.velocity, hit.time, true)
       continue
     }
     const left = catchUp(time, event.gate * stepSeconds * 0.9, now)
     if (!left) continue
     const shown = event.track === groove.tracks[state.grooveTrack]
     for (const note of event.notes) {
-      engine!.playNote(grooveChannel(event.track), event.track.sound, note, event.velocity, left.time, left.seconds)
+      playOn(grooveChannel(event.track), event.track.sound, note, event.velocity, left.time, left.seconds, true)
       if (shown) flash('key', note, left.time, left.seconds)
     }
   }
   moveMix(Infinity)
+  lanes(Infinity)
 }
 
 /** The timeline grows with the first take, a bar at a time, and the take ends at the longest loop. */
@@ -847,14 +1044,18 @@ function runArp(state: State, horizon: number) {
     arpRun = null
     return
   }
-  const stepBeats = divisionBeats(state.arp.division)
-  arpRun ??= startRun(stepBeats)
   const track = armedTrack(state)
+  const division = wheelOf(track) === 'density' ? densityDivision(state.arp.division, wheelNow(state)) : state.arp.division
+  const stepBeats = divisionBeats(division)
+  // A new division starts a new run on the grid, so the steps stay on the beat.
+  if (arpRun && arpRunBeats !== stepBeats) arpRun = null
+  arpRunBeats = stepBeats
+  arpRun ??= startRun(stepBeats)
   const stepSeconds = stepBeats * secondsPerBeat()
   for (;;) {
     const time = arpRun.origin + stepStart(arpRun.index, stepBeats, state.arp.swing) * secondsPerBeat()
     if (time >= horizon) break
-    const event = arpeggiator.next(arpHeld, state.arp, arpRun.index)
+    const event = arpeggiator.next(arpHeld, state.arp, arpRun.index, { key: state.key, scale: state.scale })
     arpRun.index++
     if (!event) continue
     const hits = event.ratchet ? [0, stepSeconds / 2] : [0]
@@ -862,7 +1063,7 @@ function runArp(state: State, horizon: number) {
     for (const offset of hits) {
       for (const note of event.notes) {
         const velocity = Math.min(1, 0.7 * event.velocityScale)
-        engine!.playNote(track.id, track.sound, note, velocity, time + offset, seconds)
+        playOn(track.id, track.sound, note, velocity, time + offset, seconds)
         flash('key', note, time + offset, seconds)
         const beat = recordable(time + offset)
         if (beat !== null) addNote(track.id, beat, seconds / secondsPerBeat(), note, velocity)
@@ -889,35 +1090,173 @@ function runRepeat(state: State, horizon: number) {
 
 // ---------- MIDI clock out ----------
 
+/** Every connected output. The clock picks its ports from them by role (`clockPorts`). */
 let outputs: OutputLike[] = []
 const midiTimestamp = (time: number) => performance.now() + (time - audioTime()) * 1000
 
 /** A port that went away while the app was sending is dropped, so the scheduler never stops on it. */
-function sendTo(data: number[], timestamp?: number) {
-  outputs = outputs.filter((output) => {
+function sendTo(ports: readonly OutputLike[], data: number[], timestamp?: number) {
+  for (const port of ports) {
     try {
-      output.send(data, timestamp)
-      return true
+      port.send(data, timestamp)
     } catch {
-      return false
+      outputs = outputs.filter((output) => output !== port)
     }
-  })
+  }
 }
 
+/** While it follows a clock coming in, the app sends none: it would go back to the device it came from. */
+const sendsClock = (state: State) => state.clockOut && state.clockSource === 'internal'
+const clockOutputs = (state: State) => clockPorts(outputs, state.clockOutTo)
+
 function sendRealtime(status: number) {
-  if (!get().clockOut) return
-  sendTo([status])
+  const state = get()
+  if (sendsClock(state)) sendTo(clockOutputs(state), [status])
 }
 
 /** 24 pulses per beat so the MPK's arpeggiator and Note Repeat (Clock: Ext) follow the app's tempo. */
 function runClock(state: State, now: number, horizon: number) {
-  if (!state.clockOut || outputs.length === 0) return
+  const ports = sendsClock(state) ? clockOutputs(state) : []
+  if (ports.length === 0) return
   const pulse = secondsPerBeat() / 24
   if (transport.clockNext < now) transport.clockNext = now
   while (transport.clockNext < horizon) {
-    sendTo([0xf8], midiTimestamp(transport.clockNext))
+    sendTo(ports, [0xf8], midiTimestamp(transport.clockNext))
     transport.clockNext += pulse
   }
+}
+
+/** The metronome as MIDI notes to the clock outputs, on the same audio-clock time as the click. */
+function metronomeOut(state: State, beat: number) {
+  const ports = clockOutputs(state)
+  if (ports.length === 0) return
+  const time = timeAt(beat)
+  const { on, off } = metronomeMessages(beat)
+  sendTo(ports, on, midiTimestamp(time))
+  sendTo(ports, off, midiTimestamp(time + 0.05))
+}
+
+// ---------- MIDI out per layer ----------
+
+/**
+ * A note sent to a layer's external output. Its note off is sent from the scheduler once it is within the lookahead
+ * (`runMidiOut`), never stamped far ahead: the MIDI helper caps a delay at 2 s, and nothing sent can be taken back.
+ * `off` is Infinity while a live key holds it.
+ */
+interface SentNote {
+  /** The layer's channel id: a loop layer's id, or `groove:<track id>`. */
+  route: string
+  out: MidiOut
+  note: number
+  on: number
+  off: number
+  /** Played by the loop or the Groove pattern: muting the layer ends it. Live notes play on muted layers too. */
+  scheduled: boolean
+}
+let sentNotes: SentNote[] = []
+/**
+ * Seconds kept between a note on and its off, and between an off and the next on of its pitch. Wider than the audio
+ * clock's step (128 frames, about 3 ms) and the helper's whole-millisecond delays, so neither can swap the two.
+ */
+const OFF_GAP = 0.01
+
+/** A layer's MIDI out and whether the layer is silent now (mute or solo), by its channel id; null without one. */
+function midiOutOf(state: State, route: string): { out: MidiOut; silent: boolean } | null {
+  if (route.startsWith('groove:')) {
+    const track = state.groove.tracks.find((t) => grooveChannel(t) === route)
+    return track?.midiOut ? { out: track.midiOut, silent: grooveTrackSilent(track, grooveSolo(state.groove, state.grooveSoloId)) } : null
+  }
+  const track = state.tracks.find((t) => t.id === route)
+  return track?.midiOut ? { out: track.midiOut, silent: isTrackMuted(state, track) } : null
+}
+
+/**
+ * Ends sent notes, each stamped just after its own note on: an on already sent ahead cannot be recalled, and an off
+ * that reached the receiver before it would leave the note hanging.
+ */
+function releaseSent(which: (sent: SentNote) => boolean, at = audioTime()) {
+  const ending = sentNotes.filter(which)
+  if (ending.length === 0) return
+  sentNotes = sentNotes.filter((sent) => !which(sent))
+  for (const sent of ending) sendOff(sent, Math.max(at, sent.on + OFF_GAP))
+}
+
+function sendOff(sent: SentNote, time: number) {
+  const port = findOutPort(outputs, sent.out.port)
+  if (port) sendTo([port], noteOffBytes(sent.out.channel, sent.note), midiTimestamp(time))
+}
+
+/** Sends a note on to the layer's output; a port that is not connected is skipped. `seconds` null: held until `stopOn`. */
+function sendOn(route: string, out: MidiOut, note: number, velocity: number, time: number, seconds: number | null, scheduled: boolean) {
+  const port = findOutPort(outputs, out.port)
+  if (!port) return
+  const off = seconds === null ? Infinity : time + Math.max(seconds, OFF_GAP)
+  const samePitch = (sent: SentNote) => sameMidiOut(sent.out, out) && sent.note === note
+  // Two notes of a pitch on one channel too close together to end the first between them (two layers doubling it, a
+  // retrigger within 20 ms): one note, held for the longer of the two.
+  const doubled = sentNotes.find((sent) => samePitch(sent) && Math.abs(sent.on - time) < 2 * OFF_GAP)
+  if (doubled) {
+    doubled.off = Math.max(doubled.off, off)
+    return
+  }
+  // The same pitch still sounding on that channel, or ending right where this one starts, ends first: its off sent
+  // after the new on would cut the new note.
+  releaseSent((sent) => samePitch(sent) && sent.off > time - OFF_GAP, time - OFF_GAP)
+  sendTo([port], noteOnBytes(out.channel, note, velocity), midiTimestamp(time))
+  sentNotes.push({ route, out, note, on: time, off, scheduled })
+}
+
+/**
+ * Every note a layer plays goes through these: the app sounds it unless the layer's MIDI out is `external`, and the
+ * output gets it when the layer has one. `channel` is the engine channel and the layer's MIDI route.
+ */
+function playOn(channel: string, sound: string, note: number, velocity: number, time: number, seconds: number, scheduled = false) {
+  // Started even when only MIDI plays: the scheduler, which sends the note offs, runs with the engine.
+  const engine = audio()
+  const out = midiOutOf(get(), channel)?.out
+  if (soundsInApp(out)) engine.playNote(channel, sound, note, velocity, time, seconds)
+  if (out) sendOn(channel, out, note, velocity, time, seconds, scheduled)
+}
+
+function startOn(channel: string, sound: string, note: number, velocity: number, at?: number) {
+  const engine = audio()
+  const out = midiOutOf(get(), channel)?.out
+  if (soundsInApp(out)) engine.noteOn(channel, sound, note, velocity, at)
+  if (out) sendOn(channel, out, note, velocity, at ?? audioTime(), null, false)
+}
+
+function stopOn(channel: string, note: number) {
+  engine?.noteOff(channel, note)
+  releaseSent((sent) => sent.route === channel && sent.note === note && sent.off === Infinity)
+}
+
+/**
+ * A drum hit: `route` is the layer's channel id, `channel` the engine channel (a Groove plugin kit plays every drum
+ * track on one). The output gets the pad's General MIDI note (36 + pad) at the hit's own velocity, not the level the
+ * app mixes it at.
+ */
+function drumOn(route: string, channel: string, kit: string, pad: number, velocity: number, midiVelocity: number, time: number, scheduled = false) {
+  const engine = audio()
+  const out = midiOutOf(get(), route)?.out
+  if (soundsInApp(out) && velocity > 0) engine.drum(channel, kit, pad, velocity, time)
+  if (out) sendOn(route, out, drumNote(pad), midiVelocity, time, DRUM_GATE_SECONDS, scheduled)
+}
+
+/**
+ * Sends the note offs that come due within the lookahead, and ends at once the notes of a layer that was muted, lost
+ * or changed its output, or was removed. Notes on a port that went away are forgotten: there is nothing to send to.
+ */
+function runMidiOut(state: State, now: number, horizon: number) {
+  if (sentNotes.length === 0) return
+  sentNotes = sentNotes.filter((sent) => findOutPort(outputs, sent.out.port))
+  releaseSent((sent) => {
+    const target = midiOutOf(state, sent.route)
+    return !target || !sameMidiOut(target.out, sent.out) || (sent.scheduled && target.silent)
+  }, now)
+  const due = sentNotes.filter((sent) => sent.off < horizon)
+  if (due.length === 0) return
+  sentNotes = sentNotes.filter((sent) => sent.off >= horizon)
+  for (const sent of due) sendOff(sent, sent.off)
 }
 
 // ---------- playing: keys ----------
@@ -930,15 +1269,15 @@ const remember = (list: PlayedNote[], note: number, velocity: number) => {
   if (list.length > 32) list.shift()
 }
 
-function startNote(trackId: string, sound: string, note: number, velocity: number) {
-  audio().noteOn(trackId, sound, note, velocity)
+function startNote(trackId: string, sound: string, note: number, velocity: number, at?: number) {
+  startOn(trackId, sound, note, velocity, at)
   const beat = recordable(audioTime())
   if (beat !== null) pending.set(note, { trackId, rawBeat: beat, velocity })
   set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => n !== note), note] }))
 }
 
 function endNote(trackId: string, note: number) {
-  engine?.noteOff(trackId, note)
+  stopOn(trackId, note)
   const held = pending.get(note)
   if (held) {
     pending.delete(note)
@@ -968,9 +1307,10 @@ export function keyDown(raw: number, velocity: number, source: InputSource, shif
   let note = raw + state.transpose + (source === 'ui' ? state.octave * 12 : 0)
   let notes = [note]
   if (processed && (state.scaleOn || state.chordOn)) {
-    const snapped = snapToScale(note, state.key, state.scale, state.nonScale)
-    if (snapped === null) return
-    note = snapped
+    // A key map other than snap belongs to Scale: with Scale off, a chord alone keeps the keys as played.
+    const mapped = state.scaleOn || state.keyMap === 'snap' ? mapKey(note, state.key, state.scale, state.keyMap, state.nonScale) : note
+    if (mapped === null) return
+    note = mapped
     notes = state.chordOn
       ? chordFor(note, { type: state.chordType, key: state.key, scale: state.scale, inversion: shifted ? state.inversion || 1 : 0 })
       : [note]
@@ -995,13 +1335,124 @@ function hold(id: string, note: number, played: number[], velocity: number, proc
     heldKeys.set(id, { trackId: track.id, notes: [] })
     arpNotesByKey.set(id, notes)
   } else {
-    for (const n of notes) startNote(track.id, track.sound, n, velocity)
+    const fx = liveFx(track.id, track.sound, wheelOf(track), notes, velocity)
+    for (const { note: n, delay } of fx.plays) startNote(track.id, track.sound, n, fx.velocity, delay > 0 ? audioTime() + delay : undefined)
     heldKeys.set(id, { trackId: track.id, notes })
   }
   emit({ type: 'key', note, notes, velocity, held: [...[...heldKeys.values()].flatMap((h) => h.notes), ...[...arpNotesByKey.values()].flat()] })
 }
 
 const arpNotesByKey = new Map<string, number[]>()
+
+// ---------- mod wheel effects ----------
+
+/** The wheel as 0..127, as the MPK sends it. */
+const wheelNow = (state: Pick<State, 'mod'>) => Math.round(state.mod * 127)
+
+/** The channel live keys play now, its sound and what the wheel does there: the armed keys layer, or Groove's synth track. */
+function liveTarget(state: State): { channel: string; sound: string; mode: WheelMode } | null {
+  if (state.view === 'groove') {
+    const track = state.groove.tracks[grooveSynthIndex(state)]
+    return track ? { channel: grooveChannel(track), sound: track.sound, mode: wheelOf(track) } : null
+  }
+  const track = armedTrack(state)
+  return { channel: track.id, sound: track.sound, mode: wheelOf(track) }
+}
+
+/** Chords played so far, so Strum can alternate its strokes. */
+let strokes = 0
+/** The velocity of the last live chord, which Stutter restrikes. */
+let liveVelocity = 0.7
+
+/** What live keys sound under the wheel mode: the notes with their delays, the velocity, and the effects that sound on their own. */
+function liveFx(channel: string, sound: string, mode: WheelMode, notes: number[], velocity: number) {
+  const wheel = wheelNow(get())
+  const plain = { plays: notes.map((note) => ({ note, delay: 0 })), velocity }
+  liveVelocity = velocity
+  if (mode === 'mod' || wheel === 0) return plain
+  const beat = secondsPerBeat()
+  switch (mode) {
+    case 'strum':
+      return { plays: strumNotes(notes, wheel, beat, strokes++), velocity }
+    case 'swell': {
+      // The level climbs on the channel's gain, on the audio clock; the notes are softer too.
+      const ramp = swellRamp(wheel, beat * 4)
+      if (ramp) audio().swell(channel, ramp.seconds, ramp.points)
+      return { ...plain, velocity: swellVelocity(velocity, wheel) }
+    }
+    case 'shimmer': {
+      const now = audioTime()
+      for (const echo of shimmerEchoes(notes, wheel, velocity, beat)) playOn(channel, sound, echo.note, echo.velocity, now + echo.delay, beat / 2)
+      return plain
+    }
+    default:
+      return plain
+  }
+}
+
+/** Modulation reaches the sound only where the wheel is not doing something else. */
+function applyWheel() {
+  const state = get()
+  const target = liveTarget(state)
+  audio().setMod(target && target.mode !== 'mod' ? 0 : state.mod)
+}
+
+/** A keys layer's wheel mode, one undo step. */
+export function setLayerWheel(id: string, wheel: WheelMode) {
+  if (!get().tracks.some((track) => track.id === id && track.kind === 'keys')) return
+  pushUndo()
+  updateTrack(id, { wheel: wheel === 'mod' ? undefined : wheel })
+  applyWheel()
+}
+
+/** A loop layer's MIDI out (undefined: none), one undo step. A malformed one is not taken. */
+export function setLayerMidiOut(id: string, out: MidiOut | undefined) {
+  const midiOut = validMidiOut(out)
+  if ((out && !midiOut) || !get().tracks.some((track) => track.id === id)) return
+  pushUndo()
+  updateTrack(id, { midiOut })
+}
+
+/** A Groove track's MIDI out (undefined: none), one undo step. */
+export function setGrooveMidiOut(index: number, out: MidiOut | undefined) {
+  const state = get()
+  const midiOut = validMidiOut(out)
+  if ((out && !midiOut) || !state.groove.tracks[index]) return
+  editGroove(patchTrack(state.groove, index, { midiOut }))
+}
+
+/** A Groove synth track's wheel mode, one undo step. */
+export function setGrooveWheel(index: number, wheel: WheelMode) {
+  const state = get()
+  const track = state.groove.tracks[index]
+  if (!track || track.kind !== 'synth') return
+  editGroove(patchTrack(state.groove, index, { wheel: wheel === 'mod' ? undefined : wheel }))
+  applyWheel()
+}
+
+/** Stutter: while the wheel is up the held notes restrike every slice, on the audio clock. */
+let stutterRun: (StepRun & { beats: number }) | null = null
+function runStutter(state: State, horizon: number) {
+  const target = liveTarget(state)
+  const slice = target?.mode === 'stutter' ? stutterBeats(wheelNow(state)) : null
+  const held = target ? [...heldKeys.values()].filter((entry) => entry.trackId === target.channel).flatMap((entry) => entry.notes) : []
+  if (!target || slice === null || held.length === 0) {
+    stutterRun = null
+    return
+  }
+  if (!stutterRun || stutterRun.beats !== slice) {
+    const run = startRun(slice)
+    // Not playing, the run starts now, where the keys just sounded.
+    stutterRun = { ...run, index: state.playing ? run.index : run.index + 1, beats: slice }
+  }
+  const seconds = slice * secondsPerBeat() * 0.9
+  for (;;) {
+    const time = stutterRun.origin + stepStart(stutterRun.index, slice, 50) * secondsPerBeat()
+    if (time >= horizon) break
+    stutterRun.index++
+    for (const note of held) playOn(target.channel, target.sound, note, liveVelocity, time, seconds)
+  }
+}
 
 export function keyUp(raw: number, source: InputSource) {
   release(`${source}:${raw}`)
@@ -1053,7 +1504,7 @@ function clearArp() {
 function soundPad(index: number, velocity: number, time = audioTime()) {
   const state = get()
   const track = drumTrack(state)
-  audio().drum(track.id, track.sound, index, velocity, time)
+  drumOn(track.id, track.id, track.sound, index, velocity, velocity, time)
   flash('pad', index, time, 0.09)
   const beat = recordable(time)
   if (beat !== null) addNote(track.id, beat, 0.25, index, velocity)
@@ -1097,7 +1548,7 @@ function stepPadDown(step: number) {
   const notes = toggleDrumStep(track.notes, state.stepPad, bar, step, beats)
   updateTrack(track.id, { notes })
   const on = drumSteps(notes, state.stepPad, bar, beats)[step]
-  if (on) audio().drum(track.id, track.sound, state.stepPad, 0.8, audioTime())
+  if (on) drumOn(track.id, track.id, track.sound, state.stepPad, 0.8, 0.8, audioTime())
   const name = padNameOf(track.sound, state.stepPad, state.sampleNames)
   set((s) => ({ activePads: [...s.activePads.filter((p) => p !== step), step], lcd: { big: on ? name : '—', sub: `Step ${step + 1} · Bar ${bar + 1}` } }))
 }
@@ -1190,9 +1641,10 @@ export function setKnob(index: number, value: number) {
     const at = grooveKnobIndex(state)
     const track = state.groove.tracks[at]
     if (track) {
-      const knobs = grooveKnobs(state.groove, track).map((v, i) => (i === grooveKnob(index) ? clamped : v))
-      const name = KNOB_LABELS[KNOBS[grooveKnob(index)]][state.lang]
-      set({ groove: setPartKnobs(state.groove, at, knobs), lcd: { big: `${Math.round(clamped * 100)}%`, sub: `${grooveTrackName(state, at)} · ${name}` } })
+      const knob = grooveKnob(index)
+      const lcd = { big: `${Math.round(clamped * 100)}%`, sub: `${grooveTrackName(state, at)} · ${KNOB_LABELS[KNOBS[knob]][state.lang]}` }
+      if (recordsAutomation(state)) recordKnob(state, at, knob, clamped, lcd)
+      else set({ groove: setPartKnobs(state.groove, at, grooveKnobs(state.groove, track).map((v, i) => (i === knob ? clamped : v))), lcd })
     }
   } else if (index === PADS_VOLUME_KNOB) {
     set({ knobs: state.knobs.map((v, i) => (i === index ? clamped : v)), lcd: { big: `${Math.round(clamped * 100)}%`, sub: label } })
@@ -1206,6 +1658,56 @@ export function setKnob(index: number, value: number) {
   signal('knob')
 }
 
+/** Whether a knob turn now writes automation: Groove recording with Automation on, past the count-in. */
+const recordsAutomation = (state: State) =>
+  state.grooveAutomation && state.recording && state.playing && recordingView === 'groove' && beatAt(audioTime()) >= 0
+
+/**
+ * Writes a knob turn into its lane in the part playing, at the fractional step playing, over what the turn passed since
+ * it last wrote in this pass. The part's own knobs stay as they are; the hand's value plays and shows until Record ends.
+ */
+function recordKnob(state: State, index: number, knob: number, value: number, lcd: State['lcd']) {
+  const track = state.groove.tracks[index]
+  const absolute = beatAt(audioTime()) * 4
+  const at = automationPosition(state.groove, absolute, state.grooveMode)
+  const key = `${track.id}:${knob}`
+  const latch = latches.get(key)
+  const same = latch && latchedAt(track.id, knob, at.part, absolute) ? latch : null
+  const groove = writeAutomation(state.groove, index, knob, at.part, same ? same.at : null, at.step, value)
+  if (groove === state.groove) {
+    set({ lcd: { big: STRINGS[state.lang].grooveAutomationFull, sub: lcd.sub } })
+    return
+  }
+  // The lane's values for the next few tenths of a second are already queued: from now on the hand plays instead.
+  if (!same) engine?.cancelMix(grooveChannel(track))
+  latches.set(key, { trackId: track.id, knob, part: at.part, passEnd: at.passStart + state.groove.parts[at.part].length, at: at.step })
+  writtenLanes.set(`${at.part}:${key}`, { part: at.part, track: track.id, knob })
+  set({ groove, grooveLive: { ...state.grooveLive, [key]: value }, lcd })
+  // The cancel dropped the channel's other lanes too.
+  if (!same) requeueGrooveMix(new Set([track.id]))
+}
+
+/** Turns automation recording on or off; turning it off lets go of the lanes being written. */
+export function toggleGrooveAutomation() {
+  const on = !get().grooveAutomation
+  if (!on) endAutomationTake()
+  set({ grooveAutomation: on })
+}
+
+/** Removes the selected track's lanes in the part being edited, as one undo step; its own knobs play again. */
+export function clearGrooveAutomation() {
+  const state = get()
+  const index = grooveKnobIndex(state)
+  const groove = clearAutomation(state.groove, index)
+  if (groove === state.groove) return
+  const track = state.groove.tracks[index]
+  for (const knob of KNOBS.keys()) latches.delete(`${track.id}:${knob}`)
+  // Its values queued ahead would land after the clear.
+  engine?.cancelMix(grooveChannel(track))
+  editGroove(groove)
+  requeueGrooveMix(new Set([track.id]))
+}
+
 /** Puts a knob back to its default: the plugin's own default for a plugin parameter. */
 export function resetKnob(index: number) {
   const state = get()
@@ -1217,7 +1719,19 @@ export function resetKnob(index: number) {
 
 // Each Groove part has its own knobs: a part picked, added, removed or synced, an undo, or another play mode moves the mix.
 useStore.subscribe((state, previous) => {
-  if (state.groove !== previous.groove || state.grooveMode !== previous.grooveMode) refreshMix()
+  if (state.groove === previous.groove && state.grooveMode === previous.grooveMode) return
+  // Lane values queued from the part that was playing would land after the switch, and a part without lanes would
+  // never set them back. Not on Song mode's own part changes: Follow moves the edited part at every one of them.
+  const switched = state.grooveMode !== previous.grooveMode || (state.grooveMode === 'part' && state.groove.part !== previous.groove.part)
+  const cancel = switched && state.playing && state.view === 'groove'
+  if (cancel) for (const track of state.groove.tracks) engine?.cancelMix(grooveChannel(track))
+  refreshMix()
+  if (cancel) requeueGrooveMix()
+})
+
+// Back in Groove while playing, the lanes start again from where the playhead is.
+useStore.subscribe((state, previous) => {
+  if (state.view === 'groove' && previous.view !== 'groove' && state.playing) laneResync = true
 })
 
 useStore.subscribe((state, previous) => {
@@ -1274,11 +1788,10 @@ export function grooveTrackName(state: State, index: number): string {
 }
 
 function previewGrooveStep(track: GrooveTrack, notes: number[], velocity = 0.8) {
-  const engine = audio()
   if (track.kind === 'drums') {
     const to = grooveDrumHit(get(), track, track.pad, velocity)
-    if (to.velocity > 0) engine.drum(to.channel, get().groove.kit, track.pad, to.velocity, audioTime())
-  } else for (const note of notes) engine.playNote(grooveChannel(track), track.sound, note, velocity, audioTime(), 0.3)
+    drumOn(grooveChannel(track), to.channel, get().groove.kit, track.pad, to.velocity, velocity, audioTime())
+  } else for (const note of notes) playOn(grooveChannel(track), track.sound, note, velocity, audioTime(), 0.3)
 }
 
 function editGroove(groove: Groove) {
@@ -1294,7 +1807,9 @@ function grooveKeyDown(id: string, played: number[], velocity: number) {
   const notes = played.filter((n) => n >= 0 && n <= 127)
   if (!track || notes.length === 0) return
   const channel = grooveChannel(track)
-  for (const note of notes) audio().noteOn(channel, track.sound, note, velocity)
+  const fx = liveFx(channel, track.sound, wheelOf(track), notes, velocity)
+  const now = audioTime()
+  for (const { note, delay } of fx.plays) startOn(channel, track.sound, note, fx.velocity, delay > 0 ? now + delay : undefined)
   heldKeys.set(id, { trackId: channel, notes })
   set((s) => ({ activeKeys: [...s.activeKeys.filter((n) => !notes.includes(n)), ...notes] }))
   showOnDisplay(notes, state)
@@ -1317,8 +1832,8 @@ function grooveKeyDown(id: string, played: number[], velocity: number) {
   if (!state.recording || !state.playing || state.countingIn) return
   const beat = beatAt(audioTime())
   const absolute = Math.round(beat * 4)
-  // In Song mode the note goes into the part playing at that step.
-  const { part, step: at } = positionAt(state.groove, absolute, state.grooveMode)
+  // In Song mode the note goes into the part playing at that step, on the track's own step.
+  const { part, step: at } = positionAt(state.groove, absolute, state.grooveMode, index)
   // Keys pressed together land as one chord on the same step.
   const existing = chord ? stepsOf(state.groove, index, part)[at]?.notes ?? [] : []
   set({ groove: setStepNotes(state.groove, index, at, [...existing, ...notes], velocity, 1, part) })
@@ -1344,7 +1859,7 @@ function groovePadDown(pad: number, velocity: number) {
   const index = state.grooveTrack
   const track = state.groove.tracks[index]
   const step = state.groovePage * PAGE_STEPS + pad
-  if (!track || step >= partLength(state.groove)) return
+  if (!track || step >= trackLength(state.groove, index)) return
   set((s) => ({ activePads: [...s.activePads.filter((p) => p !== pad), pad] }))
   if (track.kind === 'drums') return grooveCell(index, step, velocity)
   padHold = { step, entered: false }
@@ -1376,7 +1891,7 @@ function groovePadUp(pad: number) {
 export function grooveCell(index: number, step: number, velocity = 0.8) {
   const state = get()
   const track = state.groove.tracks[index]
-  if (!track || step >= partLength(state.groove)) return
+  if (!track || step >= trackLength(state.groove, index)) return
   if (track.kind === 'drums') {
     const groove = toggleHit(state.groove, index, step, velocity)
     const on = Boolean(stepsOf(groove, index)[step])
@@ -1405,10 +1920,63 @@ export function toggleGrooveSplit() {
   if (groove !== state.groove) editGroove(groove)
 }
 
+/** Picks a filled or empty step of any track without changing it, for its options (a right-click on the grid). */
+export function pickGrooveStep(index: number, step: number) {
+  const state = get()
+  if (!state.groove.tracks[index] || step >= trackLength(state.groove, index)) return
+  set({ grooveTrack: index, grooveStep: step, groovePage: Math.floor(step / PAGE_STEPS) })
+}
+
+/** Sets the picked step's probability, ratchet or accent. One undo step. */
+export function setGrooveStepOptions(options: StepOptions) {
+  const state = get()
+  if (state.grooveStep === null) return
+  const groove = setStepOptions(state.groove, state.grooveTrack, state.grooveStep, options)
+  if (groove !== state.groove) editGroove(groove)
+}
+
+/** The steps a track loops on; 64 or more plays each part's whole length. One undo step. */
+export function setGrooveTrackLength(index: number, length: number) {
+  const state = get()
+  const groove = setTrackLength(state.groove, index, length)
+  if (groove === state.groove) return
+  editGroove(groove)
+  // A picked step the track no longer plays is let go.
+  if (state.grooveStep !== null && index === state.grooveTrack && state.grooveStep >= trackLength(groove, index)) set({ grooveStep: null })
+}
+
+/** A track's own swing, 50 (straight) to 75. One undo step. */
+export function setGrooveTrackSwing(index: number, swing: number) {
+  const state = get()
+  const groove = setTrackSwing(state.groove, index, swing)
+  if (groove !== state.groove) editGroove(groove)
+}
+
 export function clearGrooveTrack(index: number) {
   const state = get()
   if (!state.groove.tracks[index] || stepsOf(state.groove, index).every((step) => step === null)) return
   editGroove(clearGrooveRow(state.groove, index))
+}
+
+/** A new random stream for one Generate or Mutate press; the seed is kept nowhere, so each press differs. */
+const freshRandom = () => seededRandom(Math.floor(Math.random() * 2 ** 32))
+
+/** Fills the selected track of the edited part from the song's key and scale. One undo step. */
+export function generateGrooveTrack() {
+  const state = get()
+  if (!state.groove.tracks[state.grooveTrack]) return
+  const row = generateTrack(state.groove, state.groove.part, state.grooveTrack, { key: state.key, scale: state.scale }, freshRandom())
+  editGroove(withRow(state.groove, state.grooveTrack, row))
+  set({ grooveStep: null })
+}
+
+/** Changes some of the selected track's hits in the edited part. One undo step, and none when the track is empty. */
+export function mutateGrooveTrack() {
+  const state = get()
+  if (stepsOf(state.groove, state.grooveTrack).every((step) => step === null)) return
+  const row = mutateTrack(state.groove, state.groove.part, state.grooveTrack, MUTATE_DEFAULT, { key: state.key, scale: state.scale }, freshRandom())
+  editGroove(withRow(state.groove, state.grooveTrack, row))
+  set({ grooveStep: null })
 }
 
 export function selectGrooveTrack(index: number) {
@@ -1507,7 +2075,7 @@ export const toggleGrooveFollow = () => set({ grooveFollow: !get().grooveFollow 
  * mode the part being edited) moves with it; called from the view's animation frame, so it changes what is shown
  * when the step is heard, not when it is scheduled ahead.
  */
-export function grooveNow(): { part: number; step: number; slot: number } | null {
+export function grooveNow(): { part: number; step: number; slot: number; tracks: number[] } | null {
   const state = get()
   if (!state.playing || state.view !== 'groove') return null
   const beat = positionBeats()
@@ -1518,7 +2086,8 @@ export function grooveNow(): { part: number; step: number; slot: number } | null
     if (at.part !== state.groove.part) set({ groove: { ...state.groove, part: at.part }, groovePage: page })
     else if (page !== state.groovePage) set({ groovePage: page })
   }
-  return at
+  // Each row's own step: a track shorter than the part loops on its own length.
+  return { ...at, tracks: state.groove.tracks.map((_, index) => positionAt(state.groove, Math.floor(beat * 4), state.grooveMode, index).step) }
 }
 
 export function setGrooveKit(kit: string) {
@@ -1708,6 +2277,7 @@ export async function disconnectMidi() {
   clearTimeout(attachTimer)
   releaseDevice()
   handBackDevice()
+  releaseSent(() => true)
   access.onstatechange = null
   midiAccess = undefined
   outputs = []
@@ -1716,7 +2286,8 @@ export async function disconnectMidi() {
   for (const port of ports) if (port.type === 'input') port.onmidimessage = null
   await Promise.all(ports.map((port) => port.close().catch(() => undefined)))
   await access.release?.().catch(() => undefined)
-  set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false })
+  identityAsked = undefined
+  set({ midiStatus: 'released', inputs: [], outputs: [], portBusy: false, firmware: null, openMpk4: false })
 }
 
 /**
@@ -1741,6 +2312,7 @@ function releaseDevice() {
   deviceShift = false
   lastControl = { key: '', port: '', time: 0 }
   clockPulses = []
+  clockInput = null
   padPressures.clear()
   set({ shift: false, sustain: false, bend: 0, padPressure: 0 })
   engine?.setSustain(false)
@@ -1761,16 +2333,34 @@ function attachPorts() {
     // On Windows a port another program holds exclusively (a DAW, usually) fails to open.
     if (input.connection !== 'open') input.open().catch(() => set({ portBusy: true }))
   }
-  // Clock goes to the port that carries performance data; the DIN and control ports are left alone.
-  outputs = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected' && portRole(port.name ?? '') === 'performance')
-  setDisplayOutput(dawOutput())
-  set({ inputs: inputs.map(describe), outputs: [...midiAccess.outputs.values()].map(describe) })
+  outputs = [...midiAccess.outputs.values()].filter((port) => port.state === 'connected')
+  const daw = dawOutput()
+  setDisplayOutput(daw)
+  askIdentity(daw)
+  set({ openMpk4: inputs.some((input) => isOpenMpk4(input.name ?? '')), inputs: inputs.map(describe), outputs: outputs.map(describe) })
 }
 
 /** The screen and the pad lights are driven through the MPK's DAW port (see `isScreenPort`). */
 function dawOutput(): OutputLike | undefined {
   if (!midiAccess?.sysexEnabled) return undefined
   return [...midiAccess.outputs.values()].find((port) => port.state === 'connected' && isScreenPort(port.name ?? ''))
+}
+
+/** The output the identity request already went to; the request is sent once per connection, not on every port change. */
+let identityAsked: string | undefined
+function askIdentity(port: OutputLike | undefined) {
+  if (!port) {
+    identityAsked = undefined
+    if (get().firmware) set({ firmware: null })
+    return
+  }
+  if (identityAsked === port.id) return
+  identityAsked = port.id
+  try {
+    port.send(IDENTITY_REQUEST)
+  } catch {
+    // Refused or gone: the firmware version just stays empty.
+  }
 }
 
 type Role = ReturnType<typeof portRole>
@@ -1786,17 +2376,91 @@ function isEcho(data: Uint8Array, portId: string): boolean {
   return echo
 }
 
+// ---------- MIDI clock in ----------
+
 let clockPulses: number[] = []
-/** Shows the device tempo when it sends MIDI clock. Skipped while the app is the clock source. */
-function followClock() {
-  if (get().clockOut) return
+/**
+ * The input the clock is taken from: the first one that sends it, until it has been silent for half a second. A device
+ * that repeats its clock on two ports would otherwise have every pulse counted twice.
+ */
+let clockInput: string | null = null
+/** When the clock input last sent a pulse or a transport message (`performance.now`). */
+let clockSeen = -Infinity
+/** Following: the song position of the next pulse, in pulses; null while the followed transport is stopped. */
+let followPulse: number | null = null
+/** Following: where Continue starts, in beats (the last Song Position, or where Stop left the transport). */
+let followCue = 0
+
+/** Whether a clock or transport message from this input is the one to take. */
+function fromClockInput(portId: string): boolean {
   const now = performance.now()
-  if (clockPulses.length && now - clockPulses[clockPulses.length - 1] > 500) clockPulses = []
-  clockPulses.push(now)
+  if (clockInput === null || now - clockSeen > 500) {
+    clockPulses = []
+    clockInput = portId
+  }
+  if (clockInput !== portId) return false
+  clockSeen = now
+  return true
+}
+
+/**
+ * A clock pulse. Internal: shows the device tempo when it sends MIDI clock, skipped while the app is the clock source.
+ * Follow: sets the tempo, and keeps the playing transport on the pulses.
+ */
+function clockPulse(portId: string) {
+  const state = get()
+  const following = state.clockSource === 'follow'
+  if (!following && state.clockOut) return
+  if (!fromClockInput(portId)) return
+  // Pulses from before a pause would read as a slower tempo.
+  if (performance.now() - (clockPulses[clockPulses.length - 1] ?? -Infinity) > 500) clockPulses = []
+  clockPulses.push(performance.now())
   if (clockPulses.length > 49) clockPulses.shift()
-  if (clockPulses.length % 24 !== 1) return
-  const bpm = clockBpm(clockPulses)
-  if (bpm && Math.abs(bpm - get().bpm) >= 1) setBpm(bpm)
+  if (!following) {
+    if (clockPulses.length % 24 !== 1) return
+    const bpm = clockBpm(clockPulses)
+    if (bpm && Math.abs(bpm - get().bpm) >= 1) setBpm(bpm)
+    return
+  }
+  const measured = pulseTempo(clockPulses)
+  const tempo = measured === null ? null : nextTempo(state.bpm, measured)
+  if (tempo !== null) setBpm(tempo)
+  if (followPulse === null || !get().playing) return
+  const pulse = followPulse++
+  if (pulse % PULSES_PER_BEAT !== 0) return
+  // Once a beat: this pulse's beat is due START_LEAD from now, the lead the transport started with.
+  const now = audioTime()
+  const shift = phaseShift(beatAt(now + START_LEAD) - pulse / PULSES_PER_BEAT)
+  transport.t0 += shift * secondsPerBeat()
+  if (shift !== 0 && Math.abs(shift) >= 0.25) {
+    // A jump: the scheduler carries on from where the transport is now, and the step runs start again on its grid.
+    transport.scheduledBeat = beatAt(now)
+    arpRun = repeatRun = null
+  }
+}
+
+/** Start, Continue, Stop and Song Position from the followed clock. With the internal clock they change nothing. */
+function followTransport(kind: 'start' | 'continue' | 'stop' | 'position', portId: string, sixteenths = 0) {
+  if (get().clockSource !== 'follow' || !fromClockInput(portId)) return
+  const playing = get().playing
+  if (kind === 'start') {
+    followCue = 0
+    play(false, 0)
+    followPulse = 0
+  } else if (kind === 'continue') {
+    if (playing) return
+    play(false, followCue)
+    followPulse = Math.round(followCue * PULSES_PER_BEAT)
+  } else if (kind === 'stop') {
+    const cue = followPulse !== null ? followPulse / PULSES_PER_BEAT : followCue
+    if (playing) stop()
+    followCue = cue
+    followPulse = null
+  } else {
+    followCue = sixteenths / 4
+    // Sent while playing it moves the transport: the next beat's phase check jumps to it.
+    if (followPulse !== null) followPulse = sixteenths * (PULSES_PER_BEAT / 4)
+  }
 }
 
 // Backstop for Chords mode in case a report is missed: one key that sends three or more
@@ -1821,6 +2485,8 @@ let octaveCentre = 4
 let lastOctaveReport: number | null = null
 
 function handleSysex(data: Uint8Array) {
+  const identity = parseIdentityReply(data)
+  if (identity) return identity.manufacturer === 0x47 ? set({ firmware: identityVersion(identity) }) : undefined
   const message = parseAkaiSysex(data)
   if (message?.id === DISPLAY.screenStatus && message.payload.length === 0) return answerScreenQuery()
   const report = message && readDeviceReport(message)
@@ -1910,7 +2576,7 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
   }
   const event = parseMidi(data)
   if (!event) return
-  if (event.type === 'clock') return followClock()
+  if (event.type === 'clock') return clockPulse(portId)
   if (role === 'control' && isEcho(data, portId)) return
   if (state.view === 'setup') {
     set({ monitor: [`${role.padEnd(11)} ${describeEvent(event)}`, ...state.monitor].slice(0, 40) })
@@ -1965,14 +2631,16 @@ function handleMidi(data: Uint8Array, role: Role, portId: string) {
     case 'mod':
       set({ mod: resolved.value / 127 })
       signal('wheel')
-      return audio().setMod(resolved.value / 127)
+      return applyWheel()
     case 'sustain':
       set({ sustain: resolved.on })
       return audio().setSustain(resolved.on)
     case 'program':
       return selectSound(state.armed, INSTRUMENTS[resolved.program % INSTRUMENTS.length].id)
     case 'transport':
-      return
+      return resolved.kind === 'clock' ? undefined : followTransport(resolved.kind, portId)
+    case 'position':
+      return followTransport('position', portId, resolved.sixteenths)
   }
 }
 
@@ -2099,16 +2767,24 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
     entry.notes.push({ frame: at * rate, on: true, pitch, velocity }, { frame: (at + length) * rate, on: false, pitch, velocity: 0 })
     plugged.set(channelId, entry)
   }
-  for (const event of grooveEvents(groove, 0, steps, mode, state.grooveSoloId)) {
-    while (changes.length && changes[0].step <= event.step) {
+  // The lanes play as they do live: the same samples, after each part's mix, and each note's shape before it.
+  const lanes = sampleRunner(renderer, state, automationSamples(groove, 0, steps, mode, MIX_LEAD / stepSeconds), (at) => lead + at * stepSeconds)
+  const moveMix = (until: number) => {
+    while (changes.length && changes[0].step <= until) {
       const change = changes.shift()!
-      applyGrooveMix(renderer, state, change.part, Math.max(0, lead + change.step * stepSeconds - MIX_LEAD))
+      applyGrooveMix(renderer, state, change.part, Math.max(0, lead + change.step * stepSeconds - MIX_LEAD), { step: 0, absolute: change.step })
     }
-    const time = lead + event.step * stepSeconds
+  }
+  for (const event of grooveEvents(groove, 0, steps, mode, state.grooveSoloId)) {
+    moveMix(event.step)
+    lanes(event.at)
+    shapeEvent(renderer, state, event, mode)
+    const time = lead + event.at * stepSeconds
     const index = groove.tracks.indexOf(event.track)
     if (event.track.kind === 'drums') {
       // The player's own audio file on a pad wins over the kit, as it does live (`Engine.drum`).
-      const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part)
+      const point = { step: automationPosition(groove, event.step, mode).step + (event.at - event.step), absolute: event.at }
+      const to = grooveDrumHit(state, event.track, event.notes[0], event.velocity, event.part, point)
       if (to.velocity <= 0) continue
       if (to.channel === GROOVE_DRUMS) pluginNote(GROOVE_DRUMS, groove.kit, soundName(groove.kit, state.plugins), drumNote(event.notes[0]), to.velocity, time, 0.2)
       else renderer.drum(to.channel, groove.kit, event.notes[0], to.velocity, time)
@@ -2120,6 +2796,8 @@ export async function exportGrooveWav(mode: State['grooveMode']): Promise<string
       else renderer.playNote(grooveChannel(event.track), event.track.sound, note, event.velocity, time, length)
     }
   }
+  moveMix(Infinity)
+  lanes(Infinity)
   const skipped: string[] = []
   try {
     // One at a time: each is its own instance in the host, next to the live ones.
