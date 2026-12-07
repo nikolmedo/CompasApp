@@ -563,13 +563,17 @@ export function Groove() {
                         <select aria-label={t('grooveDrumPad')} value={track.pad} onChange={(e) => setGrooveDrumPad(index, Number(e.target.value))}>
                           {drumNames.map((name, pad) => <option key={pad} value={pad}>{name}</option>)}
                         </select>
-                        <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
+                        <div className="track-extras">
+                          <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
+                        </div>
                       </>
                     ) : (
                       <>
                         <SoundSelect sound={track.sound} channelId={`groove:${track.id}`} onChange={(sound) => selectGrooveSound(index, sound)} />
-                        <WheelSelect value={wheelOf(track)} onChange={(mode) => setGrooveWheel(index, mode)} />
-                        <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
+                        <div className="track-extras">
+                          <WheelSelect value={wheelOf(track)} onChange={(mode) => setGrooveWheel(index, mode)} />
+                          <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
+                        </div>
                         <PluginWarning sound={track.sound} />
                         <PluginEditorButton channelId={`groove:${track.id}`} sound={track.sound} />
                       </>

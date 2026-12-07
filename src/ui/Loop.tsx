@@ -177,7 +177,7 @@ export function WheelSelect({ value, onChange }: { value: WheelMode; onChange: (
   const t = useT()
   return (
     <select className="wheel-mode" title={t('wheelMode')} aria-label={t('wheelMode')} value={value} onChange={(e) => onChange(e.target.value as WheelMode)}>
-      {WHEEL_MODES.map((mode) => <option key={mode} value={mode}>{`${t('wheelMode')}: ${t(WHEEL_LABELS[mode])}`}</option>)}
+      {WHEEL_MODES.map((mode) => <option key={mode} value={mode}>{`${t('wheelShort')}: ${t(WHEEL_LABELS[mode])}`}</option>)}
     </select>
   )
 }
@@ -199,9 +199,9 @@ export function MidiOutSelect({ value, onChange }: { value: MidiOut | undefined;
         aria-label={t('midiOut')} value={value?.port ?? ''}
         onChange={(e) => onChange(e.target.value ? { port: e.target.value, channel: value?.channel ?? 1, mode: value?.mode ?? 'both' } : undefined)}
       >
-        <option value="">{`${t('midiOut')}: ${t('midiOutNone')}`}</option>
-        {ports.map((port) => <option key={port.id} value={port.name}>{`${t('midiOut')}: ${port.name}`}</option>)}
-        {missing && <option value={value.port}>{`${t('midiOut')}: ${value.port} (${t('midiOutMissing')})`}</option>}
+        <option value="">{`${t('midiOutShort')}: ${t('midiOutNone')}`}</option>
+        {ports.map((port) => <option key={port.id} value={port.name}>{`${t('midiOutShort')}: ${port.name}`}</option>)}
+        {missing && <option value={value.port}>{`${t('midiOutShort')}: ${value.port} (${t('midiOutMissing')})`}</option>}
       </select>
       {value && (
         <>
@@ -620,8 +620,10 @@ export function Tracks() {
                   )}
                 </div>
                 <SoundPicker track={track} />
-                {!isDrums && <WheelSelect value={wheelOf(track)} onChange={(mode) => setLayerWheel(track.id, mode)} />}
-                <MidiOutSelect value={track.midiOut} onChange={(out) => setLayerMidiOut(track.id, out)} />
+                <div className="track-extras">
+                  {!isDrums && <WheelSelect value={wheelOf(track)} onChange={(mode) => setLayerWheel(track.id, mode)} />}
+                  <MidiOutSelect value={track.midiOut} onChange={(out) => setLayerMidiOut(track.id, out)} />
+                </div>
               </div>
               <Lane track={track} beats={bars * 4} editing={editing} selection={selection} onSelect={setSelection} />
               {pro && (
