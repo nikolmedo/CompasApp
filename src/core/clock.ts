@@ -34,14 +34,20 @@ const WINDOW = PULSES_PER_BEAT * 2 + 1
 export function pulseTempo(times: readonly number[]): number | null {
   if (times.length < PULSES_PER_BEAT + 1) return null
   const recent = times.slice(-WINDOW)
+  // Each pulse's number from the gaps before it, so a pulse lost on the way counts as one, not as a slower clock.
+  const gaps = recent.slice(1).map((t, i) => t - recent[i])
+  const median = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)]
+  if (!(median > 0)) return null
+  const index = [0]
+  gaps.forEach((gap) => index.push(index[index.length - 1] + Math.max(1, Math.round(gap / median))))
   const n = recent.length
-  const meanIndex = (n - 1) / 2
+  const meanIndex = index.reduce((sum, i) => sum + i, 0) / n
   const meanTime = recent.reduce((sum, t) => sum + t, 0) / n
   let num = 0
   let den = 0
-  recent.forEach((t, i) => {
-    num += (i - meanIndex) * (t - meanTime)
-    den += (i - meanIndex) ** 2
+  recent.forEach((t, k) => {
+    num += (index[k] - meanIndex) * (t - meanTime)
+    den += (index[k] - meanIndex) ** 2
   })
   const gap = num / den
   return gap > 0 ? 60_000 / (gap * PULSES_PER_BEAT) : null
@@ -53,8 +59,10 @@ export function pulseTempo(times: readonly number[]): number | null {
  * (`phaseShift`) takes up the fraction.
  */
 export function nextTempo(current: number, measured: number): number | null {
-  const next = Math.round(measured)
-  return next !== current && Math.abs(measured - current) > 0.6 ? next : null
+  // The app's own range: a clock outside it would otherwise ask for a change on every pulse.
+  const tempo = Math.min(240, Math.max(30, measured))
+  const next = Math.round(tempo)
+  return next !== current && Math.abs(tempo - current) > 0.6 ? next : null
 }
 
 /**

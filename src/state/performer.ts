@@ -266,6 +266,9 @@ export function stop() {
   finishTake()
   set({ playing: false, recording: false, countingIn: false })
   arpRun = repeatRun = null
+  // Stopped from the app, a later Continue from the followed clock starts from the top, not from a stale position.
+  followCue = 0
+  followPulse = null
   if (soundingPart !== null) {
     soundingPart = null
     // A part's mix scheduled ahead would land after Stop and leave the engine on that part.
@@ -975,8 +978,11 @@ interface SentNote {
   scheduled: boolean
 }
 let sentNotes: SentNote[] = []
-/** Seconds between a note off and the note on it must come before: the MIDI helper rounds a delay to whole milliseconds. */
-const OFF_GAP = 0.002
+/**
+ * Seconds kept between a note on and its off, and between an off and the next on of its pitch. Wider than the audio
+ * clock's step (128 frames, about 3 ms) and the helper's whole-millisecond delays, so neither can swap the two.
+ */
+const OFF_GAP = 0.01
 
 /** A layer's MIDI out and whether the layer is silent now (mute or solo), by its channel id; null without one. */
 function midiOutOf(state: State, route: string): { out: MidiOut; silent: boolean } | null {
@@ -1008,9 +1014,10 @@ function sendOff(sent: SentNote, time: number) {
 function sendOn(route: string, out: MidiOut, note: number, velocity: number, time: number, seconds: number | null, scheduled: boolean) {
   const port = findOutPort(outputs, out.port)
   if (!port) return
-  const off = seconds === null ? Infinity : time + seconds
+  const off = seconds === null ? Infinity : time + Math.max(seconds, OFF_GAP)
   const samePitch = (sent: SentNote) => sameMidiOut(sent.out, out) && sent.note === note
-  // Two layers doubling a pitch on one channel at the same moment: one note, held for the longer of the two.
+  // Two notes of a pitch on one channel too close together to end the first between them (two layers doubling it, a
+  // retrigger within 20 ms): one note, held for the longer of the two.
   const doubled = sentNotes.find((sent) => samePitch(sent) && Math.abs(sent.on - time) < 2 * OFF_GAP)
   if (doubled) {
     doubled.off = Math.max(doubled.off, off)
@@ -1028,14 +1035,17 @@ function sendOn(route: string, out: MidiOut, note: number, velocity: number, tim
  * output gets it when the layer has one. `channel` is the engine channel and the layer's MIDI route.
  */
 function playOn(channel: string, sound: string, note: number, velocity: number, time: number, seconds: number, scheduled = false) {
+  // Started even when only MIDI plays: the scheduler, which sends the note offs, runs with the engine.
+  const engine = audio()
   const out = midiOutOf(get(), channel)?.out
-  if (soundsInApp(out)) audio().playNote(channel, sound, note, velocity, time, seconds)
+  if (soundsInApp(out)) engine.playNote(channel, sound, note, velocity, time, seconds)
   if (out) sendOn(channel, out, note, velocity, time, seconds, scheduled)
 }
 
 function startOn(channel: string, sound: string, note: number, velocity: number, at?: number) {
+  const engine = audio()
   const out = midiOutOf(get(), channel)?.out
-  if (soundsInApp(out)) audio().noteOn(channel, sound, note, velocity, at)
+  if (soundsInApp(out)) engine.noteOn(channel, sound, note, velocity, at)
   if (out) sendOn(channel, out, note, velocity, at ?? audioTime(), null, false)
 }
 
@@ -1050,8 +1060,9 @@ function stopOn(channel: string, note: number) {
  * app mixes it at.
  */
 function drumOn(route: string, channel: string, kit: string, pad: number, velocity: number, midiVelocity: number, time: number, scheduled = false) {
+  const engine = audio()
   const out = midiOutOf(get(), route)?.out
-  if (soundsInApp(out) && velocity > 0) audio().drum(channel, kit, pad, velocity, time)
+  if (soundsInApp(out) && velocity > 0) engine.drum(channel, kit, pad, velocity, time)
   if (out) sendOn(route, out, drumNote(pad), midiVelocity, time, DRUM_GATE_SECONDS, scheduled)
 }
 
@@ -2134,6 +2145,8 @@ let clockPulses: number[] = []
  * that repeats its clock on two ports would otherwise have every pulse counted twice.
  */
 let clockInput: string | null = null
+/** When the clock input last sent a pulse or a transport message (`performance.now`). */
+let clockSeen = -Infinity
 /** Following: the song position of the next pulse, in pulses; null while the followed transport is stopped. */
 let followPulse: number | null = null
 /** Following: where Continue starts, in beats (the last Song Position, or where Stop left the transport). */
@@ -2141,12 +2154,14 @@ let followCue = 0
 
 /** Whether a clock or transport message from this input is the one to take. */
 function fromClockInput(portId: string): boolean {
-  const last = clockPulses[clockPulses.length - 1]
-  if (last === undefined || performance.now() - last > 500) {
+  const now = performance.now()
+  if (clockInput === null || now - clockSeen > 500) {
     clockPulses = []
     clockInput = portId
   }
-  return clockInput === portId
+  if (clockInput !== portId) return false
+  clockSeen = now
+  return true
 }
 
 /**
@@ -2158,6 +2173,8 @@ function clockPulse(portId: string) {
   const following = state.clockSource === 'follow'
   if (!following && state.clockOut) return
   if (!fromClockInput(portId)) return
+  // Pulses from before a pause would read as a slower tempo.
+  if (performance.now() - (clockPulses[clockPulses.length - 1] ?? -Infinity) > 500) clockPulses = []
   clockPulses.push(performance.now())
   if (clockPulses.length > 49) clockPulses.shift()
   if (!following) {
@@ -2196,9 +2213,10 @@ function followTransport(kind: 'start' | 'continue' | 'stop' | 'position', portI
     play(false, followCue)
     followPulse = Math.round(followCue * PULSES_PER_BEAT)
   } else if (kind === 'stop') {
-    if (followPulse !== null) followCue = followPulse / PULSES_PER_BEAT
-    followPulse = null
+    const cue = followPulse !== null ? followPulse / PULSES_PER_BEAT : followCue
     if (playing) stop()
+    followCue = cue
+    followPulse = null
   } else {
     followCue = sixteenths / 4
     // Sent while playing it moves the transport: the next beat's phase check jumps to it.
