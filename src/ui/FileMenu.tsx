@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react'
 import { useT } from '../i18n/strings'
-import { exportGrooveWav, openSong, saveSong, startFreshGroove } from '../state/performer'
+import { exportGrooveWav, exportMidi, exportWav, openSong, saveSong, startFresh, startFreshGroove } from '../state/performer'
+import { useStore } from '../state/store'
 
 /**
- * Groove's save, open and export, in a menu at the right end of the transport bar so they take no room above the
- * song. A saved file opens back in Groove. Progress and errors show beside the menu button, since the menu closes.
+ * New, open, save and export, in one menu at the right end of the transport, the same place in Play and Groove. Each
+ * view lists its own items: a saved file opens back in the view it came from. Progress and errors show beside the
+ * menu button, since the menu closes.
  */
-export function GrooveFileMenu() {
+export function FileMenu() {
   const t = useT()
+  const groove = useStore((s) => s.view === 'groove')
   const input = useRef<HTMLInputElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
@@ -16,7 +19,7 @@ export function GrooveFileMenu() {
     menu.current?.hidePopover()
     action()
   }
-  const exportAs = async (mode: 'part' | 'song') => {
+  const exportGroove = async (mode: 'part' | 'song') => {
     setBusy(true)
     setMessage({ text: t('grooveExporting'), error: false })
     const skipped = await exportGrooveWav(mode)
@@ -24,18 +27,36 @@ export function GrooveFileMenu() {
     if (!skipped) setMessage({ text: t('grooveExportFailed'), error: true })
     else setMessage(skipped.length ? { text: t('grooveExportSkipped').replace('{names}', skipped.join(', ')), error: true } : null)
   }
+  const exportLoop = async () => {
+    setBusy(true)
+    setMessage({ text: t('grooveExporting'), error: false })
+    await exportWav()
+    setBusy(false)
+    setMessage(null)
+  }
   return (
     <div className="file-menu">
       {message && <small className={message.error ? 'error' : 'hint'} role={message.error ? 'alert' : 'status'}>{message.text}</small>}
-      <button type="button" popoverTarget="groove-file-menu" style={{ anchorName: '--file-menu' } as React.CSSProperties}>
-        {t('grooveFileMenu')} ▾
+      <button type="button" popoverTarget="file-menu" style={{ anchorName: '--file-menu' } as React.CSSProperties}>
+        <FileIcon />
+        {t('fileMenu')}
       </button>
-      <div ref={menu} id="groove-file-menu" popover="auto" className="file-menu-list" style={{ positionAnchor: '--file-menu' } as React.CSSProperties}>
-        <button type="button" onClick={run(startFreshGroove)} title={t('grooveNewHint')}>{t('grooveNew')}</button>
+      <div ref={menu} id="file-menu" popover="auto" className="file-menu-list" style={{ positionAnchor: '--file-menu' } as React.CSSProperties}>
+        <button type="button" onClick={run(groove ? startFreshGroove : startFresh)} title={t(groove ? 'grooveNewHint' : 'newSongHint')}>{t('fileNew')}</button>
         <button type="button" onClick={run(() => input.current?.click())}>{t('open')}</button>
-        <button type="button" onClick={run(() => void saveSong())} title={t('grooveFileHint')}>{t('save')}</button>
-        <button type="button" disabled={busy} onClick={run(() => void exportAs('song'))}>{t('grooveExportSong')}</button>
-        <button type="button" disabled={busy} onClick={run(() => void exportAs('part'))}>{t('grooveExportPart')}</button>
+        <button type="button" onClick={run(() => void saveSong())} title={t(groove ? 'grooveFileHint' : 'songHint')}>{t('save')}</button>
+        <hr />
+        {groove ? (
+          <>
+            <button type="button" disabled={busy} onClick={run(() => void exportGroove('song'))}>{t('grooveExportSong')}</button>
+            <button type="button" disabled={busy} onClick={run(() => void exportGroove('part'))}>{t('grooveExportPart')}</button>
+          </>
+        ) : (
+          <>
+            <button type="button" disabled={busy} onClick={run(() => void exportLoop())}>{t('exportWav')}</button>
+            <button type="button" onClick={run(exportMidi)}>{t('exportMidi')}</button>
+          </>
+        )}
       </div>
       <input
         ref={input} type="file" accept=".compas,.json,application/json" hidden
@@ -46,5 +67,13 @@ export function GrooveFileMenu() {
         }}
       />
     </div>
+  )
+}
+
+function FileIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+      <path d="M2 4.5V13h12V6H8L6.5 4.5z" />
+    </svg>
   )
 }

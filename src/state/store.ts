@@ -15,7 +15,8 @@ import type { UpdateState } from '../core/update'
 export type Lang = 'es' | 'en'
 export type Mode = 'beginner' | 'pro'
 export type View = 'play' | 'groove' | 'learn' | 'setup'
-export type Panel = 'coach' | 'arp' | 'song'
+export type Panel = 'coach' | 'arp' | 'samples'
+const PANELS: readonly Panel[] = ['coach', 'arp', 'samples']
 
 export const KNOBS = ['tone', 'resonance', 'attack', 'release', 'reverb', 'delay', 'keysVolume', 'padsVolume'] as const
 export type KnobId = (typeof KNOBS)[number]
@@ -36,7 +37,7 @@ export interface State {
   mode: Mode
   view: View
   panel: Panel
-  /** Whether Play's side panel (Arp, Project, Guide) is open. Collapsed until the user opens it. */
+  /** Whether the side panel of Play and Groove (Guide, Arp, Samples) is open. Collapsed until the user opens it. */
   sidePanelOpen: boolean
   /** The Groove view's song: its parts and arrangement, its own data apart from the loop. */
   groove: Groove
@@ -477,6 +478,7 @@ function load(): Partial<State> {
     if (saved.clockOutTo !== undefined && !isClockOutTo(saved.clockOutTo)) delete saved.clockOutTo
     if (saved.metronomeMidi !== undefined && typeof saved.metronomeMidi !== 'boolean') delete saved.metronomeMidi
     if (saved.library !== undefined && !isLibrary(saved.library)) delete saved.library
+    if (saved.panel !== undefined && !PANELS.includes(saved.panel)) delete saved.panel
     if (saved.pluginStates !== undefined) saved.pluginStates = validPluginStates(saved.pluginStates)
     if (saved.arp !== undefined) saved.arp = validArp(saved.arp)
     if (typeof saved.armedPads !== 'string') delete saved.armedPads
@@ -541,10 +543,17 @@ export const drumTrack = (state: Pick<State, 'tracks' | 'armedPads'>): Track =>
 export const visibleViews = (state: Pick<State, 'showGroove' | 'showLessons'>): View[] =>
   (['play', 'groove', 'learn', 'setup'] as const).filter((view) => (view === 'groove' ? state.showGroove : view === 'learn' ? state.showLessons : true))
 
-/** The tabs of Play's side panel. Guided mode leads with the Guide; it goes away with Learn, whose lessons it points to. */
-export const sidePanels = (state: Pick<State, 'mode' | 'showLessons'>): Panel[] => {
-  const tabs: Panel[] = state.mode === 'beginner' ? ['coach', 'arp', 'song'] : ['arp', 'song', 'coach']
-  return state.showLessons ? tabs : tabs.filter((tab) => tab !== 'coach')
+/**
+ * The tabs of the side panel, the same panel in Play and Groove. Guided mode leads with the Guide, Pro with the tools.
+ * Play's Guide is the coach, which goes away with Learn, whose lessons it points to; Groove's is a short how-to, always
+ * there. The arpeggiator is Play's only: Groove's keys do not go through it. Pad samples play in both views.
+ */
+export const sidePanels = (state: Pick<State, 'view' | 'mode' | 'showLessons'>): Panel[] => {
+  const pro = state.mode === 'pro'
+  const tools: Panel[] = [...(state.view === 'groove' ? [] : ['arp' as const]), ...(pro ? ['samples' as const] : [])]
+  const guide = state.view === 'groove' || state.showLessons
+  if (!guide) return tools
+  return pro ? [...tools, 'coach'] : ['coach', ...tools]
 }
 
 /** Turns an optional tab on or off; leaving the tab that disappears goes back to Play. */

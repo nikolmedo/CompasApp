@@ -3,10 +3,8 @@ import { ARP_MODES, DIVISIONS, type ArpMode, type ArpSettings, type Division, ty
 import type { Tip } from '../core/coach'
 import { TIPS, useT } from '../i18n/strings'
 import { LESSONS } from '../lessons/lessons'
-import {
-  clearAll, clearPadSample, exportMidi, exportWav, loadPadSample, openSong, quantizeAll, saveSong, setArp, signal, startFresh,
-} from '../state/performer'
-import { set, sidePanels, useStore } from '../state/store'
+import { clearPadSample, loadPadSample, setArp, signal } from '../state/performer'
+import { set, sidePanels, useStore, type Panel } from '../state/store'
 import { useDeviceOwnsKeys } from './hardware'
 import { Info } from './Info'
 import { usePadNames } from './pads'
@@ -56,7 +54,7 @@ function Coach() {
           <span className="mono">{done}/{LESSONS.length}</span>
         </button>
       )}
-      <p className="hint">{t('keyboardHint')}</p>
+      <p className="hint shortcuts">{t('shortcutsLabel')} <Info label={t('shortcutsLabel')} text={t('keyboardHint')} /></p>
     </div>
   )
 }
@@ -185,36 +183,30 @@ function Samples() {
   )
 }
 
-function SongPanel() {
+/** How Groove works, in the words of its own notes: the side panel's Guide in Groove. */
+function GrooveGuide() {
   const t = useT()
-  const pro = useStore((s) => s.mode === 'pro')
-  const input = useRef<HTMLInputElement>(null)
-  const [failed, setFailed] = useState(false)
+  const topics = [
+    ['grooveSteps', 'grooveHint'], ['groovePads', 'groovePadsInfo'], ['grooveStepOptions', 'grooveStepOptionsInfo'],
+    ['grooveParts', 'grooveSongInfo'], ['knobsHeading', 'grooveKnobsInfo'],
+  ] as const
   return (
-    <div className="form">
-      <p className="hint">{t('songHint')}</p>
-      <div className="button-grid">
-        <button type="button" onClick={saveSong}>{t('save')}</button>
-        <button type="button" onClick={() => input.current?.click()}>{t('open')}</button>
-        <button type="button" onClick={() => void exportWav()}>{t('exportWav')}</button>
-        <button type="button" onClick={exportMidi}>{t('exportMidi')}</button>
-        <button type="button" onClick={quantizeAll}>{t('quantizeNow')}</button>
-        <button type="button" onClick={clearAll}>{t('clearAll')}</button>
-        <button type="button" onClick={startFresh}>{t('newSong')}</button>
-      </div>
-      <input
-        ref={input} type="file" accept=".compas,.json,application/json" hidden
-        onChange={async (e) => { const file = e.target.files?.[0]; if (file) setFailed(!(await openSong(file))); e.target.value = '' }}
-      />
-      {failed && <p className="error" role="alert">{t('openFailed')}</p>}
-      {pro && <Samples />}
+    <div className="guide">
+      {topics.map(([title, body]) => (
+        <section key={title}>
+          <h4>{t(title)}</h4>
+          <p className="hint">{t(body)}</p>
+        </section>
+      ))}
+      <p className="hint shortcuts">{t('shortcutsLabel')} <Info label={t('shortcutsLabel')} text={t('keyboardHint')} /></p>
     </div>
   )
 }
 
 /**
- * Guided mode leads with the coach; Pro mode swaps it for the full arpeggiator and project tools. Collapsed, the
- * panel is a narrow strip of its tab names, and picking one opens it there; the loop gets the width back.
+ * The side panel of Play and Groove: the Guide, the arpeggiator (Play) and the pad samples (Pro). Guided mode leads
+ * with the Guide. Collapsed, the panel is a narrow strip of its tab names, and picking one opens it there; the loop
+ * or the grid gets the width back.
  */
 export function SidePanel() {
   const t = useT()
@@ -222,7 +214,9 @@ export function SidePanel() {
   const showLessons = useStore((s) => s.showLessons)
   const selected = useStore((s) => s.panel)
   const open = useStore((s) => s.sidePanelOpen)
-  const tabs = sidePanels({ mode, showLessons })
+  const view = useStore((s) => s.view)
+  const tabs = sidePanels({ view, mode, showLessons })
+  const label = (tab: Panel) => t(tab === 'samples' ? 'samplesTab' : tab)
   const panel = tabs.includes(selected) ? selected : tabs[0]
   const toggle = (
     <button type="button" className="side-toggle" aria-expanded={open} aria-controls="side-panel" title={t(open ? 'closePanel' : 'openPanel')}
@@ -233,7 +227,7 @@ export function SidePanel() {
       <aside className="side collapsed" id="side-panel">
         {toggle}
         {tabs.map((tab) => (
-          <button key={tab} type="button" className="side-tab" onClick={() => set({ panel: tab, sidePanelOpen: true })}>{t(tab)}</button>
+          <button key={tab} type="button" className="side-tab" onClick={() => set({ panel: tab, sidePanelOpen: true })}>{label(tab)}</button>
         ))}
       </aside>
     )
@@ -242,13 +236,13 @@ export function SidePanel() {
     <aside className="side" id="side-panel">
       <div className="tabs" role="tablist">
         {tabs.map((tab) => (
-          <button key={tab} type="button" role="tab" aria-selected={tab === panel} onClick={() => set({ panel: tab })}>{t(tab)}</button>
+          <button key={tab} type="button" role="tab" aria-selected={tab === panel} onClick={() => set({ panel: tab })}>{label(tab)}</button>
         ))}
         {toggle}
       </div>
-      {panel === 'coach' && <Coach />}
+      {panel === 'coach' && (view === 'groove' ? <GrooveGuide /> : <Coach />)}
       {panel === 'arp' && <ArpPanel />}
-      {panel === 'song' && <SongPanel />}
+      {panel === 'samples' && <Samples />}
     </aside>
   )
 }

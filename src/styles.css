@@ -68,7 +68,6 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .device-chip { display: flex; align-items: center; gap: 7px; font-weight: 500; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #555864; flex: none; }
 .dot.on { background: var(--lime); box-shadow: 0 0 8px var(--lime); }
-.lang { font-family: var(--mono); font-size: 12px; padding: 6px 8px; }
 
 /* ---------- transport ---------- */
 .transport { display: flex; align-items: center; gap: 10px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -82,13 +81,16 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .group { display: flex; align-items: center; gap: 6px; padding-left: 12px; border-left: 1px solid var(--line); color: var(--mute); }
 .group label { display: flex; align-items: center; gap: 6px; }
 .tempo input { width: 64px; font: 600 16px var(--mono); color: var(--ink); }
+.icon { display: block; flex: none; }
+.icon-button { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; }
+.transport .icon-button { width: 38px; height: 36px; }
 .vu { margin-left: auto; width: 72px; height: 8px; border-radius: 4px; background: #0d0e11; border: 1px solid var(--line); overflow: hidden; }
 .vu-fill { width: 100%; height: 100%; background: var(--lime); transform: scaleX(0); transform-origin: left center; transition: background .08s; }
 .vu-fill.hot { background: var(--red); }
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* ---------- play view ---------- */
-.play { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 100%; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 100%; }
 .stage { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 
 .tracks { display: grid; gap: 6px; --who: 208px; --lead: calc(var(--who) + 36px); --trail: 117px; }
@@ -96,6 +98,11 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .tracks-bar .hint { flex: 1 1 280px; margin: 0; }
 .tracks-bar button { padding: 4px 12px; white-space: nowrap; flex: none; }
 .tracks-bar .mono { white-space: nowrap; color: var(--mute); font-size: 12px; }
+.tracks-bar .icon-button { width: 30px; height: 30px; }
+/* The loop's own settings: length, grid and Easy mode, read as one group at the toolbar's right. */
+.loop-settings { display: flex; align-items: center; gap: 10px; padding-right: 10px; margin-right: 2px; border-right: 1px solid var(--line); color: var(--mute); font-size: 13px; }
+.loop-settings label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.loop-settings select { padding: 3px 6px; }
 .track-rows { position: relative; display: grid; gap: 6px; }
 .presets {
   position: absolute; inset: auto; top: anchor(bottom); left: anchor(left); margin: 6px 0 0; width: min(720px, 90vw); max-height: 70vh; overflow: auto;
@@ -192,6 +199,13 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .seq-bar .grow { flex: 1; }
 .seq-bar > button { padding: 4px 12px; }
 .seq-page button { padding: 2px 9px; }
+/* The selected track's tools: its name leads, in its colour, so it is clear which row they change. */
+.seq-track-bar { padding-top: 8px; border-top: 1px solid var(--line); }
+.track-name { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; white-space: nowrap; }
+.track-name::before { content: ''; width: 10px; height: 10px; border-radius: 3px; background: var(--track); }
+/* One line whether it holds a hint or the picked step's options, so picking a step does not move the grid. */
+.seq-step-bar { min-height: 30px; display: flex; align-items: center; margin: 0; font-size: 12px; }
+.seq-step-bar .step-name { font-weight: 700; color: var(--ink); white-space: nowrap; }
 .seq-page .mono { color: var(--ink); }
 
 .seq-grid { display: grid; gap: 3px; }
@@ -260,9 +274,8 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .fx-plays .segmented button { padding: 4px 10px; font-size: 12px; }
 .fx-warn { grid-column: 1 / -1; color: var(--cyan); }
 .seq-row.muted .seq-steps { opacity: .3; }
-/* Short screens (a 768-pixel tablet): the hint under the grid goes and rows tighten, so the song and the knobs fit. */
+/* Short screens (a 768-pixel tablet): rows tighten, so the song and the knobs fit. */
 @media (max-height: 780px) {
-  .seq-panel > .hint { display: none; }
   .seq-steps .cell { height: 22px; }
   .seq-chip { width: 22px; height: 22px; font-size: 11px; }
   .seq-who select { height: 17px; font-size: 12px; }
@@ -309,8 +322,10 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .seq-ruler span.bar { color: var(--ink); }
 .seq-ruler span.now { border-bottom-color: var(--red); color: var(--ink); }
 
-/* Groove's file menu, at the right end of the transport bar. */
+/* The file menu, at the right end of the transport bar in Play and Groove. */
 .file-menu { display: flex; align-items: center; gap: 8px; }
+.file-menu > button { display: flex; align-items: center; gap: 7px; }
+.file-menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
 .file-menu small { font-size: 12px; max-width: 320px; }
 .file-menu-list {
   position: absolute; inset: auto; top: anchor(bottom); right: anchor(right); margin: 6px 0 0; min-width: 190px; padding: 6px;
@@ -320,6 +335,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .file-menu-list button { text-align: left; background: none; border: 0; padding: 7px 10px; white-space: nowrap; }
 .file-menu-list button:hover:not(:disabled) { background: #ffffff12; }
 .add-menu-list { right: auto; left: anchor(left); }
+#loop-actions { min-width: 210px; }
 .remove-layer {
   margin-left: auto; padding: 0 5px; min-width: 0; height: 15px; line-height: 13px; font: 700 12px/13px var(--mono);
   background: none; border: 1px solid transparent; border-radius: 4px; color: var(--mute); opacity: .8;
@@ -501,7 +517,10 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .flag { padding: 0; height: 16px; font: 600 9px var(--mono); color: var(--mute); border-radius: 3px; }
 .flag.on.sustain { background: #4a8dff; border-color: #4a8dff; color: #fff; }
 .flag.on.ratchet { background: #3fbf5b; border-color: #3fbf5b; color: #111; }
-.samples { display: grid; gap: 6px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.samples { display: grid; gap: 6px; }
+.guide { display: grid; gap: 14px; }
+.guide h4 { font-size: 13px; margin-bottom: 3px; }
+.shortcuts { display: flex; align-items: center; gap: 6px; }
 .samples h4 { font-size: 13px; }
 .samples .row button { padding: 3px 9px; font-size: 12px; }
 

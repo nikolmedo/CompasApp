@@ -88,7 +88,6 @@ function Header() {
   const t = useT()
   const view = useStore((s) => s.view)
   const mode = useStore((s) => s.mode)
-  const lang = useStore((s) => s.lang)
   const device = useStore((s) => s.inputs[0]?.name)
   const views = useStore(useShallow(visibleViews))
   return (
@@ -108,9 +107,6 @@ function Header() {
         <button type="button" className="device-chip" onClick={() => set({ view: 'setup' })}>
           <span className={`dot${device ? ' on' : ''}`} />
           {device ?? t('noDevice')}
-        </button>
-        <button type="button" className="lang" onClick={() => set({ lang: lang === 'es' ? 'en' : 'es' })} aria-label={t('language')}>
-          {lang.toUpperCase()}
         </button>
       </div>
     </header>
@@ -185,16 +181,18 @@ export function App() {
       </div>
       {view !== 'setup' && <Transport />}
       <main>
-        {view === 'play' && (
-          <div className="play">
-            <div className="stage">
-              <Tracks />
-              <Controller />
-            </div>
+        {/* Play and Groove share one frame: their content, then the same side panel. */}
+        {(view === 'play' || view === 'groove') && (
+          <div className="workspace">
+            {view === 'play' ? (
+              <div className="stage">
+                <Tracks />
+                <Controller />
+              </div>
+            ) : <Groove />}
             <SidePanel />
           </div>
         )}
-        {view === 'groove' && <Groove />}
         {view === 'learn' && <Learn />}
         {view === 'setup' && <Setup />}
       </main>

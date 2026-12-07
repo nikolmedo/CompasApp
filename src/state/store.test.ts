@@ -312,13 +312,25 @@ describe('library setting', () => {
   })
 })
 
-describe('the side panel in Play', () => {
+describe('the side panel', () => {
   it('drops the Guide tab when Learn is turned off in Setup, in both modes, and brings it back when it is on', async () => {
     const { store } = await startStore()
-    expect(store.sidePanels({ mode: 'beginner', showLessons: true })).toEqual(['coach', 'arp', 'song'])
-    expect(store.sidePanels({ mode: 'pro', showLessons: true })).toEqual(['arp', 'song', 'coach'])
-    expect(store.sidePanels({ mode: 'beginner', showLessons: false })).toEqual(['arp', 'song'])
-    expect(store.sidePanels({ mode: 'pro', showLessons: false })).toEqual(['arp', 'song'])
+    expect(store.sidePanels({ view: 'play', mode: 'beginner', showLessons: true })).toEqual(['coach', 'arp'])
+    expect(store.sidePanels({ view: 'play', mode: 'pro', showLessons: true })).toEqual(['arp', 'samples', 'coach'])
+    expect(store.sidePanels({ view: 'play', mode: 'beginner', showLessons: false })).toEqual(['arp'])
+    expect(store.sidePanels({ view: 'play', mode: 'pro', showLessons: false })).toEqual(['arp', 'samples'])
+  })
+
+  it('shows Groove its own guide, and no arpeggiator, which Groove keys do not go through', async () => {
+    const { store } = await startStore()
+    expect(store.sidePanels({ view: 'groove', mode: 'beginner', showLessons: true })).toEqual(['coach'])
+    expect(store.sidePanels({ view: 'groove', mode: 'pro', showLessons: false })).toEqual(['samples', 'coach'])
+  })
+
+  it('opens on the Guide when the saved tab no longer exists (the old Project tab)', async () => {
+    const { store } = await startStore({ panel: 'song' })
+    expect(store.get().panel).toBe('coach')
+    expect((await startStore({ panel: 'samples' })).store.get().panel).toBe('samples')
   })
 
   it('starts collapsed on a first run and keeps it open across a restart once opened', async () => {
