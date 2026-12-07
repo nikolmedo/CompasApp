@@ -1,3 +1,4 @@
+import { validMidiOut, type MidiOut } from './midiOut'
 import { isWheelMode, type WheelMode } from './wheelFx'
 
 /**
@@ -71,6 +72,8 @@ export interface GrooveTrack {
   swing?: number
   /** Steps this track loops on inside every part, 1-63; absent, or longer than the part, plays the part's length (`trackLength`). */
   length?: number
+  /** Also (or only) sends this track's notes to an external MIDI output; absent sends nothing. */
+  midiOut?: MidiOut
 }
 
 export interface GroovePart {
@@ -595,6 +598,8 @@ export function validateGroove(raw: unknown): Groove | null {
       ...(swing ? { swing } : {}), ...(length ? { length } : {}),
     }
     if (t.kind === 'synth' && isWheelMode(t.wheel) && t.wheel !== 'mod') track.wheel = t.wheel
+    const midiOut = validMidiOut(t.midiOut)
+    if (midiOut) track.midiOut = midiOut
     oldKnobs.push(validKnobs(t.knobs))
     tracks.push(track)
     oldRows.push(validRow(t.steps, t.kind === 'drums'))

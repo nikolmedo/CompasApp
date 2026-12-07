@@ -157,3 +157,53 @@ describe('song files carry the Groove pattern', () => {
     expect(broken).not.toHaveProperty('groove')
   })
 })
+
+describe('MIDI out on layers and Groove tracks', () => {
+  const song = (patch: (song: Record<string, any>) => void) => {
+    const groove = roundTrip(newGroove(['epiano', 'subbass', 'pluck']))
+    const value: Record<string, any> = { format: 'compas-song', version: 2, bpm: 110, bars: 2, tracks: tracks(), armed: 'keys1', groove }
+    patch(value)
+    return validateSong(roundTrip(value))!
+  }
+
+  it('loads a song saved before MIDI out unchanged: no layer or track gets one', () => {
+    const valid = song(() => undefined)
+    expect(valid.tracks).toEqual(tracks())
+    expect(valid.tracks.every((track) => !('midiOut' in track))).toBe(true)
+    expect(valid.groove!.tracks.every((track) => !('midiOut' in track))).toBe(true)
+    expect(valid.groove).toEqual(roundTrip(newGroove(['epiano', 'subbass', 'pluck'])))
+  })
+
+  it('keeps a layer’s and a track’s MIDI out exactly, on pads and keys alike', () => {
+    const keys = { port: 'MIDIOUT5 (MPK mini IV)', channel: 2, mode: 'external' }
+    const pads = { port: 'loopMIDI Port', channel: 10, mode: 'both' }
+    const valid = song((s) => {
+      s.tracks[0].midiOut = pads
+      s.tracks[1].midiOut = keys
+      s.groove.tracks[0].midiOut = pads
+      s.groove.tracks[4].midiOut = keys
+    })
+    expect(valid.tracks[0].midiOut).toEqual(pads)
+    expect(valid.tracks[1].midiOut).toEqual(keys)
+    expect(valid.groove!.tracks[0].midiOut).toEqual(pads)
+    expect(valid.groove!.tracks[4].midiOut).toEqual(keys)
+    // Saved again and read back, it is the same data, so the saved session is never seen as changed.
+    expect(validateSong(roundTrip({ format: 'compas-song', ...valid }))).toEqual(valid)
+  })
+
+  it('drops a malformed MIDI out and keeps the layer and the track', () => {
+    const valid = song((s) => {
+      s.tracks[1].midiOut = { port: 'Synth', channel: 0, mode: 'both' }
+      s.groove.tracks[4].midiOut = 'Synth'
+    })
+    expect(valid.tracks[1]).toEqual(tracks()[1])
+    expect(valid.groove!.tracks[4]).toEqual(roundTrip(newGroove(['epiano', 'subbass', 'pluck'])).tracks[4])
+  })
+
+  it('checks the saved session the same way', () => {
+    const saved = tracks()
+    const loop = validateLoop(roundTrip({ tracks: [{ ...saved[0], midiOut: { port: 'Synth', channel: 1, mode: 'both' } }, { ...saved[1], midiOut: { channel: 3 } }, saved[2], saved[3]] }), tracks())
+    expect(loop.tracks![0].midiOut).toEqual({ port: 'Synth', channel: 1, mode: 'both' })
+    expect(loop.tracks![1]).toEqual(tracks()[1])
+  })
+})
