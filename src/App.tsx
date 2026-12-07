@@ -98,7 +98,7 @@ function Header() {
   return (
     <header className="app-header">
       <span className="brand">Compas</span>
-      <nav>
+      <nav aria-label={t('primaryNav')}>
         {views.map((id) => (
           <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => set({ view: id })}>{t(id)}</button>
         ))}

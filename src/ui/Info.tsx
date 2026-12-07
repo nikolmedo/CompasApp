@@ -6,7 +6,7 @@ export function Info({ text, label }: { text: string; label: string }) {
   const anchor = `--info${id.replace(/:/g, '')}`
   return (
     <>
-      <button type="button" className="info" popoverTarget={id} aria-label={label} title={text} style={{ anchorName: anchor } as React.CSSProperties}>
+      <button type="button" className="info" popoverTarget={id} aria-label={label} style={{ anchorName: anchor } as React.CSSProperties}>
         i
       </button>
       <div id={id} popover="auto" className="info-note" style={{ positionAnchor: anchor } as React.CSSProperties}>

@@ -265,7 +265,7 @@ function Knob({ index, showValue = false }: { index: number; showValue?: boolean
         aria-valuenow={percent}
         aria-valuetext={shown}
         title={`${param ? param.title || label : label}: ${shown}`}
-        style={{ '--turn': `${-135 + value * 270}deg` } as React.CSSProperties}
+        style={{ '--turn': `${-135 + value * 270}deg`, '--pct': `${value * 100}%` } as React.CSSProperties}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId)
           drag.current = { y: event.clientY, value: knobPosition(index) }
@@ -290,7 +290,7 @@ function Knob({ index, showValue = false }: { index: number; showValue?: boolean
         <i />
       </div>
       <small className={param ? 'param' : undefined}>{label}</small>
-      {showValue && <span className="knob-value mono">{shown}</span>}
+      <span className={`knob-value mono${showValue ? '' : ' compact'}`}>{shown}</span>
     </div>
   )
 }
@@ -349,8 +349,12 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
       ref={ref}
       className="wheel"
       role="slider"
+      tabIndex={0}
       aria-label={t(kind === 'bend' ? 'pitchWheel' : 'modWheel')}
+      aria-valuemin={kind === 'bend' ? -100 : 0}
+      aria-valuemax={100}
       aria-valuenow={Math.round(value * 100)}
+      aria-valuetext={`${Math.round(value * 100)}%`}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId)
         fromPointer(event)
@@ -360,6 +364,28 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
       // The pitch wheel is sprung on the hardware: it returns to centre when released.
       onPointerUp={() => kind === 'bend' && apply(0)}
       onPointerCancel={() => kind === 'bend' && apply(0)}
+      onKeyDown={(event) => {
+        const min = kind === 'bend' ? -1 : 0
+        const step = 0.05
+        if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+          event.preventDefault()
+          apply(Math.min(1, value + step))
+          signal('wheel')
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+          event.preventDefault()
+          apply(Math.max(min, value - step))
+          signal('wheel')
+        } else if (event.key === 'Home') {
+          event.preventDefault()
+          apply(min)
+        } else if (event.key === 'End') {
+          event.preventDefault()
+          apply(1)
+        } else if (event.key === '0' && kind === 'bend') {
+          event.preventDefault()
+          apply(0)
+        }
+      }}
     >
       <i style={{ bottom: `calc(${position} * (100% - 14px))` }} />
       <small>{kind === 'bend' ? 'PITCH' : 'MOD'}</small>
