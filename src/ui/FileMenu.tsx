@@ -30,9 +30,14 @@ export function FileMenu() {
   const exportLoop = async () => {
     setBusy(true)
     setMessage({ text: t('grooveExporting'), error: false })
-    await exportWav()
-    setBusy(false)
-    setMessage(null)
+    try {
+      await exportWav()
+      setMessage(null)
+    } catch {
+      setMessage({ text: t('grooveExportFailed'), error: true })
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <div className="file-menu">

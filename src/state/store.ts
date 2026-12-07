@@ -39,6 +39,8 @@ export interface State {
   panel: Panel
   /** Whether the side panel of Play and Groove (Guide, Arp, Samples) is open. Collapsed until the user opens it. */
   sidePanelOpen: boolean
+  /** The same panel's state in Groove, kept apart so opening it in Play does not narrow the grid. */
+  groovePanelOpen: boolean
   /** The Groove view's song: its parts and arrangement, its own data apart from the loop. */
   groove: Groove
   /** The Groove track the pads, knobs and keys work on. */
@@ -264,6 +266,7 @@ const initial: State = {
   view: 'play',
   panel: 'coach',
   sidePanelOpen: false,
+  groovePanelOpen: false,
   groove: defaultGroove(),
   grooveTrack: 0,
   groovePage: 0,
@@ -372,7 +375,7 @@ const PERSISTED = [
   'checkUpdates', 'dismissedUpdate', 'groove', 'grooveTrack', 'grooveMode', 'grooveFollow', 'showGroove', 'showLessons', 'library', 'pluginStates',
   // Toggles only the app keeps. Scale, Chord and the octave are not here: the MPK reports them,
   // Scale and Chord as a toggle, so a saved value could start out of step with the device.
-  'panel', 'sidePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId', 'grooveSoloId',
+  'panel', 'sidePanelOpen', 'groovePanelOpen', 'arpOn', 'latch', 'noteRepeat', 'fullLevel', 'soloTrackId', 'grooveSoloId',
 ] as const satisfies readonly (keyof State)[]
 
 /**

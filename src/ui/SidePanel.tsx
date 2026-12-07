@@ -54,7 +54,7 @@ function Coach() {
           <span className="mono">{done}/{LESSONS.length}</span>
         </button>
       )}
-      <p className="hint shortcuts">{t('shortcutsLabel')} <Info label={t('shortcutsLabel')} text={t('keyboardHint')} /></p>
+      <div className="hint shortcuts">{t('shortcutsLabel')} <Info label={t('shortcutsLabel')} text={t('keyboardHint')} /></div>
     </div>
   )
 }
@@ -198,7 +198,7 @@ function GrooveGuide() {
           <p className="hint">{t(body)}</p>
         </section>
       ))}
-      <p className="hint shortcuts">{t('shortcutsLabel')} <Info label={t('shortcutsLabel')} text={t('keyboardHint')} /></p>
+      <div className="hint shortcuts">{t('shortcutsLabel')} <Info label={t('shortcutsLabel')} text={t('keyboardHint')} /></div>
     </div>
   )
 }
@@ -213,21 +213,22 @@ export function SidePanel() {
   const mode = useStore((s) => s.mode)
   const showLessons = useStore((s) => s.showLessons)
   const selected = useStore((s) => s.panel)
-  const open = useStore((s) => s.sidePanelOpen)
   const view = useStore((s) => s.view)
+  const flag = view === 'groove' ? 'groovePanelOpen' : 'sidePanelOpen'
+  const open = useStore((s) => s[flag])
   const tabs = sidePanels({ view, mode, showLessons })
   const label = (tab: Panel) => t(tab === 'samples' ? 'samplesTab' : tab)
   const panel = tabs.includes(selected) ? selected : tabs[0]
   const toggle = (
     <button type="button" className="side-toggle" aria-expanded={open} aria-controls="side-panel" title={t(open ? 'closePanel' : 'openPanel')}
-      aria-label={t(open ? 'closePanel' : 'openPanel')} onClick={() => set({ sidePanelOpen: !open })}>{open ? '»' : '«'}</button>
+      aria-label={t(open ? 'closePanel' : 'openPanel')} onClick={() => set({ [flag]: !open })}>{open ? '»' : '«'}</button>
   )
   if (!open) {
     return (
       <aside className="side collapsed" id="side-panel">
         {toggle}
         {tabs.map((tab) => (
-          <button key={tab} type="button" className="side-tab" onClick={() => set({ panel: tab, sidePanelOpen: true })}>{label(tab)}</button>
+          <button key={tab} type="button" className="side-tab" onClick={() => set({ panel: tab, [flag]: true })}>{label(tab)}</button>
         ))}
       </aside>
     )

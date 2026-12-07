@@ -327,6 +327,16 @@ describe('the side panel', () => {
     expect(store.sidePanels({ view: 'groove', mode: 'pro', showLessons: false })).toEqual(['samples', 'coach'])
   })
 
+  it('keeps the Groove panel apart from the Play one, so opening it in Play does not narrow the grid', async () => {
+    vi.useFakeTimers()
+    const { store, storage } = await startStore()
+    store.set({ sidePanelOpen: true })
+    expect(store.get().groovePanelOpen).toBe(false)
+    store.set({ groovePanelOpen: true })
+    vi.advanceTimersByTime(400)
+    expect((await startStore(stored(storage))).store.get().groovePanelOpen).toBe(true)
+  })
+
   it('opens on the Guide when the saved tab no longer exists (the old Project tab)', async () => {
     const { store } = await startStore({ panel: 'song' })
     expect(store.get().panel).toBe('coach')
