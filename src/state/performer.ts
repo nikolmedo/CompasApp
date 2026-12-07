@@ -1397,6 +1397,42 @@ function applyWheel() {
   audio().setMod(target && target.mode !== 'mod' ? 0 : state.mod)
 }
 
+/** The mod wheel moved on screen (the controller's wheel, a track's effect panel), as the MPK's wheel moves it. */
+export function setModWheel(value: number) {
+  set({ mod: Math.min(1, Math.max(0, value)) })
+  signal('wheel')
+  applyWheel()
+}
+
+/** Makes a keys layer or Groove synth track the one live keys play, so its wheel effect is the one heard. */
+export function focusWheelTarget(target: { layer: string } | { groove: number }) {
+  if ('layer' in target) {
+    if (!get().tracks.some((track) => track.id === target.layer && track.kind === 'keys')) return
+    set({ armed: target.layer })
+  } else {
+    if (get().groove.tracks[target.groove]?.kind !== 'synth') return
+    selectGrooveTrack(target.groove)
+  }
+  applyWheel()
+}
+
+const PREVIEW_ID = 'ui:wheel-preview'
+
+/**
+ * Holds a chord of the key around middle C on the live keys path, so the wheel effect (strum, swell, stutter, the
+ * arpeggiator's density) is heard without a keyboard; `false` lets it go.
+ */
+export function previewWheel(down: boolean) {
+  release(PREVIEW_ID)
+  if (!down) return
+  const state = get()
+  audio()
+  const root = 60 + state.key
+  const notes = chordFor(root, { type: state.chordType, key: state.key, scale: state.scale, inversion: 0 })
+  if (state.view === 'groove') return grooveKeyDown(PREVIEW_ID, notes, 0.8)
+  hold(PREVIEW_ID, root, notes, 0.8, true, armedTrack(state))
+}
+
 /** A keys layer's wheel mode, one undo step. */
 export function setLayerWheel(id: string, wheel: WheelMode) {
   if (!get().tracks.some((track) => track.id === id && track.kind === 'keys')) return
