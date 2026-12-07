@@ -154,8 +154,10 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .layer-label:hover { color: var(--ink); }
 .track.armed .layer-label { color: var(--ink); }
 .sound { background: none; border: 0; padding: 0 0 1px; font-size: 14px; font-weight: 700; line-height: 1.25; text-align: left; border-bottom: 1px dashed #555864; border-radius: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sound.compact { font-size: 12.5px; font-weight: 600; }
 .sound:hover { border-bottom-color: var(--ink); }
 .sound-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sound-row.compact { gap: 5px; }
 .plugin-editor { display: grid; place-items: center; width: 24px; height: 22px; padding: 0; margin-left: auto; font-size: 13px; line-height: 1; flex: none; }
 .plugin-editor.loading { opacity: .55; cursor: progress; }
 .plugin-editor .spinner { width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
@@ -196,6 +198,17 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .picker button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 5px 8px; font-weight: 500; }
 .picker button:hover { background: #ffffff12; }
 .picker button.current { background: var(--ink); color: #111; font-weight: 700; }
+.picker .picker-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.picker .picker-search {
+  flex: 1; background: #0d0e11; border: 1px solid var(--line); border-radius: 7px;
+  padding: 6px 10px; font-size: 13px; color: var(--ink);
+}
+.picker .picker-search:focus { border-color: var(--cyan); outline: none; }
+.picker .picker-close {
+  width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
+  border-radius: 6px; font-size: 17px; color: var(--mute); flex: none;
+}
+.picker .picker-close:hover { color: var(--ink); }
 .picker .picker-tabs { grid-column: 1 / -1; display: flex; gap: 4px; border-bottom: 1px solid #ffffff1f; padding-bottom: 6px; }
 .picker .picker-tabs button { width: auto; display: inline-block; font-weight: 600; color: var(--mute); }
 .picker .picker-tabs button.on { color: var(--ink); background: #ffffff12; }
