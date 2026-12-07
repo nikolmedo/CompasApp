@@ -126,6 +126,16 @@ describe('automationSamples', () => {
     expect(cuts.slice(1).flatMap((to, i) => automationSamples(groove, cuts[i], to, 'part'))).toEqual(whole)
   })
 
+  it('takes every grid point exactly once whatever the windows, a grid point on a window’s edge included', () => {
+    const groove = written(song(), SYNTH, VOLUME, Array.from({ length: 64 }, (_, i): [number, number] => [i / 4, (i % 2) / 2]))
+    const whole = automationSamples(groove, 0, 64, 'part')
+    // 0.07 of a beat: edges such as 28.000000000000004 land just past a grid point.
+    const edges = Array.from({ length: Math.ceil(64 / 0.28) + 1 }, (_, i) => Math.min(64, i * 0.07 * 4))
+    const windows = edges.slice(1).flatMap((to, i) => automationSamples(groove, edges[i], to, 'part'))
+    expect(new Set(windows.map((s) => s.at)).size).toBe(windows.length)
+    expect(windows).toEqual(whole)
+  })
+
   it('samples a quarter of a sixteenth apart, only where the value changes, and always at each pass start', () => {
     const groove = written(song(), SYNTH, VOLUME, [[0, 0], [1, 1]])
     const samples = automationSamples(groove, 0, 17, 'part')
