@@ -68,7 +68,6 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .device-chip { display: flex; align-items: center; gap: 7px; font-weight: 500; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #555864; flex: none; }
 .dot.on { background: var(--lime); box-shadow: 0 0 8px var(--lime); }
-.lang { font-family: var(--mono); font-size: 12px; padding: 6px 8px; }
 
 /* ---------- transport ---------- */
 .transport { display: flex; align-items: center; gap: 10px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -82,13 +81,16 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .group { display: flex; align-items: center; gap: 6px; padding-left: 12px; border-left: 1px solid var(--line); color: var(--mute); }
 .group label { display: flex; align-items: center; gap: 6px; }
 .tempo input { width: 64px; font: 600 16px var(--mono); color: var(--ink); }
+.icon { display: block; flex: none; }
+.icon-button { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; }
+.transport .icon-button { width: 38px; height: 36px; }
 .vu { margin-left: auto; width: 72px; height: 8px; border-radius: 4px; background: #0d0e11; border: 1px solid var(--line); overflow: hidden; }
 .vu-fill { width: 100%; height: 100%; background: var(--lime); transform: scaleX(0); transform-origin: left center; transition: background .08s; }
 .vu-fill.hot { background: var(--red); }
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* ---------- play view ---------- */
-.play { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 100%; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 100%; }
 .stage { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 
 .tracks { display: grid; gap: 6px; --who: 208px; --lead: calc(var(--who) + 36px); --trail: 117px; }
@@ -96,6 +98,11 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .tracks-bar .hint { flex: 1 1 280px; margin: 0; }
 .tracks-bar button { padding: 4px 12px; white-space: nowrap; flex: none; }
 .tracks-bar .mono { white-space: nowrap; color: var(--mute); font-size: 12px; }
+.tracks-bar .icon-button { width: 30px; height: 30px; }
+/* The loop's own settings: length, grid and Easy mode, read as one group at the toolbar's right. */
+.loop-settings { display: flex; align-items: center; gap: 10px; padding-right: 10px; margin-right: 2px; border-right: 1px solid var(--line); color: var(--mute); font-size: 13px; }
+.loop-settings label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.loop-settings select { padding: 3px 6px; }
 .track-rows { position: relative; display: grid; gap: 6px; }
 .presets {
   position: absolute; inset: auto; top: anchor(bottom); left: anchor(left); margin: 6px 0 0; width: min(720px, 90vw); max-height: 70vh; overflow: auto;
@@ -192,6 +199,13 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .seq-bar .grow { flex: 1; }
 .seq-bar > button { padding: 4px 12px; }
 .seq-page button { padding: 2px 9px; }
+/* The selected track's tools: its name leads, in its colour, so it is clear which row they change. */
+.seq-track-bar { padding-top: 8px; border-top: 1px solid var(--line); }
+.track-name { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; white-space: nowrap; }
+.track-name::before { content: ''; width: 10px; height: 10px; border-radius: 3px; background: var(--track); }
+/* One line whether it holds a hint or the picked step's options, so picking a step does not move the grid. */
+.seq-step-bar { min-height: 30px; display: flex; align-items: center; margin: 0; font-size: 12px; }
+.seq-step-bar .step-name { font-weight: 700; color: var(--ink); white-space: nowrap; }
 .seq-page .mono { color: var(--ink); }
 
 .seq-grid { display: grid; gap: 3px; }
@@ -204,27 +218,68 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 }
 .seq-row.selected .seq-chip { background: var(--track); border-color: var(--track); color: #111; }
 .seq-who { display: grid; gap: 0; flex: 1; min-width: 0; }
-.seq-who small { font-size: 9.5px; line-height: 1.2; font-stretch: 80%; text-transform: uppercase; letter-spacing: .07em; color: var(--mute); }
-.seq-who .track-volume { margin-left: 8px; text-transform: none; letter-spacing: 0; font-stretch: normal; }
+.seq-who > small { white-space: nowrap; font-size: 9.5px; line-height: 1.2; font-stretch: 80%; text-transform: uppercase; letter-spacing: .07em; color: var(--mute); }
+.seq-who .track-volume { margin-left: 8px; text-transform: none; letter-spacing: 0; font-stretch: normal; white-space: nowrap; }
 .seq-who select { width: 100%; height: 19px; padding: 0 4px; font-size: 12.5px; font-weight: 600; background: transparent; border-color: transparent; }
 .seq-who select:hover, .seq-who select:focus-visible { border-color: var(--line); background: #0d0e11; }
-/* Per-track wheel and MIDI out: one quiet secondary line (short option text, the full name is in title and aria-label). */
-.track-extras { display: flex; flex-wrap: wrap; gap: 1px 4px; min-width: 0; }
-.track-extras > select, .track-extras .midi-out { flex: 1 1 78px; min-width: 0; }
-.midi-out { display: flex; gap: 4px; }
-.midi-out > select { flex: 1 1 0; min-width: 0; }
-.who .track-extras select, .seq-who .track-extras select {
-  width: 100%; height: 16px; padding: 0 2px; font-size: 10.5px; font-weight: 400; color: var(--mute); text-overflow: ellipsis;
+/* Per-track effects button: a quiet icon in the track's header line, lit when the wheel or MIDI out is in use. */
+.track-fx {
+  position: relative; display: grid; place-items: center; flex: none; width: 20px; height: 16px; padding: 0; margin-left: auto;
+  background: none; border: 1px solid transparent; border-radius: 4px; color: var(--mute); opacity: .75;
 }
-.who .track-extras select:hover, .seq-who .track-extras select:hover, .who .track-extras select:focus-visible { color: var(--ink); }
+.track-fx svg { width: 12px; height: 12px; fill: currentColor; stroke: currentColor; stroke-width: 1.2; }
+.track-fx svg path { fill: none; }
+.track-fx:hover, .track-fx:focus-visible, .track-fx:popover-open { opacity: 1; color: var(--ink); border-color: #555864; }
+.track-fx.fx-wheel, .track-fx.fx-midi-out { opacity: 1; color: var(--lime); }
+.track-fx.fx-midi-out::after { content: ''; position: absolute; top: -2px; right: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--cyan); }
+.track-fx.fx-external { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 55%, transparent); }
+.track-fx + .remove-layer { margin-left: 0; }
+.fx-panel {
+  position: absolute; inset: auto; margin: 6px 0; width: 340px; max-height: min(100%, 560px); overflow: auto; position-try-order: most-block-size;
+  position-area: block-end span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  background: var(--raised); color: var(--ink); border: 1px solid #555864; border-radius: 10px; padding: 0 12px 10px; box-shadow: 0 18px 40px #000a;
+  text-transform: none; letter-spacing: normal; font-stretch: normal; font-size: 13px; line-height: 1.45; white-space: normal;
+}
+.fx-panel header {
+  position: sticky; top: 0; display: flex; align-items: baseline; gap: 8px; padding: 9px 0 7px; margin-bottom: 4px;
+  background: var(--raised); border-bottom: 1px solid #ffffff1f;
+}
+.fx-panel header span { color: var(--mute); font-size: 12px; }
+.fx-close { margin-left: auto; align-self: center; width: 22px; height: 22px; padding: 0; line-height: 1; background: none; border-color: transparent; color: var(--mute); }
+.fx-close:hover, .fx-close:focus-visible { color: var(--ink); border-color: var(--line); }
+.fx-panel section { display: grid; gap: 7px; padding: 6px 0 8px; }
+.fx-panel section + section { border-top: 1px solid #ffffff14; padding-top: 10px; }
+.fx-panel h4 { font-size: 11px; font-stretch: 80%; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); }
+.fx-panel .hint { font-size: 11.5px; line-height: 1.4; }
+.fx-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.fx-modes label {
+  display: grid; gap: 1px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; background: #0d0e11;
+}
+.fx-modes label:hover { border-color: #555864; }
+.fx-modes label.on { border-color: var(--lime); background: color-mix(in srgb, var(--lime) 12%, #0d0e11); }
+.fx-modes label:has(input:focus-visible) { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.fx-modes input { position: absolute; opacity: 0; pointer-events: none; }
+.fx-modes b { font-size: 12.5px; font-weight: 650; }
+.fx-modes small { font-size: 10.5px; line-height: 1.3; color: var(--mute); }
+.fx-amount { display: flex; align-items: center; gap: 10px; }
+.fx-amount label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12px; color: var(--mute); }
+.fx-amount input { flex: 1; min-width: 0; accent-color: var(--lime); }
+.fx-amount output { width: 4ch; text-align: right; color: var(--ink); font-size: 12px; }
+.fx-try { flex: none; padding: 5px 10px; background: #0d0e11; border-color: #555864; font-size: 12px; font-weight: 600; touch-action: none; }
+.fx-try:active { background: var(--lime); border-color: var(--lime); color: #111; }
+.fx-midi { display: grid; grid-template-columns: 1fr 76px; gap: 7px 8px; align-items: end; }
+.fx-midi label { display: grid; gap: 3px; font-size: 11.5px; color: var(--mute); min-width: 0; }
+.fx-midi select { width: 100%; min-width: 0; color: var(--ink); }
+.fx-plays { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--mute); }
+.fx-plays .segmented button { padding: 4px 10px; font-size: 12px; }
+.fx-warn { grid-column: 1 / -1; color: var(--cyan); }
 .seq-row.muted .seq-steps { opacity: .3; }
-/* Short screens (a 768-pixel tablet): the hint under the grid goes and rows tighten, so the song and the knobs fit. */
+/* Short screens (a 768-pixel tablet): rows tighten, so the song and the knobs fit. */
 @media (max-height: 780px) {
-  .seq-panel > .hint { display: none; }
   .seq-steps .cell { height: 22px; }
   .seq-chip { width: 22px; height: 22px; font-size: 11px; }
   .seq-who select { height: 17px; font-size: 12px; }
-  .seq-who small { font-size: 9px; }
+  .seq-who > small { font-size: 9px; }
   .seq-view { gap: 6px; }
   .seq-panel { gap: 6px; padding-block: 8px 6px; }
   .seq-grid { gap: 1px; }
@@ -267,8 +322,10 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .seq-ruler span.bar { color: var(--ink); }
 .seq-ruler span.now { border-bottom-color: var(--red); color: var(--ink); }
 
-/* Groove's file menu, at the right end of the transport bar. */
+/* The file menu, at the right end of the transport bar in Play and Groove. */
 .file-menu { display: flex; align-items: center; gap: 8px; }
+.file-menu > button { display: flex; align-items: center; gap: 7px; }
+.file-menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
 .file-menu small { font-size: 12px; max-width: 320px; }
 .file-menu-list {
   position: absolute; inset: auto; top: anchor(bottom); right: anchor(right); margin: 6px 0 0; min-width: 190px; padding: 6px;
@@ -278,12 +335,13 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .file-menu-list button { text-align: left; background: none; border: 0; padding: 7px 10px; white-space: nowrap; }
 .file-menu-list button:hover:not(:disabled) { background: #ffffff12; }
 .add-menu-list { right: auto; left: anchor(left); }
+#loop-actions { min-width: 210px; }
 .remove-layer {
   margin-left: auto; padding: 0 5px; min-width: 0; height: 15px; line-height: 13px; font: 700 12px/13px var(--mono);
   background: none; border: 1px solid transparent; border-radius: 4px; color: var(--mute); opacity: .8;
 }
 .remove-layer:hover, .remove-layer:focus-visible { opacity: 1; color: var(--red); border-color: #555864; }
-.seq-who small { display: flex; align-items: center; }
+.seq-who > small { display: flex; align-items: center; }
 
 /* The song: one block per slot, as wide as it lasts, the part being edited outlined and the one playing lit. */
 .song-lane { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
@@ -459,7 +517,10 @@ a.button { display: inline-block; text-decoration: none; color: inherit; font-si
 .flag { padding: 0; height: 16px; font: 600 9px var(--mono); color: var(--mute); border-radius: 3px; }
 .flag.on.sustain { background: #4a8dff; border-color: #4a8dff; color: #fff; }
 .flag.on.ratchet { background: #3fbf5b; border-color: #3fbf5b; color: #111; }
-.samples { display: grid; gap: 6px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.samples { display: grid; gap: 6px; }
+.guide { display: grid; gap: 14px; }
+.guide h4 { font-size: 13px; margin-bottom: 3px; }
+.shortcuts { display: flex; align-items: center; gap: 6px; }
 .samples h4 { font-size: 13px; }
 .samples .row button { padding: 3px 9px; font-size: 12px; }
 

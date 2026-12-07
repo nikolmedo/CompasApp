@@ -16,8 +16,7 @@ import {
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
-import { MidiOutSelect, WheelSelect } from './Loop'
-import { wheelOf } from '../core/wheelFx'
+import { TrackFx } from './TrackFx'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { grooveKnobs, KNOBS, set, useStore } from '../state/store'
 import { Controller } from './Controller'
@@ -189,6 +188,8 @@ function PartsBar() {
         }}
       />
       <button type="button" className="small" title={t('grooveRemovePart')} aria-label={t('grooveRemovePart')} disabled={parts.length <= 1} onClick={() => removeGroovePart(current)}>✕</button>
+      <PartLength />
+      <Pages />
       <span className="grow" />
       <div className="seq-field">
         <span>{t('groovePlays')}</span>
@@ -216,10 +217,12 @@ function TrackAutomation({ index }: { index: number }) {
   const lang = useStore((s) => s.lang)
   const knobs = useStore((s) => automatedKnobsOf(s.groove, index, s.groove.part).join(','))
   const names = knobs ? knobs.split(',').map((knob) => KNOB_LABELS[KNOBS[Number(knob)]][lang]) : []
+  // Shown only when there is something to clear: most tracks never get lanes.
+  if (names.length === 0) return null
   return (
     <div className="seq-field">
-      {names.length > 0 && <span className="track-automation" title={t('grooveAutomationLanes')}>{t('grooveAutomationLanes')}: {names.join(' · ')}</span>}
-      <button type="button" className="small" disabled={names.length === 0} title={t('grooveAutomationClearTitle')} onClick={clearGrooveAutomation}>{t('grooveAutomationClear')}</button>
+      <span className="track-automation" title={t('grooveAutomationLanes')}>{t('grooveAutomationLanes')}: {names.join(' · ')}</span>
+      <button type="button" className="small" title={t('grooveAutomationClearTitle')} onClick={clearGrooveAutomation}>{t('grooveAutomationClear')}</button>
     </div>
   )
 }
@@ -257,7 +260,7 @@ function SongLane() {
               role="listitem"
               data-slot={index}
               className={`song-slot${slot.part === groove.part ? ' editing' : ''}`}
-              style={{ flexGrow: steps, '--hue': `${(slot.part * 47) % 360}` } as React.CSSProperties}
+              style={{ flexGrow: steps, '--hue': `${(200 + slot.part * 47) % 360}` } as React.CSSProperties}
               title={`${part.name} · ${steps / 16} ${t('bars')}`}
             >
               <button type="button" className="slot-name" onClick={() => selectGroovePart(slot.part)}>{part.name}</button>
@@ -343,11 +346,14 @@ function StepOptionsBar({ cell }: { cell: GrooveStep | null }) {
   const ratchet = cell?.ratchet ?? 1
   const chances = CHANCES.includes(chance) ? CHANCES : [...CHANCES, chance].sort((a, b) => b - a)
   return (
+    <>
     <div className="seq-field">
       <span>{t('grooveChance')}</span>
       <select aria-label={t('grooveChance')} disabled={!cell} value={chance} onChange={(e) => setGrooveStepOptions({ probability: Number(e.target.value) })}>
         {chances.map((value) => <option key={value} value={value}>{value} %</option>)}
       </select>
+    </div>
+    <div className="seq-field">
       <span>{t('grooveRatchet')}</span>
       <div className="segmented" role="group" aria-label={t('grooveRatchet')}>
         {Array.from({ length: MAX_RATCHET }, (_, i) => i + 1).map((value) => (
@@ -359,6 +365,7 @@ function StepOptionsBar({ cell }: { cell: GrooveStep | null }) {
       </button>
       <Info text={t('grooveStepOptionsInfo')} label={t('grooveChance')} />
     </div>
+    </>
   )
 }
 
@@ -371,7 +378,7 @@ function TrackLength({ index }: { index: number }) {
   const length = useStore((s) => trackLength(s.groove, index))
   return (
     <div className="seq-field">
-      <span>{t('grooveTrackLength')}</span>
+      <span>{t('grooveSteps')}</span>
       <select
         aria-label={t('grooveTrackLength')} value={length}
         // The part's own length means no length of its own, so the track follows every part's.
@@ -391,7 +398,7 @@ function TrackSwing({ index }: { index: number }) {
   const options = SWINGS.includes(swing) ? SWINGS : [...SWINGS, swing].sort((a, b) => a - b)
   return (
     <div className="seq-field">
-      <span>{t('grooveTrackSwing')}</span>
+      <span>{t('swing')}</span>
       <select aria-label={t('grooveTrackSwing')} value={swing} onChange={(e) => setGrooveTrackSwing(index, Number(e.target.value))}>
         {options.map((value) => <option key={value} value={value}>{value} %</option>)}
       </select>
@@ -400,45 +407,77 @@ function TrackSwing({ index }: { index: number }) {
   )
 }
 
-function GrooveBar() {
+/** How many steps the part being edited has. */
+function PartLength() {
+  const t = useT()
+  const length = useStore((s) => partLength(s.groove))
+  return (
+    <div className="seq-field">
+      <span>{t('grooveSteps')}</span>
+      <div className="segmented" role="group" aria-label={t('grooveSteps')}>
+        {GROOVE_LENGTHS.map((option) => (
+          <button key={option} type="button" aria-pressed={length === option} onClick={() => setGrooveLength(option)}>{option}</button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * What acts on the selected track, named by its colour and name so it is clear which row the tools change: its own
+ * length and swing, its automation, and generate, mutate and clear. The kit and adding a track close the row.
+ */
+function TrackBar({ name }: { name: string }) {
   const t = useT()
   const selected = useStore((s) => s.grooveTrack)
-  const picked = useStore((s) => s.grooveStep)
   const kit = useStore((s) => s.groove.kit)
-  const length = useStore((s) => partLength(s.groove))
-  const steps = useStore((s) => stepsOf(s.groove, s.grooveTrack))
+  const color = useStore((s) => cssColor(grooveTrackColor(s.groove, s.grooveTrack)))
+  const empty = useStore((s) => stepsOf(s.groove, s.grooveTrack).every((step) => step === null))
   const full = useStore((s) => s.groove.tracks.length >= MAX_GROOVE_TRACKS)
   return (
-    <div className="seq-bar">
+    <div className="seq-bar seq-track-bar" style={{ '--track': color } as React.CSSProperties}>
+      <span className="track-name" title={t('grooveSelectTrack')}>{name}</span>
+      <TrackLength index={selected} />
+      <TrackSwing index={selected} />
       <div className="seq-field">
-        <span>{t('grooveSteps')}</span>
-        <div className="segmented" role="group" aria-label={t('grooveSteps')}>
-          {GROOVE_LENGTHS.map((option) => (
-            <button key={option} type="button" aria-pressed={length === option} onClick={() => setGrooveLength(option)}>{option}</button>
-          ))}
-        </div>
+        <button type="button" title={t('grooveGenerateInfo')} onClick={generateGrooveTrack}>{t('grooveGenerate')}</button>
+        <button type="button" disabled={empty} title={t('grooveMutateInfo')} onClick={mutateGrooveTrack}>{t('grooveMutate')}</button>
+        <button type="button" disabled={empty} onClick={() => clearGrooveTrack(selected)}>{t('grooveClearTrack')}</button>
       </div>
-      <Pages />
+      <TrackAutomation index={selected} />
+      <span className="grow" />
       <div className="seq-field">
         <span>{t('grooveKit')}</span>
         <SoundSelect kits label={t('grooveKit')} sound={kit} channelId="groove:drums" onChange={setGrooveKit} />
         <PluginWarning sound={kit} />
         <PluginEditorButton channelId="groove:drums" sound={kit} />
       </div>
-      <TrackLength index={selected} />
-      <TrackSwing index={selected} />
-      <TrackAutomation index={selected} />
       <AddMenu
         id="add-groove-track" label={t('grooveAddTrack')} disabled={full} title={t('grooveTrackLimit').replace('{n}', String(MAX_GROOVE_TRACKS))}
         choices={[{ label: t('grooveAddSynth'), onPick: () => addGrooveTrackOf('synth') }, { label: t('grooveAddDrum'), onPick: () => addGrooveTrackOf('drums') }]}
       />
-      <span className="grow" />
-      <StepOptionsBar cell={picked === null ? null : steps[picked] ?? null} />
+    </div>
+  )
+}
+
+/**
+ * Under the grid: the picked step's options when a step is picked, else a one-line hint. One line either way, so
+ * picking a step does not move the grid.
+ */
+function StepBar({ empty }: { empty: boolean }) {
+  const t = useT()
+  const picked = useStore((s) => s.grooveStep)
+  const synth = useStore((s) => s.groove.tracks[s.grooveTrack]?.kind === 'synth')
+  const steps = useStore((s) => stepsOf(s.groove, s.grooveTrack))
+  if (picked === null) return <p className="hint seq-step-bar">{t(empty ? 'grooveEmpty' : 'grooveStepPickHint')}</p>
+  return (
+    <div className="seq-bar seq-step-bar" role="group" aria-label={t('grooveStepOptions')}>
+      <span className="step-name">{synth ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : `${t('grooveStepOptions')} · ${picked + 1}`}</span>
+      <StepOptionsBar cell={steps[picked] ?? null} />
       <SplitButton picked={picked} steps={steps} />
-      <button type="button" disabled={picked === null || !steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
-      <button type="button" title={t('grooveGenerateInfo')} onClick={generateGrooveTrack}>{t('grooveGenerate')}</button>
-      <button type="button" disabled={steps.every((step) => step === null)} title={t('grooveMutateInfo')} onClick={mutateGrooveTrack}>{t('grooveMutate')}</button>
-      <button type="button" disabled={steps.every((step) => step === null)} onClick={() => clearGrooveTrack(selected)}>{t('grooveClearTrack')}</button>
+      <button type="button" disabled={!steps[picked]} onClick={clearGrooveStep} title="Delete">{t('grooveClearStep')}</button>
+      <span className="grow" />
+      <button type="button" className="small" aria-label={t('dismiss')} title={`${t('dismiss')} (Esc)`} onClick={() => set({ grooveStep: null })}>✕</button>
     </div>
   )
 }
@@ -511,7 +550,6 @@ export function Groove() {
   const from = Math.floor((page * PAGE_STEPS) / shown) * shown
   const drumNames = padNames(kitById(groove.kit))
   const empty = groove.tracks.every((_, index) => stepsOf(groove, index).every((step) => step === null))
-  const hint = picked !== null && groove.tracks[selected]?.kind === 'synth' ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : t(empty ? 'grooveEmpty' : 'grooveHint')
   let synth = 0
   let drums = 0
   const drumTracks = groove.tracks.filter((track) => track.kind === 'drums').length
@@ -521,7 +559,7 @@ export function Groove() {
       <section className="seq-panel" aria-label="Groove">
         <SongLane />
         <PartsBar />
-        <GrooveBar />
+        <TrackBar name={names[selected] ?? ''} />
         <div className="seq-grid">
           <Ruler from={from} length={shown} />
           {groove.tracks.map((track, index) => {
@@ -554,6 +592,12 @@ export function Groove() {
                     <small>
                       {track.kind === 'drums' ? `${t('drums')} ${drums}` : `${t('grooveSynth')} ${synth}`}
                       <TrackVolume index={index} />
+                      <TrackFx
+                        name={names[index]}
+                        track={track}
+                        wheel={track.kind === 'synth' ? { target: { groove: index }, onChange: (mode) => setGrooveWheel(index, mode) } : undefined}
+                        onMidiOut={(out) => setGrooveMidiOut(index, out)}
+                      />
                       {removable && (
                         <button type="button" className="remove-layer" title={t('grooveRemoveTrack')} aria-label={`${t('grooveRemoveTrack')} ${names[index]}`} onClick={() => removeGrooveTrackAt(index)}>−</button>
                       )}
@@ -563,17 +607,10 @@ export function Groove() {
                         <select aria-label={t('grooveDrumPad')} value={track.pad} onChange={(e) => setGrooveDrumPad(index, Number(e.target.value))}>
                           {drumNames.map((name, pad) => <option key={pad} value={pad}>{name}</option>)}
                         </select>
-                        <div className="track-extras">
-                          <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
-                        </div>
                       </>
                     ) : (
                       <>
                         <SoundSelect sound={track.sound} channelId={`groove:${track.id}`} onChange={(sound) => selectGrooveSound(index, sound)} />
-                        <div className="track-extras">
-                          <WheelSelect value={wheelOf(track)} onChange={(mode) => setGrooveWheel(index, mode)} />
-                          <MidiOutSelect value={track.midiOut} onChange={(out) => setGrooveMidiOut(index, out)} />
-                        </div>
                         <PluginWarning sound={track.sound} />
                         <PluginEditorButton channelId={`groove:${track.id}`} sound={track.sound} />
                       </>
@@ -633,7 +670,7 @@ export function Groove() {
             )
           })}
         </div>
-        <p className="hint">{hint}</p>
+        <StepBar empty={empty} />
       </section>
       <Controller knobStrip />
     </div>

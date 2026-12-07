@@ -2,7 +2,7 @@ import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { KNOB_LABELS, SHIFT_PADS, STRINGS, useT } from '../i18n/strings'
 import { CHORD_TYPES, KEY_MAPS, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type KeyMap, type ScaleId } from '../core/theory'
 import { padNameOf } from '../audio/sounds'
-import { audio, grooveTrackName, keyDown, selectGrooveTrack, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setOctave, signal, stepToBar, syncGrooveKnobs } from '../state/performer'
+import { audio, grooveTrackName, keyDown, selectGrooveTrack, keyUp, knobPosition, padDown, padUp, resetKnob, runAction, setArp, setKnob, setLatch, setModWheel, setOctave, signal, stepToBar, syncGrooveKnobs } from '../state/performer'
 import { padPlayOf, stepBarOf } from '../state/padLook'
 import { armedTrack, drumTrack, grooveKnobIndex, KNOBS, knobValue, loopBeats, pluginKnob, set, useStore } from '../state/store'
 import { useDeviceOwnsKey, useDeviceOwnsKeys } from './hardware'
@@ -329,9 +329,10 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
   const value = useStore((s) => s[kind])
   const ref = useRef<HTMLDivElement>(null)
   const apply = (next: number) => {
-    set(kind === 'bend' ? { bend: next } : { mod: next })
-    if (kind === 'bend') audio().setBend(next)
-    else audio().setMod(next)
+    // The mod wheel goes through the performer, so a track's wheel effect gets it instead of vibrato.
+    if (kind === 'mod') return setModWheel(next)
+    set({ bend: next })
+    audio().setBend(next)
   }
   const fromPointer = (event: ReactPointerEvent) => {
     const box = ref.current!.getBoundingClientRect()

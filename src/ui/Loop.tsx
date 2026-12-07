@@ -7,13 +7,14 @@ import { PAGE_STEPS, partLength, songSteps } from '../core/groove'
 import { PRESETS } from '../core/presets'
 import { noteLabel } from '../core/theory'
 import { useT } from '../i18n/strings'
-import { WHEEL_MODES, wheelOf, type WheelMode } from '../core/wheelFx'
-import { MIDI_OUT_MODES, midiOutPorts, type MidiOut, type MidiOutMode } from '../core/midiOut'
 import {
-  addLoopLayer, analyser, setLayerMidiOut, setLayerWheel, armPads, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, startFresh, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
+  addLoopLayer, analyser, setLayerMidiOut, setLayerWheel, armPads, clearAll, clearTrack, removeLoopLayer, deleteNotes, duplicateSelection, loadPreset, moveNotes, positionBeats, previewNote, quantizeAll, redo, refreshMix, selectSound, setBars, setBpm, stretchSelection, tapTempo, togglePlay, toggleRecord, toggleSolo, undo,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
-import { GrooveFileMenu } from './FileMenu'
+import { TrackFx } from './TrackFx'
+import { FileMenu } from './FileMenu'
+import { Info } from './Info'
+import { MetronomeIcon, MoreIcon, RedoIcon, UndoIcon } from './icons'
 import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { drumTrack, KNOBS, layerKnobs, PADS_VOLUME_KNOB, set, updateTrack, useStore } from '../state/store'
 
@@ -49,20 +50,19 @@ function LevelMeter() {
   )
 }
 
-/** Play, record, tempo and loop length. The only timeline controls the app has. */
+/**
+ * Play, record, undo, tempo and the file menu: the same bar in every view. What belongs to one view's content (the
+ * loop's length and grid, Groove's steps) sits in that view's own toolbar.
+ */
 export function Transport() {
   const t = useT()
   const playing = useStore((s) => s.playing)
   const recording = useStore((s) => s.recording)
   const countingIn = useStore((s) => s.countingIn)
   const bpm = useStore((s) => s.bpm)
-  const bars = useStore((s) => s.bars)
-  const openTake = useStore((s) => s.openTake)
   const metronome = useStore((s) => s.metronome)
-  const quantize = useStore((s) => s.quantize)
-  const timingAssist = useStore((s) => s.timingAssist)
-  // Groove has its own length, the part's or the whole song's; the loop's bars, quantize and assist do not apply there.
-  const grooveView = useStore((s) => s.view === 'groove')
+  const files = useStore((s) => s.view === 'play' || s.view === 'groove')
+  // Groove's length is the part's or the whole song's.
   const span = useStore((s) => (s.view === 'groove' ? (s.grooveMode === 'song' ? songSteps(s.groove) : partLength(s.groove)) / PAGE_STEPS : s.bars))
   const canUndo = useStore((s) => s.canUndo)
   const canRedo = useStore((s) => s.canRedo)
@@ -97,19 +97,19 @@ export function Transport() {
 
   return (
     <div className="transport">
-      <button type="button" className={`record${recording ? ' on' : ''}`} onClick={toggleRecord} aria-pressed={recording} title="R">
+      <button type="button" className={`record${recording ? ' on' : ''}`} onClick={toggleRecord} aria-pressed={recording} title={`${t('record')} (R)`}>
         <i />
         {recording ? (countingIn ? t('countIn') : t('stopRecording')) : t('record')}
       </button>
-      <button type="button" className="play" onClick={togglePlay} title="Space">
+      <button type="button" className="play" onClick={togglePlay} title={`${t(playing ? 'stop' : 'playLoop')} (Space)`}>
         <i className={playing ? 'square' : 'triangle'} />
         {playing ? t('stop') : t('playLoop')}
       </button>
       <span className="position" ref={readout}>1.1</span>
 
       <div className="group">
-        <button type="button" onClick={undo} disabled={!canUndo} title="Ctrl+Z">{t('undo')}</button>
-        <button type="button" onClick={redo} disabled={!canRedo} title="Ctrl+Shift+Z">{t('redo')}</button>
+        <button type="button" className="icon-button" onClick={undo} disabled={!canUndo} title={`${t('undo')} (Ctrl+Z)`} aria-label={t('undo')}><UndoIcon /></button>
+        <button type="button" className="icon-button" onClick={redo} disabled={!canRedo} title={`${t('redo')} (Ctrl+Shift+Z)`} aria-label={t('redo')}><RedoIcon /></button>
       </div>
 
       <div className="group tempo">
@@ -135,85 +135,67 @@ export function Transport() {
         />
         <span>BPM</span>
         <button type="button" onClick={tapTempo}>{t('tap')}</button>
-        <button type="button" className={metronome ? 'on' : ''} aria-pressed={metronome} onClick={() => set({ metronome: !metronome })}>
-          {t('metronome')}
+        <button
+          type="button" className={`icon-button${metronome ? ' on' : ''}`} aria-pressed={metronome} title={t('metronome')} aria-label={t('metronome')}
+          onClick={() => set({ metronome: !metronome })}
+        >
+          <MetronomeIcon />
         </button>
       </div>
 
-      {!grooveView && <div className="group">
-        <label>
-          <select value={bars} disabled={openTake} title={openTake ? t('firstTakeHint') : undefined} onChange={(e) => setBars(Number(e.target.value))} aria-label={t('bars')}>
-            {[...new Set([1, 2, 4, 8, bars])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
-          {t('bars')}
-        </label>
-        <label title={t('quantizeHint')}>
-          {t('quantize')}
-          <select value={quantize} onChange={(e) => set({ quantize: e.target.value as GridId })}>
-            {Object.keys(GRIDS).map((id) => <option key={id}>{id}</option>)}
-          </select>
-        </label>
-        <button
-          type="button"
-          className={timingAssist ? 'on' : ''}
-          aria-pressed={timingAssist}
-          title={t('timingAssistHint')}
-          onClick={() => set({ timingAssist: !timingAssist })}
-        >
-          {t('timingAssist')}
-        </button>
-      </div>}
-
       <LevelMeter />
-      {grooveView && <GrooveFileMenu />}
+      {files && <FileMenu />}
     </div>
   )
 }
 
-const WHEEL_LABELS = { mod: 'wheelMod', strum: 'wheelStrum', swell: 'wheelSwell', shimmer: 'wheelShimmer', density: 'wheelDensity', stutter: 'wheelStutter' } as const
-
-/** What the mod wheel does on a keys layer or Groove synth track. */
-export function WheelSelect({ value, onChange }: { value: WheelMode; onChange: (mode: WheelMode) => void }) {
+/** The loop's length, its grid and Easy mode: settings of the loop, so they sit over it, not in the transport. */
+function LoopSettings() {
   const t = useT()
+  const bars = useStore((s) => s.bars)
+  const openTake = useStore((s) => s.openTake)
+  const quantize = useStore((s) => s.quantize)
+  const timingAssist = useStore((s) => s.timingAssist)
   return (
-    <select className="wheel-mode" title={t('wheelMode')} aria-label={t('wheelMode')} value={value} onChange={(e) => onChange(e.target.value as WheelMode)}>
-      {WHEEL_MODES.map((mode) => <option key={mode} value={mode}>{`${t('wheelShort')}: ${t(WHEEL_LABELS[mode])}`}</option>)}
-    </select>
+    <div className="loop-settings">
+      <label title={openTake ? t('firstTakeHint') : undefined}>
+        <select value={bars} disabled={openTake} onChange={(e) => setBars(Number(e.target.value))} aria-label={t('bars')}>
+          {[...new Set([1, 2, 4, 8, bars])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        {t('bars')}
+      </label>
+      <label title={t('quantizeHint')}>
+        {t('quantize')}
+        <select value={quantize} onChange={(e) => set({ quantize: e.target.value as GridId })}>
+          {Object.keys(GRIDS).map((id) => <option key={id}>{id}</option>)}
+        </select>
+      </label>
+      <button type="button" className={timingAssist ? 'on' : ''} aria-pressed={timingAssist} title={t('timingAssistHint')} onClick={() => set({ timingAssist: !timingAssist })}>
+        {t('timingAssist')}
+      </button>
+    </div>
   )
 }
 
-const MIDI_OUT_LABELS = { external: 'midiOutExternal', both: 'midiOutBoth' } as const satisfies Record<MidiOutMode, string>
-const CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1)
-
-/**
- * Where a loop layer or Groove track also sends its notes: a connected output (not the MPK's control ports), its
- * channel, and whether the app still sounds it. A saved port that is not connected stays chosen and is marked so.
- */
-export function MidiOutSelect({ value, onChange }: { value: MidiOut | undefined; onChange: (out: MidiOut | undefined) => void }) {
+/** Edits of everything recorded at once, rare enough to wait in a menu. */
+function LoopActions({ hasNotes }: { hasNotes: boolean }) {
   const t = useT()
-  const ports = midiOutPorts(useStore((s) => s.outputs))
-  const missing = value && !ports.some((port) => port.name === value.port)
+  const menu = useRef<HTMLDivElement>(null)
+  const run = (action: () => void) => () => {
+    menu.current?.hidePopover()
+    action()
+  }
   return (
-    <span className="midi-out" title={t('midiOutHint')}>
-      <select
-        aria-label={t('midiOut')} value={value?.port ?? ''}
-        onChange={(e) => onChange(e.target.value ? { port: e.target.value, channel: value?.channel ?? 1, mode: value?.mode ?? 'both' } : undefined)}
-      >
-        <option value="">{`${t('midiOutShort')}: ${t('midiOutNone')}`}</option>
-        {ports.map((port) => <option key={port.id} value={port.name}>{`${t('midiOutShort')}: ${port.name}`}</option>)}
-        {missing && <option value={value.port}>{`${t('midiOutShort')}: ${value.port} (${t('midiOutMissing')})`}</option>}
-      </select>
-      {value && (
-        <>
-          <select aria-label={t('midiOutChannel')} value={value.channel} onChange={(e) => onChange({ ...value, channel: Number(e.target.value) })}>
-            {CHANNELS.map((channel) => <option key={channel} value={channel}>{`${t('midiOutChannel')} ${channel}`}</option>)}
-          </select>
-          <select aria-label={t('midiOut')} value={value.mode} onChange={(e) => onChange({ ...value, mode: e.target.value as MidiOutMode })}>
-            {MIDI_OUT_MODES.map((mode) => <option key={mode} value={mode}>{t(MIDI_OUT_LABELS[mode])}</option>)}
-          </select>
-        </>
-      )}
-    </span>
+    <>
+      <button type="button" className="icon-button" popoverTarget="loop-actions" title={t('moreActions')} aria-label={t('moreActions')}
+        style={{ anchorName: '--loop-actions' } as React.CSSProperties}>
+        <MoreIcon />
+      </button>
+      <div ref={menu} id="loop-actions" popover="auto" className="file-menu-list" style={{ positionAnchor: '--loop-actions' } as React.CSSProperties}>
+        <button type="button" disabled={!hasNotes} title={t('quantizeHint')} onClick={run(quantizeAll)}>{t('quantizeNow')}</button>
+        <button type="button" disabled={!hasNotes} onClick={run(clearAll)}>{t('clearAll')}</button>
+      </div>
+    </>
   )
 }
 
@@ -562,7 +544,6 @@ export function Tracks() {
     <section className={`tracks${recording ? ' recording' : ''}${editing ? ' editing' : ''}`} aria-label="Loop">
       <div className="tracks-bar">
         {!editing && <PresetPicker />}
-        {!editing && <button type="button" disabled={!hasNotes} onClick={startFresh} title={t('newSongHint')}>{t('newSong')}</button>}
         {!editing && (
           <AddMenu
             id="add-layer" label={t('addLayer')} disabled={tracks.length >= MAX_LOOP_TRACKS}
@@ -570,9 +551,8 @@ export function Tracks() {
             choices={[{ label: t('addLayerKeys'), onPick: () => addLoopLayer('keys') }, { label: t('addLayerPads'), onPick: () => addLoopLayer('drums') }]}
           />
         )}
-        {!editing && <span className="grow" />}
-        {editing && <p className="hint">{t('editHint')}</p>}
-        {editing && count > 0 && <span className="mono">{count} {t('selectedCount')}</span>}
+        {editing && <Info label={t('edit')} text={t('editHint')} />}
+        {editing && <span className="mono">{count} {t('selectedCount')}</span>}
         {editing && <button type="button" disabled={count === 0} onClick={duplicate} title={t('duplicateHint')}>{t('duplicateSelection')}</button>}
         {editing && (
           <button type="button" disabled={count === 0} onClick={() => selection && stretchSelection(selection.trackId, selection.indices, 2)} title={t('stretchHint')}>
@@ -585,9 +565,12 @@ export function Tracks() {
           </button>
         )}
         {editing && <button type="button" disabled={count === 0} onClick={removeSelection} title="Delete">{t('deleteSelection')}</button>}
+        <span className="grow" />
+        <LoopSettings />
         <button type="button" className={editing ? 'on' : ''} aria-pressed={editing} disabled={!editing && !hasNotes} onClick={() => set({ editing: !editing })}>
           {editing ? t('editDone') : t('edit')}
         </button>
+        <LoopActions hasNotes={hasNotes} />
       </div>
       <div className="track-rows">
         {tracks.map((track) => {
@@ -600,6 +583,7 @@ export function Tracks() {
           const arm = () => (isDrums ? armPads(track.id) : set({ armed: track.id }))
           const armTitle = isDrums ? t(isArmed ? 'armedPads' : 'armPads') : t(isArmed ? 'armed' : 'arm')
           const removable = (isDrums ? padLayers : keysLayers) > 1
+          const layerName = isDrums ? (padLayers > 1 ? `${t('drums')} ${pads}` : t('drums')) : `${t('layer')} ${layer}`
           return (
             <div key={track.id} className={`track ${track.kind}${isArmed ? ' armed' : ''}${dimmed ? ' muted' : ''}`}>
               <button
@@ -612,18 +596,20 @@ export function Tracks() {
               <div className="who">
                 <div className="who-head">
                   <button type="button" className="layer-label" onClick={arm} title={armTitle}>
-                    {isDrums ? (padLayers > 1 ? `${t('drums')} ${pads}` : t('drums')) : `${t('layer')} ${layer}`}
+                    {layerName}
                   </button>
                   <LayerVolume track={track} />
+                  <TrackFx
+                    name={layerName}
+                    track={track}
+                    wheel={isDrums ? undefined : { target: { layer: track.id }, onChange: (mode) => setLayerWheel(track.id, mode) }}
+                    onMidiOut={(out) => setLayerMidiOut(track.id, out)}
+                  />
                   {removable && (
                     <button type="button" className="remove-layer" title={t('removeLayer')} aria-label={t('removeLayer')} onClick={() => removeLoopLayer(track.id)}>−</button>
                   )}
                 </div>
                 <SoundPicker track={track} />
-                <div className="track-extras">
-                  {!isDrums && <WheelSelect value={wheelOf(track)} onChange={(mode) => setLayerWheel(track.id, mode)} />}
-                  <MidiOutSelect value={track.midiOut} onChange={(out) => setLayerMidiOut(track.id, out)} />
-                </div>
               </div>
               <Lane track={track} beats={bars * 4} editing={editing} selection={selection} onSelect={setSelection} />
               {pro && (

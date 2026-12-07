@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findOutPort, midiOutPorts, noteOffBytes, noteOnBytes, sameMidiOut, soundsInApp, validMidiOut } from './midiOut'
+import { findOutPort, midiOutPorts, noteOffBytes, noteOnBytes, sameMidiOut, soundsInApp, trackFx, validMidiOut } from './midiOut'
 
 describe('note bytes for an external MIDI output', () => {
   it('puts the channel (1-16) in the status byte', () => {
@@ -89,5 +89,19 @@ describe('note bytes from values that are not numbers', () => {
       expect(bytes.slice(1).every((byte) => Number.isInteger(byte) && byte >= 0 && byte < 0x80)).toBe(true)
     }
     expect(noteOnBytes(1, NaN, NaN)[2]).toBe(1)
+  })
+})
+
+describe('the effects button of a track', () => {
+  it('is quiet for plain modulation and no MIDI out, including a bad saved wheel', () => {
+    expect(trackFx({})).toEqual({ wheel: null, midi: null })
+    expect(trackFx({ wheel: 'mod' })).toEqual({ wheel: null, midi: null })
+    expect(trackFx({ wheel: 'warp' as never })).toEqual({ wheel: null, midi: null })
+  })
+
+  it('names the wheel effect and the MIDI out mode in use', () => {
+    expect(trackFx({ wheel: 'strum' })).toEqual({ wheel: 'strum', midi: null })
+    expect(trackFx({ midiOut: { port: 'Synth', channel: 2, mode: 'external' } })).toEqual({ wheel: null, midi: 'external' })
+    expect(trackFx({ wheel: 'stutter', midiOut: { port: 'Synth', channel: 1, mode: 'both' } })).toEqual({ wheel: 'stutter', midi: 'both' })
   })
 })

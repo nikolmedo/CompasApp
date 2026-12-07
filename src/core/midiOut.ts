@@ -1,4 +1,5 @@
 import { portRole } from './mapping'
+import { wheelOf, type WheelMode } from './wheelFx'
 
 /** `external` sends only MIDI, the app stays silent on that layer; `both` sends and sounds. */
 export const MIDI_OUT_MODES = ['external', 'both'] as const
@@ -52,4 +53,13 @@ export function midiOutPorts<T extends { name: string | null }>(ports: readonly 
 /** The connected output a setting names, if any. A song file may name any port, so a control port is never found. */
 export function findOutPort<T extends { name: string | null }>(ports: readonly T[], name: string): T | undefined {
   return midiOutPorts(ports).find((port) => port.name === name)
+}
+
+/**
+ * What a track's effects button shows: the wheel effect when it is not plain modulation, and the MIDI out mode when
+ * the track sends to an output (`external` matters most: the app is silent on that track).
+ */
+export function trackFx(track: { wheel?: WheelMode; midiOut?: MidiOut }): { wheel: WheelMode | null; midi: MidiOutMode | null } {
+  const wheel = wheelOf(track)
+  return { wheel: wheel === 'mod' ? null : wheel, midi: track.midiOut?.mode ?? null }
 }
