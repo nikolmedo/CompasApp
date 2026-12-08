@@ -11,16 +11,21 @@ import { Controller } from './ui/Controller'
 import { Groove } from './ui/Groove'
 import { Learn } from './ui/Learn'
 import { Tracks, Transport } from './ui/Loop'
-import { Setup } from './ui/Setup'
+import { openSetup, Setup } from './ui/Setup'
 import { SidePanel } from './ui/SidePanel'
 
 /**
  * Computer keyboard as a piano: the home row is white keys, the row above is black keys.
  * Keyed by physical key (event.code), so the layout and held modifiers do not change which key it is.
  */
-const NOTE_KEYS: Record<string, number> = {
+export const NOTE_KEYS: Record<string, number> = {
   KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15,
 }
+
+/** Computer keyboard legend for each raw MIDI note on the 25-key bed (C4 = 60 upwards). */
+export const KEY_CAPS: Record<number, string> = Object.fromEntries(
+  Object.entries(NOTE_KEYS).map(([code, semi]) => [60 + semi, code.slice(3)]),
+)
 
 /** Pad number 0-7 for the physical keys 1-8 of the number row or the numeric keypad (Numpad1-8), -1 for any other key. */
 const padOfCode = (code: string) => (/^(Digit|Numpad)[1-8]$/.test(code) ? Number(code.slice(-1)) - 1 : -1)
@@ -93,7 +98,7 @@ function Header() {
   return (
     <header className="app-header">
       <span className="brand">Compas</span>
-      <nav>
+      <nav aria-label={t('primaryNav')}>
         {views.map((id) => (
           <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => set({ view: id })}>{t(id)}</button>
         ))}
@@ -104,7 +109,7 @@ function Header() {
             <button key={id} type="button" aria-pressed={mode === id} onClick={() => set({ mode: id })}>{t(id)}</button>
           ))}
         </div>
-        <button type="button" className="device-chip" onClick={() => set({ view: 'setup' })}>
+        <button type="button" className="device-chip" onClick={() => openSetup('device')}>
           <span className={`dot${device ? ' on' : ''}`} />
           {device ?? t('noDevice')}
         </button>

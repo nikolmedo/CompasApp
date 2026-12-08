@@ -1,8 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { CATEGORIES, INSTRUMENTS, kitById, KITS, padNames, soundName } from '../audio/sounds'
+import { kitById, padNames } from '../audio/sounds'
 import { cssColor } from '../core/display'
-import { isPluginSound, pickerTabs, pluginSound } from '../core/plugins'
-import { userSound } from '../core/userSounds'
 import { MAX_RATCHET } from '../core/grooveSteps'
 import { automatedKnobsOf } from '../core/automation'
 import { GROOVE_LENGTHS, GROOVE_STEPS, MAX_GROOVE_TRACKS, MAX_PARTS, MAX_REPEATS, MAX_SLOTS, PAGE_STEPS, partLength, songSteps, stepsOf, trackLength, heldNotes, sharedNotes, grooveSolo, grooveTrackSilent, type GrooveStep } from '../core/groove'
@@ -10,76 +8,18 @@ import { noteLabel } from '../core/theory'
 import { KNOB_LABELS, useT } from '../i18n/strings'
 import { grooveTrackColor } from '../state/padLook'
 import {
-  addGroovePart, addGrooveTrackOf, clearGrooveAutomation, toggleGrooveAutomation, generateGrooveTrack, mutateGrooveTrack, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
+  addGroovePart, addGrooveTrackOf, clearGrooveAutomation, toggleGrooveAutomation, generateGroovePart, generateGrooveTrack, mutateGrooveTrack, clearGrooveStep, removeGrooveTrackAt, clearGrooveTrack, editGrooveSong, grooveCell, grooveNow, grooveTrackName, removeGroovePart,
   renameGroovePart, setGrooveMidiOut, setGrooveWheel, selectGroovePart, selectGrooveSound, selectGrooveTrack, setGrooveDrumPad, setGrooveKit, setGrooveLength, setGrooveMode,
   pickGrooveStep, setGrooveStepOptions, setGrooveTrackLength, setGrooveTrackSwing, setGroovePage, showGroovePage, toggleGrooveFollow, toggleGrooveMute, toggleGrooveSolo, toggleGrooveSplit,
 } from '../state/performer'
 import { AddMenu } from './AddMenu'
 import { Info } from './Info'
+import { SoundPicker } from './SoundPicker'
 import { TrackFx } from './TrackFx'
-import { PluginEditorButton, PluginWarning } from './PluginWarning'
 import { grooveKnobs, KNOBS, set, useStore } from '../state/store'
 import { Controller } from './Controller'
 
 const STEPS_PER_BEAT = 4
-
-/**
- * A synth track's instrument, or with `kits` the Groove kit, from the libraries the setting shows. A sound from a
- * hidden library stays listed while chosen.
- */
-function SoundSelect({ sound, onChange, kits = false, label, channelId }: {
-  sound: string
-  onChange: (sound: string) => void
-  kits?: boolean
-  label?: string
-  /** The engine channel playing the sound, whose plugin may name its selected program. */
-  channelId: string
-}) {
-  const t = useT()
-  const library = useStore((s) => s.library)
-  const plugins = useStore((s) => s.plugins)
-  const program = useStore((s) => (isPluginSound(sound) ? s.pluginParams[channelId]?.program ?? null : null))
-  const userSounds = useStore((s) => s.userSounds)
-  const mine = userSounds.filter((item) => (item.kind === 'kit') === kits)
-  // The chosen plugin's entry carries its selected program, as the loop's layers show it.
-  const withProgram = (value: string, name: string) => (program && value === sound ? `${name} · ${program}` : name)
-  const tabs = pickerTabs(library, plugins.length)
-  const own = tabs.includes('own') || !isPluginSound(sound)
-  const external = tabs.includes('external') ? plugins : []
-  const missing = isPluginSound(sound) && !external.some((plugin) => pluginSound(plugin.id) === sound)
-  return (
-    <select
-      aria-label={label ?? t('chooseSound')}
-      value={sound}
-      title={program ? withProgram(sound, soundName(sound, plugins, t('pluginUnknown'))) : undefined}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      {own && mine.length > 0 && (
-        <optgroup label={t('mySounds')}>
-          {mine.map((item) => <option key={item.id} value={userSound(item.id)}>{item.name}</option>)}
-        </optgroup>
-      )}
-      {own && kits && (
-        <optgroup label={t('kits')}>
-          {KITS.map((kit) => <option key={kit.id} value={kit.id}>{kit.name}</option>)}
-        </optgroup>
-      )}
-      {own && !kits && CATEGORIES.map((category) => (
-        <optgroup key={category} label={t(category)}>
-          {INSTRUMENTS.filter((instrument) => instrument.category === category).map((instrument) => (
-            <option key={instrument.id} value={instrument.id}>{instrument.name}</option>
-          ))}
-        </optgroup>
-      ))}
-      {(external.length > 0 || missing) && (
-        <optgroup label={t('libraryExternal')}>
-          {external.map((plugin) => <option key={plugin.id} value={pluginSound(plugin.id)}>{withProgram(pluginSound(plugin.id), plugin.name)}</option>)}
-          {missing && <option value={sound}>{withProgram(sound, soundName(sound, plugins, t('pluginUnknown')))}</option>}
-        </optgroup>
-      )}
-    </select>
-  )
-}
 
 /** Steps the grid shows at a time: two pages, so a 64-step part is read in two halves. */
 const WINDOW_STEPS = 32
@@ -448,9 +388,7 @@ function TrackBar({ name }: { name: string }) {
       <span className="grow" />
       <div className="seq-field">
         <span>{t('grooveKit')}</span>
-        <SoundSelect kits label={t('grooveKit')} sound={kit} channelId="groove:drums" onChange={setGrooveKit} />
-        <PluginWarning sound={kit} />
-        <PluginEditorButton channelId="groove:drums" sound={kit} />
+        <SoundPicker id="groove-picker-kit" drums compact label={t('grooveKit')} sound={kit} channelId="groove:drums" onChange={setGrooveKit} />
       </div>
       <AddMenu
         id="add-groove-track" label={t('grooveAddTrack')} disabled={full} title={t('grooveTrackLimit').replace('{n}', String(MAX_GROOVE_TRACKS))}
@@ -469,7 +407,17 @@ function StepBar({ empty }: { empty: boolean }) {
   const picked = useStore((s) => s.grooveStep)
   const synth = useStore((s) => s.groove.tracks[s.grooveTrack]?.kind === 'synth')
   const steps = useStore((s) => stepsOf(s.groove, s.grooveTrack))
-  if (picked === null) return <p className="hint seq-step-bar">{t(empty ? 'grooveEmpty' : 'grooveStepPickHint')}</p>
+  if (picked === null) {
+    if (empty) {
+      return (
+        <div className="seq-bar seq-step-bar seq-empty-cta">
+          <p className="hint">{t('grooveEmpty')}</p>
+          <button type="button" className="accent" onClick={generateGroovePart}>{t('grooveQuickStart')}</button>
+        </div>
+      )
+    }
+    return <p className="hint seq-step-bar">{t('grooveStepPickHint')}</p>
+  }
   return (
     <div className="seq-bar seq-step-bar" role="group" aria-label={t('grooveStepOptions')}>
       <span className="step-name">{synth ? t('grooveStepPicked').replace('{step}', String(picked + 1)) : `${t('grooveStepOptions')} · ${picked + 1}`}</span>
@@ -609,11 +557,13 @@ export function Groove() {
                         </select>
                       </>
                     ) : (
-                      <>
-                        <SoundSelect sound={track.sound} channelId={`groove:${track.id}`} onChange={(sound) => selectGrooveSound(index, sound)} />
-                        <PluginWarning sound={track.sound} />
-                        <PluginEditorButton channelId={`groove:${track.id}`} sound={track.sound} />
-                      </>
+                      <SoundPicker
+                        id={`groove-picker-${track.id}`}
+                        compact
+                        sound={track.sound}
+                        channelId={`groove:${track.id}`}
+                        onChange={(sound) => selectGrooveSound(index, sound)}
+                      />
                     )}
                   </div>
                   <button

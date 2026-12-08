@@ -1,4 +1,5 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { KEY_CAPS } from '../App'
 import { KNOB_LABELS, SHIFT_PADS, STRINGS, useT } from '../i18n/strings'
 import { CHORD_TYPES, KEY_MAPS, NOTE_NAMES, noteName, pitchClass, SCALE_IDS, scalePitchClasses, SOLFEGE, type ChordType, type KeyMap, type ScaleId } from '../core/theory'
 import { padNameOf } from '../audio/sounds'
@@ -31,6 +32,7 @@ function Keyboard({ targetPitchClasses = [] }: { targetPitchClasses?: number[] }
   const active = useStore((s) => s.activeKeys)
   const lang = useStore((s) => s.lang)
   const marks = useStore((s) => s.keyMarks && s.mode !== 'pro')
+  const connected = useStore((s) => s.inputs.length > 0)
   const inScale = scalePitchClasses(key, scale)
   const names = lang === 'es' ? SOLFEGE : NOTE_NAMES
   const dragging = useRef(new Map<number, number>())
@@ -90,6 +92,7 @@ function Keyboard({ targetPitchClasses = [] }: { targetPitchClasses?: number[] }
         aria-label={`${noteName(sounding)}${Math.floor(sounding / 12) - 1}`}
         tabIndex={-1}
       >
+        {!connected && marks && KEY_CAPS[note] && <kbd className="keycap" aria-hidden="true">{KEY_CAPS[note]}</kbd>}
         {marks && <span>{names[pc]}{!black && pc === 0 ? Math.floor(sounding / 12) - 1 : ''}</span>}
       </button>
     )
@@ -132,6 +135,7 @@ function Pads({ targetPads = [] }: { targetPads?: number[] }) {
   const flags: Record<number, boolean> = { 4: chordOn, 6: scaleOn }
   const stepPads = play === 'steps' || play === 'groove'
   const page = useStore((s) => s.groovePage)
+  const connected = useStore((s) => s.inputs.length > 0)
 
   const shiftFunction = (slot: number) => {
     const state = useStore.getState()
@@ -178,7 +182,7 @@ function Pads({ targetPads = [] }: { targetPads?: number[] }) {
               onPointerUp={() => padUp(index)}
               onPointerCancel={() => padUp(index)}
             >
-              <b>{slot + 1}</b>
+              <b className={!connected ? 'keycap-pad' : undefined}>{slot + 1}</b>
               <span>{shift ? SHIFT_PADS[lang][slot] : names[index]}</span>
             </button>
           )
@@ -261,7 +265,7 @@ function Knob({ index, showValue = false }: { index: number; showValue?: boolean
         aria-valuenow={percent}
         aria-valuetext={shown}
         title={`${param ? param.title || label : label}: ${shown}`}
-        style={{ '--turn': `${-135 + value * 270}deg` } as React.CSSProperties}
+        style={{ '--turn': `${-135 + value * 270}deg`, '--pct': `${value * 100}%` } as React.CSSProperties}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId)
           drag.current = { y: event.clientY, value: knobPosition(index) }
@@ -286,7 +290,7 @@ function Knob({ index, showValue = false }: { index: number; showValue?: boolean
         <i />
       </div>
       <small className={param ? 'param' : undefined}>{label}</small>
-      {showValue && <span className="knob-value mono">{shown}</span>}
+      <span className={`knob-value mono${showValue ? '' : ' compact'}`}>{shown}</span>
     </div>
   )
 }
@@ -345,8 +349,12 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
       ref={ref}
       className="wheel"
       role="slider"
+      tabIndex={0}
       aria-label={t(kind === 'bend' ? 'pitchWheel' : 'modWheel')}
+      aria-valuemin={kind === 'bend' ? -100 : 0}
+      aria-valuemax={100}
       aria-valuenow={Math.round(value * 100)}
+      aria-valuetext={`${Math.round(value * 100)}%`}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId)
         fromPointer(event)
@@ -356,6 +364,28 @@ function Wheel({ kind }: { kind: 'bend' | 'mod' }) {
       // The pitch wheel is sprung on the hardware: it returns to centre when released.
       onPointerUp={() => kind === 'bend' && apply(0)}
       onPointerCancel={() => kind === 'bend' && apply(0)}
+      onKeyDown={(event) => {
+        const min = kind === 'bend' ? -1 : 0
+        const step = 0.05
+        if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+          event.preventDefault()
+          apply(Math.min(1, value + step))
+          signal('wheel')
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+          event.preventDefault()
+          apply(Math.max(min, value - step))
+          signal('wheel')
+        } else if (event.key === 'Home') {
+          event.preventDefault()
+          apply(min)
+        } else if (event.key === 'End') {
+          event.preventDefault()
+          apply(1)
+        } else if (event.key === '0' && kind === 'bend') {
+          event.preventDefault()
+          apply(0)
+        }
+      }}
     >
       <i style={{ bottom: `calc(${position} * (100% - 14px))` }} />
       <small>{kind === 'bend' ? 'PITCH' : 'MOD'}</small>
@@ -436,7 +466,12 @@ function Display() {
             </label>
           </>
         )}
-        {locked && <Info label={t('whyDisabled')} text={t(keyLocked ? 'keySettingsOnDevice' : 'keySettingsChordPads')} />}
+        {locked && (
+          <span className="hw-owned-group">
+            <span className="hw-owned">{t('mpkOwned')}</span>
+            <Info label={t('whyDisabled')} text={t(keyLocked ? 'keySettingsOnDevice' : 'keySettingsChordPads')} />
+          </span>
+        )}
       </div>
     </div>
   )
@@ -486,11 +521,20 @@ function Buttons() {
       {toggle(t('shift'), shift, () => set({ shift: !shift }), 'shift')}
       {!connected && (
         <>
-          <button type="button" className="hw-button" onClick={() => setOctave(octave - 1)}>{t('octave')} −</button>
-          <button type="button" className="hw-button" onClick={() => setOctave(octave + 1)}>{t('octave')} +</button>
+          <button type="button" className="hw-button" onClick={() => setOctave(octave - 1)} title={`${t('octave')} − (Z)`}>
+            {t('octave')} − <kbd className="inline-kbd">Z</kbd>
+          </button>
+          <button type="button" className="hw-button" onClick={() => setOctave(octave + 1)} title={`${t('octave')} + (X)`}>
+            {t('octave')} + <kbd className="inline-kbd">X</kbd>
+          </button>
         </>
       )}
-      {connected && <Info label={t('whyDisabled')} text={t('buttonsReadOnly')} />}
+      {connected && (
+        <span className="hw-owned-group buttons-owned">
+          <span className="hw-owned">MPK</span>
+          <Info label={t('whyDisabled')} text={t('buttonsReadOnly')} />
+        </span>
+      )}
     </div>
   )
 }
