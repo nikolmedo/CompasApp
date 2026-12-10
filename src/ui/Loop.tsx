@@ -14,7 +14,8 @@ import { AddMenu } from './AddMenu'
 import { TrackFx } from './TrackFx'
 import { FileMenu } from './FileMenu'
 import { Info } from './Info'
-import { MetronomeIcon, MoreIcon, RedoIcon, UndoIcon } from './icons'
+import { MetronomeIcon, RedoIcon, UndoIcon } from './icons'
+import { Menu } from './Menu'
 import { SoundPicker } from './SoundPicker'
 import { drumTrack, KNOBS, layerKnobs, PADS_VOLUME_KNOB, set, updateTrack, useStore } from '../state/store'
 
@@ -180,25 +181,14 @@ function LoopSettings() {
   )
 }
 
-/** Edits of everything recorded at once, rare enough to wait in a menu. */
+/** Edits of everything recorded at once, rare enough to wait in a menu named for what they act on. */
 function LoopActions({ hasNotes }: { hasNotes: boolean }) {
   const t = useT()
-  const menu = useRef<HTMLDivElement>(null)
-  const run = (action: () => void) => () => {
-    menu.current?.hidePopover()
-    action()
-  }
   return (
-    <>
-      <button type="button" className="icon-button" popoverTarget="loop-actions" title={t('moreActions')} aria-label={t('moreActions')}
-        style={{ anchorName: '--loop-actions' } as React.CSSProperties}>
-        <MoreIcon />
-      </button>
-      <div ref={menu} id="loop-actions" popover="auto" className="file-menu-list" style={{ positionAnchor: '--loop-actions' } as React.CSSProperties}>
-        <button type="button" disabled={!hasNotes} title={t('quantizeHint')} onClick={run(quantizeAll)}>{t('quantizeNow')}</button>
-        <button type="button" disabled={!hasNotes} onClick={run(clearAll)}>{t('clearAll')}</button>
-      </div>
-    </>
+    <Menu id="loop-actions" label={t('wholeLoop')} align="right" items={[
+      { label: t('quantizeNow'), title: t('quantizeHint'), disabled: !hasNotes, onPick: quantizeAll },
+      { label: t('clearAll'), disabled: !hasNotes, onPick: clearAll },
+    ]} />
   )
 }
 
