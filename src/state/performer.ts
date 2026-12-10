@@ -22,7 +22,7 @@ import {
   type ActionId,
 } from '../core/mapping'
 import { buildPreset, PRESET_BARS, presetById } from '../core/presets'
-import { chordFor, chordName, chordPad, mapKey, noteLabel, romanNumeral, type ScaleId } from '../core/theory'
+import { chordFor, chordName, chordPad, FOLLOW_OFF, followNote, followStep, mapKey, noteLabel, romanNumeral, type FollowState, type ScaleId } from '../core/theory'
 import { DISPLAY } from '../core/display'
 import { generateTrack, MUTATE_DEFAULT, mutateTrack, withRow } from '../core/generate'
 import { seededRandom } from '../core/grooveSteps'
@@ -1302,13 +1302,17 @@ export function keyDown(raw: number, velocity: number, source: InputSource, shif
   const id = `${source}:${raw}`
   if (heldKeys.has(id)) keyUp(raw, source)
   // The device applies its own octave, scale, chord and arp before sending; only on-screen
-  // and computer-keyboard playing needs them from the app, unless the user opts in.
-  const processed = source === 'ui' || state.processMidi
+  // and computer-keyboard playing needs them from the app, unless the user opts in. Key map follow is the app's own
+  // whatever the device does: picking it hands the MPK's keys to the app.
+  const follow = state.keyMap === 'follow'
+  const processed = source === 'ui' || state.processMidi || follow
   let note = raw + state.transpose + (source === 'ui' ? state.octave * 12 : 0)
   let notes = [note]
-  if (processed && (state.scaleOn || state.chordOn)) {
-    // A key map other than snap belongs to Scale: with Scale off, a chord alone keeps the keys as played.
-    const mapped = state.scaleOn || state.keyMap === 'snap' ? mapKey(note, state.key, state.scale, state.keyMap, state.nonScale) : note
+  if (processed && (follow || state.scaleOn || state.chordOn)) {
+    // A key map other than snap or follow belongs to Scale: with Scale off, a chord alone keeps the keys as played.
+    const mapped = state.keyMap === 'follow' ? followKey(id, raw, source, state)
+      : !state.scaleOn && state.keyMap !== 'snap' ? note
+      : mapKey(note, state.key, state.scale, state.keyMap, state.nonScale)
     if (mapped === null) return
     note = mapped
     notes = state.chordOn
@@ -1317,6 +1321,28 @@ export function keyDown(raw: number, velocity: number, source: InputSource, shif
   }
   if (state.view === 'groove') return grooveKeyDown(id, notes, velocity)
   hold(id, note, notes, velocity, processed, armedTrack(state))
+}
+
+/** Key map follow: the phrase so far, the keys held in it, and when the last of them went up (performance.now, ms). */
+let followPhrase: FollowState = FOLLOW_OFF
+const followHeld = new Set<string>()
+let followUpAt = -Infinity
+/** With every key up this long, the next key starts a new phrase. */
+const FOLLOW_PHRASE_MS = 1000
+
+/**
+ * The note one key plays under key map follow. The key is read as the MPK's 25 keys (C3 is key 0 at octave 0): on screen
+ * from the app's octave, from the MPK from the octave its keys were played in (the MPK sends its keys already moved by
+ * its own octave buttons). The note it sounds stays with the key in
+ * `heldKeys`, so its release ends that note whatever changed while it was held.
+ */
+function followKey(id: string, raw: number, source: InputSource, state: State): number {
+  const position = raw + (source === 'ui' ? state.octave * 12 : 0)
+  const octave = source === 'ui' ? state.octave : inferOctave(position, state.octave)
+  if (followHeld.size === 0 && performance.now() - followUpAt >= FOLLOW_PHRASE_MS) followPhrase = FOLLOW_OFF
+  followPhrase = followStep(followPhrase, position - 48 - 12 * octave, octave, state.scale)
+  followHeld.add(id)
+  return followNote(followPhrase.deg, state.key, state.scale)
 }
 
 /** Sounds and records the notes one key (or chord pad) plays, through the arpeggiator when it is on. */
@@ -1491,7 +1517,9 @@ function runStutter(state: State, horizon: number) {
 }
 
 export function keyUp(raw: number, source: InputSource) {
-  release(`${source}:${raw}`)
+  const id = `${source}:${raw}`
+  if (followHeld.delete(id)) followUpAt = performance.now()
+  release(id)
 }
 
 function release(id: string) {

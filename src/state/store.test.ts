@@ -944,3 +944,69 @@ describe('MIDI out and clock follow regressions', () => {
     expect(s.performer.positionBeats()).toBeCloseTo(0, 2)
   })
 })
+
+describe('key map follow on the stock MPK’s keys (no app setting but the key map)', () => {
+  const played = () => engineCalls.filter((call) => call.name === 'noteOn' && call.args[0] === 'keys1').map((call) => call.args[2] as number)
+  const ended = () => engineCalls.filter((call) => call.name === 'noteOff' && call.args[0] === 'keys1').map((call) => call.args[1] as number)
+
+  /** Presses and releases each key at `gap` seconds apart from `from`, through the MIDI input like the MPK. */
+  const phrase = (s: Awaited<ReturnType<typeof startMidi>>, keys: number[], from: number, gap = 0.2) => {
+    keys.forEach((key, i) => {
+      s.runTo(from + i * gap)
+      s.input([0x90, key, 100])
+      s.runTo(from + i * gap + gap / 2)
+      s.input([0x80, key, 0])
+    })
+  }
+
+  it('plays the hand’s phrase in the scale, again the same after a pause, and ends every note it starts', async () => {
+    const s = await startMidi({ keyMap: 'follow', key: 0, scale: 'Maj' })
+    const keys = [60, 61, 62, 63, 70, 55, 55, 48]
+    phrase(s, keys, 0.1)
+    const first = played()
+    expect(first.slice(0, 4)).toEqual([60, 62, 64, 65])
+    phrase(s, keys, 3)
+    expect(played()).toEqual([...first, ...first])
+    expect(ended().sort()).toEqual(played().sort())
+  })
+
+  it('keeps a phrase going when the next key comes within a second', async () => {
+    const s = await startMidi({ keyMap: 'follow', key: 0, scale: 'Maj' })
+    phrase(s, [60, 61], 0.1)
+    phrase(s, [62], 0.9)
+    expect(played()).toEqual([60, 62, 64])
+  })
+
+  it('keeps a phrase going while a key is held, however long since the last one went up', async () => {
+    const s = await startMidi({ keyMap: 'follow', key: 0, scale: 'Maj' })
+    phrase(s, [60], 0.1)
+    s.input([0x90, 61, 100])
+    s.runTo(2.5)
+    phrase(s, [64], 2.5)
+    s.input([0x80, 61, 0])
+    expect(played()).toEqual([60, 62, 65])
+    expect(ended().sort()).toEqual(played().sort())
+  })
+
+  it('follows keys sent at the MPK’s octave +1 without being told the octave', async () => {
+    // 73 is past the top key at octave 0, so the keys are at +1: 73 is key 13 there, a step above the root's octave.
+    const s = await startMidi({ keyMap: 'follow', key: 0, scale: 'Maj' })
+    phrase(s, [73, 74, 75, 76], 0.1)
+    expect(played()).toEqual([74, 76, 77, 79])
+    expect(s.store.get().octave).toBe(1)
+  })
+
+  it('leaves the MPK’s keys as sent under the other key maps, as before', async () => {
+    const s = await startMidi({ keyMap: 'white', key: 2, scale: 'Dor' })
+    s.store.set({ scaleOn: true })
+    phrase(s, [60, 61, 63], 0.1)
+    expect(played()).toEqual([60, 61, 63])
+  })
+
+  it('reads keys played at the MPK’s octave +1 from the octave they were played in', async () => {
+    const s = await startMidi({ keyMap: 'follow', key: 0, scale: 'Maj' })
+    s.store.set({ octave: 1 })
+    phrase(s, [72, 73, 74, 75], 0.1)
+    expect(played()).toEqual([72, 74, 76, 77])
+  })
+})

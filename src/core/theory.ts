@@ -93,7 +93,72 @@ export function snapToScale(note: number, key: number, scale: ScaleId, nonScale:
   return note
 }
 
-export const KEY_MAPS = ['snap', 'white', 'chromatic'] as const
+/** Semitones from the root to a scale degree; degree 0 is the root, `size` degrees an octave, negative ones below. */
+export function scaleDegreeOffset(scale: ScaleId, degree: number): number {
+  const steps: readonly number[] = SCALES[scale]
+  const octave = Math.floor(degree / steps.length)
+  return octave * 12 + steps[degree - octave * steps.length]
+}
+
+const clampNote = (note: number) => Math.min(127, Math.max(0, note))
+
+/**
+ * The note of a 25-key keyboard key (index 0..24, 12 = the middle key) when every key, black or white, is the next scale
+ * degree and the middle key at octave 0 plays the root nearest C4 (up to F# above it, from G below).
+ */
+export function spreadNote(keyIndex: number, octave: number, key: number, scale: ScaleId): number {
+  const base = 60 + 12 * octave + (key <= 6 ? key : key - 12)
+  return clampNote(base + scaleDegreeOffset(scale, keyIndex - 12))
+}
+
+/** Key map follow, a phrase so far: the last key's position (index + 12 * octave), its degree and the step it took. */
+export interface FollowState {
+  readonly on: boolean
+  readonly key: number
+  readonly deg: number
+  readonly step: number
+}
+export const FOLLOW_OFF: FollowState = { on: false, key: 0, deg: 0, step: 0 }
+
+/** Semitones the hand moved -> scale steps: small moves are steps, wider ones leaps that grow slower than the hand. */
+const FOLLOW_STEPS = [0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5]
+const FOLLOW_TRY = [1, -1, 2, -2, 3, -3]
+
+/** Root, third (minor or major) or fifth of the key. */
+const stableDegree = (scale: ScaleId, degree: number) => [0, 3, 4, 7].includes(pitchClass(scaleDegreeOffset(scale, degree)))
+
+/**
+ * Key map follow, one more key of a phrase. A phrase starts on the spread note of its first key; each later key moves
+ * from the note before by the hand's motion (direction kept, size compressed to scale steps), shaped by fixed rules: a
+ * step after a leap does not go on leaping the same way, a leap lands on the root, third or fifth, and the line turns back
+ * before it leaves its register. No randomness: the same keys always play the same notes, so a
+ * chorus played again sounds again.
+ */
+export function followStep(prev: FollowState, keyIndex: number, octave: number, scale: ScaleId): FollowState {
+  const size = SCALES[scale].length
+  const key = keyIndex + 12 * octave
+  const center = size * octave
+  const lim = Math.floor((size * 3) / 2) + 2
+  if (!prev.on) return { on: true, key, deg: keyIndex - 12 + center, step: 0 }
+  const dk = key - prev.key
+  let dir = dk < 0 ? -1 : 1
+  const mag = Math.abs(dk)
+  let st = Math.min(size, mag <= 12 ? FOLLOW_STEPS[mag] : 5 + Math.floor((mag - 12) / 3))
+  if (st > 1 && Math.abs(prev.step) >= 3 && (prev.step < 0 ? -1 : 1) === dir) st = 1
+  const outside = (deg: number) => deg > center + lim || deg < center - lim
+  if (st && outside(prev.deg + dir * st)) dir = -dir
+  let deg = prev.deg + dir * st
+  if (st >= 3 && !stableDegree(scale, deg)) {
+    const landing = FOLLOW_TRY.map((t) => deg + t * dir).find((d) => (d - prev.deg) * dir >= 2 && !outside(d) && stableDegree(scale, d))
+    if (landing !== undefined) deg = landing
+  }
+  return { on: true, key, deg, step: deg - prev.deg }
+}
+
+/** The note a follow degree plays. */
+export const followNote = (degree: number, key: number, scale: ScaleId) => spreadNote(degree + 12, 0, key, scale)
+
+export const KEY_MAPS = ['snap', 'white', 'chromatic', 'follow'] as const
 export type KeyMap = (typeof KEY_MAPS)[number]
 export const isKeyMap = (value: unknown): value is KeyMap => KEY_MAPS.includes(value as KeyMap)
 
@@ -102,9 +167,10 @@ const WHITE_KEY_INDEX = [0, null, 1, null, 2, 3, null, 4, null, 5, null, 6]
 /**
  * What a played key sounds under a key map. snap: the closest scale tone (today's behaviour). white: each white key is
  * the next scale degree from the key's root, anchored so C4 plays the root (or the nearest one to it) and black keys are
- * silent (null). chromatic: the scale is ignored and the note passes through.
+ * silent (null). chromatic: the scale is ignored and the note passes through. follow depends on the keys before it, so
+ * it is not here: see `followStep`.
  */
-export function mapKey(note: number, key: number, scale: ScaleId, keyMap: KeyMap, nonScale: NonScale = 'Trans'): number | null {
+export function mapKey(note: number, key: number, scale: ScaleId, keyMap: Exclude<KeyMap, 'follow'>, nonScale: NonScale = 'Trans'): number | null {
   if (keyMap === 'chromatic') return note
   if (keyMap === 'snap') return snapToScale(note, key, scale, nonScale)
   const white = WHITE_KEY_INDEX[pitchClass(note)]

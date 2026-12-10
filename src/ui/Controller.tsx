@@ -15,6 +15,7 @@ import { paramLabel } from '../core/plugins'
 const LOW = 48
 const HIGH = 72
 const BLACK = new Set([1, 3, 6, 8, 10])
+const KEY_MAP_LABELS = { snap: 'keyMapSnap', white: 'keyMapWhite', chromatic: 'keyMapChromatic', follow: 'keyMapFollow' } as const satisfies Record<KeyMap, string>
 
 /** Lower on the key or pad = harder hit, so a mouse can still play dynamics. */
 function velocityFromBox(element: HTMLElement, clientY: number): number {
@@ -439,9 +440,10 @@ function Display() {
         </label>
         <label>
           {t('keyMapLabel')}
-          <select id="key-map" disabled={locked} value={keyMap} onChange={(e) => set({ keyMap: e.target.value as KeyMap })}>
-            {KEY_MAPS.map((map) => <option key={map} value={map}>{t(map === 'snap' ? 'keyMapSnap' : map === 'white' ? 'keyMapWhite' : 'keyMapChromatic')}</option>)}
+          <select id="key-map" value={keyMap} onChange={(e) => set({ keyMap: e.target.value as KeyMap })}>
+            {KEY_MAPS.map((map) => <option key={map} value={map}>{t(KEY_MAP_LABELS[map])}</option>)}
           </select>
+          <Info text={t('keyMapInfo')} label={t('keyMapLabel')} />
         </label>
         <label>
           {t('chordLabel')}
