@@ -179,6 +179,9 @@ const es = {
   keyMapSnap: 'Ajustar a la escala',
   keyMapWhite: 'Teclas blancas',
   keyMapChromatic: 'Cromático',
+  keyMapFollow: 'Seguir la mano (melodía)',
+  keyMapInfo:
+    'Ajustar: cada tecla fuera de la escala va a la nota más cercana. Teclas blancas: una nota de la escala por tecla blanca. Cromático: sin escala. Seguir la mano: cada tecla sigue a la anterior en la dirección y el tamaño del movimiento de tu mano, siempre dentro de la escala, con saltos que caen en notas que suenan bien. La misma secuencia de teclas suena siempre igual, así un estribillo se repite; con un segundo sin tocar empieza una frase nueva. Funciona también con las teclas del MPK, sin otro ajuste: dejá apagados Scale y Chord en el propio MPK.',
   shiftHint: 'SHIFT activo: los pads muestran su segunda función, igual que en el MPK.',
   padModeLabel: 'Qué tocan los pads',
   padModeDrums: 'Batería',
@@ -636,6 +639,9 @@ const en: Strings = {
   keyMapSnap: 'Snap to scale',
   keyMapWhite: 'White keys',
   keyMapChromatic: 'Chromatic',
+  keyMapFollow: 'Follow the hand (melody)',
+  keyMapInfo:
+    'Snap: a key outside the scale plays the closest scale tone. White keys: one scale note per white key. Chromatic: no scale. Follow the hand: each key moves on from the note before, the way and about as far as your hand moved, always in the scale, with leaps landing on notes that sound settled. The same keys always play the same notes, so a chorus repeats; after a second with no keys down a new phrase starts. It works on the MPK’s keys too, with no other setting: leave Scale and Chord off on the MPK itself.',
   shiftHint: 'SHIFT held: pads show their second function, as on the MPK.',
   padModeLabel: 'What the pads play',
   padModeDrums: 'Drums',

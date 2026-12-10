@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { chordFor, chordPad, CHORD_TYPES, mapKey, SCALE_IDS, SCALES, snapToScale, type ChordType, type ScaleId } from './theory'
+import {
+  chordFor, chordPad, CHORD_TYPES, FOLLOW_OFF, followNote, followStep, inScale, isKeyMap, mapKey, SCALE_IDS, SCALES, scaleDegreeOffset, snapToScale, spreadNote,
+  type ChordType, type FollowState, type ScaleId,
+} from './theory'
 
 // Interval sets of the scales added after the first 19, from the open OPEN MPK4 firmware notes.
 const NEW_SCALES: Record<string, number[]> = {
@@ -127,5 +130,78 @@ describe('key map', () => {
   it('chromatic passes the note through whatever the scale', () => {
     expect(mapKey(61, 0, 'Maj', 'chromatic')).toBe(61)
     expect(mapKey(70, 5, 'Hijaz', 'chromatic', 'Igno')).toBe(70)
+  })
+})
+
+describe('key map follow', () => {
+  /** Plays a phrase of key indexes (0..24, 12 = the middle key) from a fresh phrase: the notes and the degrees. */
+  const play = (keys: number[], key: number, scale: ScaleId, octave = 0) => {
+    let state: FollowState = FOLLOW_OFF
+    const degrees: number[] = []
+    for (const index of keys) {
+      state = followStep(state, index, octave, scale)
+      degrees.push(state.deg)
+    }
+    return { notes: degrees.map((deg) => followNote(deg, key, scale)), degrees }
+  }
+  const stable = (deg: number, scale: ScaleId) => [0, 3, 4, 7].includes(((scaleDegreeOffset(scale, deg) % 12) + 12) % 12)
+  const PHRASE = [12, 14, 16, 14, 21, 23, 19, 12, 12, 7, 5, 9, 24, 0, 13, 15]
+
+  it('is a key map that loads from a save', () => {
+    expect(isKeyMap('follow')).toBe(true)
+  })
+
+  it('starts a phrase on the spread note of its first key, and the same phrase always plays the same notes', () => {
+    for (const scale of SCALE_IDS) for (let key = 0; key < 12; key++) for (const octave of [-1, 0, 1]) {
+      const first = play(PHRASE, key, scale, octave)
+      const again = play(PHRASE, key, scale, octave)
+      expect(first.notes[0]).toBe(spreadNote(PHRASE[0], octave, key, scale))
+      expect(again.notes).toEqual(first.notes)
+      for (const note of first.notes) expect(inScale(note, key, scale)).toBe(true)
+      for (let i = 1; i < PHRASE.length; i++) {
+        const moved = first.degrees[i] - first.degrees[i - 1]
+        if (PHRASE[i] === PHRASE[i - 1]) expect(moved).toBe(0)
+        else expect(moved).not.toBe(0)
+      }
+    }
+  })
+
+  it('spread notes anchor the root nearest C4: up to F# above, from G below', () => {
+    expect(spreadNote(12, 0, 0, 'Maj')).toBe(60)
+    expect(spreadNote(12, 0, 6, 'Maj')).toBe(66)
+    expect(spreadNote(12, 0, 7, 'Maj')).toBe(55)
+    expect(spreadNote(13, 0, 0, 'Maj')).toBe(62)
+    expect(spreadNote(12, -1, 0, 'Maj')).toBe(48)
+    expect(spreadNote(0, 0, 0, 'Maj')).toBe(40)
+  })
+
+  it('small moves are one scale step each, the way the hand went', () => {
+    expect(play([12, 13, 15, 14], 0, 'Maj').notes).toEqual([60, 62, 64, 62])
+    expect(play([12, 14], 0, 'Maj', -1).notes).toEqual([48, 50])
+  })
+
+  it('after a leap, going on the same way is only one step more', () => {
+    const { notes, degrees } = play([12, 3, 1], 0, 'Maj')
+    expect(notes).toEqual([60, 52, 50])
+    expect(degrees[2]).toBe(degrees[1] - 1)
+  })
+
+  it('a leap lands on the root, third or fifth', () => {
+    expect(play([12, 18], 0, 'Maj').notes).toEqual([60, 67])
+    expect(play([12, 19], 0, 'Maj P').notes).toEqual([60, 67])
+    expect(play([0, 24], 0, 'Maj').notes).toEqual([40, 52])
+    for (const scale of ['Maj', 'Aeol', 'Dor', 'Maj P', 'Min P', 'Blues'] as ScaleId[]) {
+      const { degrees } = play([12, 19], 0, scale)
+      expect(degrees[1]).toBeGreaterThan(degrees[0] + 2)
+      expect(stable(degrees[1], scale)).toBe(true)
+    }
+  })
+
+  it('wild hands jumping between the end keys stay in the register', () => {
+    let state: FollowState = FOLLOW_OFF
+    for (let i = 0; i < 24; i++) {
+      state = followStep(state, i % 2 ? 24 : 0, 0, 'Maj')
+      expect(Math.abs(state.deg)).toBeLessThanOrEqual(12)
+    }
   })
 })
