@@ -6,7 +6,7 @@ import { LESSONS } from '../lessons/lessons'
 import { clearPadSample, loadPadSample, setArp, signal } from '../state/performer'
 import { set, sidePanels, useStore, type Panel } from '../state/store'
 import { useDeviceOwnsKeys } from './hardware'
-import { Info } from './Info'
+import { DeviceOwned, Info } from './Info'
 import { usePadNames } from './pads'
 
 function runTipAction(action: NonNullable<Tip['action']>) {
@@ -82,7 +82,7 @@ function ArpPanel() {
 
   return (
     <>
-    {locked && <p className="locked-note">{t('arpLocked')} <Info label={t('whyDisabled')} text={t('arpOnDevice')} /></p>}
+    {locked && <p className="locked-note"><DeviceOwned label={t('mpkOwned')} text={t('arpOnDevice')} /></p>}
     <fieldset className="form plain" disabled={locked}>
       <label className="row">
         <span>{t('mode')}</span>

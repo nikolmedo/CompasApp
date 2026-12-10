@@ -42,9 +42,10 @@ export function FileMenu() {
   return (
     <div className="file-menu">
       {message && <small className={message.error ? 'error' : 'hint'} role={message.error ? 'alert' : 'status'}>{message.text}</small>}
-      <button type="button" popoverTarget="file-menu" style={{ anchorName: '--file-menu' } as React.CSSProperties}>
+      <button type="button" className="menu-button" popoverTarget="file-menu" style={{ anchorName: '--file-menu' } as React.CSSProperties}>
         <FileIcon />
         {t('fileMenu')}
+        <span className="caret" aria-hidden="true">▾</span>
       </button>
       <div ref={menu} id="file-menu" popover="auto" className="file-menu-list" style={{ positionAnchor: '--file-menu' } as React.CSSProperties}>
         <button type="button" onClick={run(groove ? startFreshGroove : startFresh)} title={t(groove ? 'grooveNewHint' : 'newSongHint')}>{t('fileNew')}</button>

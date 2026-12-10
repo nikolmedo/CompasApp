@@ -7,7 +7,7 @@ import { audio, grooveTrackName, keyDown, selectGrooveTrack, keyUp, knobPosition
 import { padPlayOf, stepBarOf } from '../state/padLook'
 import { armedTrack, drumTrack, grooveKnobIndex, KNOBS, knobValue, loopBeats, pluginKnob, set, useStore } from '../state/store'
 import { useDeviceOwnsKey, useDeviceOwnsKeys } from './hardware'
-import { Info } from './Info'
+import { DeviceOwned, Info } from './Info'
 import { usePadColors, usePadNames } from './pads'
 import { CHORD_ROLE_COLORS, cssColor } from '../core/display'
 import { paramLabel } from '../core/plugins'
@@ -443,8 +443,8 @@ function Display() {
           <select id="key-map" value={keyMap} onChange={(e) => set({ keyMap: e.target.value as KeyMap })}>
             {KEY_MAPS.map((map) => <option key={map} value={map}>{t(KEY_MAP_LABELS[map])}</option>)}
           </select>
-          <Info text={t('keyMapInfo')} label={t('keyMapLabel')} />
         </label>
+        <Info text={t('keyMapInfo')} label={t('keyMapLabel')} />
         <label>
           {t('chordLabel')}
           <select id="chord-type" disabled={locked} value={chordType} onChange={(e) => set({ chordType: e.target.value as ChordType })}>
@@ -469,9 +469,8 @@ function Display() {
           </>
         )}
         {locked && (
-          <span className="hw-owned-group">
-            <span className="hw-owned">{t('mpkOwned')}</span>
-            <Info label={t('whyDisabled')} text={t(keyLocked ? 'keySettingsOnDevice' : 'keySettingsChordPads')} />
+          <span className="owned-slot">
+            <DeviceOwned label={t('mpkOwned')} text={t(keyLocked ? 'keySettingsOnDevice' : 'keySettingsChordPads')} />
           </span>
         )}
       </div>
@@ -532,9 +531,8 @@ function Buttons() {
         </>
       )}
       {connected && (
-        <span className="hw-owned-group buttons-owned">
-          <span className="hw-owned">MPK</span>
-          <Info label={t('whyDisabled')} text={t('buttonsReadOnly')} />
+        <span className="owned-slot buttons-owned">
+          <DeviceOwned label={t('mpkOwned')} text={t('buttonsReadOnly')} />
         </span>
       )}
     </div>
