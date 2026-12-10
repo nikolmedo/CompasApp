@@ -468,11 +468,6 @@ function Display() {
             </label>
           </>
         )}
-        {locked && (
-          <span className="owned-slot">
-            <DeviceOwned label={t('mpkOwned')} text={t(keyLocked ? 'keySettingsOnDevice' : 'keySettingsChordPads')} />
-          </span>
-        )}
       </div>
     </div>
   )
@@ -486,6 +481,10 @@ function Display() {
 function Buttons() {
   const t = useT()
   const connected = useStore((s) => s.inputs.length > 0)
+  const keysLocked = useDeviceOwnsKeys()
+  const keyLocked = useDeviceOwnsKey()
+  // One mark for the whole controller: the buttons, and the key settings beside them when the MPK owns those too.
+  const ownedText = [t('buttonsReadOnly'), ...(keysLocked ? [t(keyLocked ? 'keySettingsOnDevice' : 'keySettingsChordPads')] : [])].join(' ')
   const scaleOn = useStore((s) => s.scaleOn)
   const chordOn = useStore((s) => s.chordOn)
   const arpOn = useStore((s) => s.arpOn)
@@ -532,7 +531,7 @@ function Buttons() {
       )}
       {connected && (
         <span className="owned-slot buttons-owned">
-          <DeviceOwned label={t('mpkOwned')} text={t('buttonsReadOnly')} />
+          <DeviceOwned label={t('mpkOwned')} text={ownedText} />
         </span>
       )}
     </div>
