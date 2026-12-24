@@ -1563,6 +1563,12 @@ function clearArp() {
   arpNotesByKey.clear()
 }
 
+// Groove's keys skip the arpeggiator and its controller has no ARP or LATCH, so an arpeggio latched in another view
+// would play over the song with nothing to stop it. ARP and LATCH themselves stay as set, for Play.
+useStore.subscribe((state, previous) => {
+  if (state.view === 'groove' && previous.view !== 'groove') clearArp()
+})
+
 // ---------- playing: pads ----------
 
 function soundPad(index: number, velocity: number, time = audioTime()) {

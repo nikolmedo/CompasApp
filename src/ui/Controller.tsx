@@ -401,6 +401,7 @@ function Display() {
   const scaleOn = useStore((s) => s.scaleOn)
   const chordOn = useStore((s) => s.chordOn)
   const arpOn = useStore((s) => s.arpOn)
+  const groove = useStore((s) => s.view === 'groove')
   const padMode = useStore((s) => s.padMode)
   const octave = useStore((s) => s.octave)
   const key = useStore((s) => s.key)
@@ -418,7 +419,7 @@ function Display() {
         <div className="badges">
           <span className={scaleOn ? 'on scale' : ''}>SCALE</span>
           <span className={chordOn ? 'on chord' : ''}>CHORD</span>
-          <span className={arpOn ? 'on arp' : ''}>ARP</span>
+          {!groove && <span className={arpOn ? 'on arp' : ''}>ARP</span>}
           {padMode !== 'Notes' && <span className="on pad-mode">PADS {padMode.toUpperCase()}</span>}
           <span className="oct">OCT {octave > 0 ? '+' : ''}{octave}</span>
         </div>
@@ -488,6 +489,8 @@ function Buttons() {
   const scaleOn = useStore((s) => s.scaleOn)
   const chordOn = useStore((s) => s.chordOn)
   const arpOn = useStore((s) => s.arpOn)
+  // Groove's keys skip the arpeggiator, so its buttons are left out there.
+  const groove = useStore((s) => s.view === 'groove')
   const latch = useStore((s) => s.latch)
   const noteRepeat = useStore((s) => s.noteRepeat)
   const fullLevel = useStore((s) => s.fullLevel)
@@ -513,8 +516,8 @@ function Buttons() {
     <div className="buttons">
       {toggle(t('scale'), scaleOn, () => { set({ scaleOn: !scaleOn }); signal('scale') }, 'scale')}
       {toggle(t('chord'), chordOn, () => { set({ chordOn: !chordOn }); signal('chord') }, 'chord')}
-      {toggle(t('arp'), arpOn, () => setArp(!arpOn), 'arp', false)}
-      {toggle(t('latch'), latch, () => setLatch(!latch), '', false)}
+      {!groove && toggle(t('arp'), arpOn, () => setArp(!arpOn), 'arp', false)}
+      {!groove && toggle(t('latch'), latch, () => setLatch(!latch), '', false)}
       {toggle(t('noteRepeat'), noteRepeat, () => runAction('noteRepeat'), '', false)}
       {toggle(t('fullLevel'), fullLevel, () => runAction('fullLevel'), '', false)}
       {toggle(`${t('bank')} ${bank ? 'B' : 'A'}`, bank === 1, () => runAction('bank'))}
